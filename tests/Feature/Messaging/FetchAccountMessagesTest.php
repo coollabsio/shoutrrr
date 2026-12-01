@@ -8,6 +8,7 @@ use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
 use App\Models\Conversation;
 use App\Models\DirectMessage;
+use App\Services\Atproto\DPoP;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(fn () => config()->set('messages.enabled', true));
@@ -49,4 +50,29 @@ test('job skips accounts without dm consent', function () {
     FetchAccountMessages::dispatchSync($account);
 
     expect(Conversation::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('job skips bluesky oauth accounts, which have no chat scope', function () {
+    // Regression: the poll refreshed the single-use OAuth token every run only for
+    // the connector to report DMs unsupported for OAuth sessions.
+    Http::fake();
+    $account = ConnectedAccount::factory()->bluesky()->create([
+        'auth_method' => 'oauth',
+        'token_expires_at' => now()->subMinute(),
+        'capabilities' => ['dm_enabled' => true],
+    ]);
+    ConnectedAccountSecret::factory()->create([
+        'connected_account_id' => $account->id,
+        'refresh_token' => 'old-refresh',
+        'session' => [
+            'token_endpoint' => 'https://auth.example/oauth/token',
+            'client_id' => 'https://app.example/oauth/bluesky/client-metadata.json',
+            'dpop_private_jwk' => app(DPoP::class)->generateKey(),
+        ],
+    ]);
+
+    FetchAccountMessages::dispatchSync($account);
+
+    Http::assertNothingSent();
+    expect($account->secret->refresh()->refresh_token)->toBe('old-refresh');
 });

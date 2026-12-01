@@ -219,10 +219,12 @@ class ConnectedAccount extends Model
      * Whether this account can receive direct messages in the unified inbox.
      * Gated on both platform support and a per-account capability recorded at
      * connect time (a DM-scoped grant, mirroring the LinkedIn engagement gate).
+     * Bluesky DMs need an app-password session: OAuth grants carry no chat scope.
      */
     public function canReceiveDirectMessages(): bool
     {
         return $this->platform->supportsDirectMessages()
+            && ! ($this->platform === Platform::Bluesky && $this->auth_method === 'oauth')
             && (bool) ($this->capabilities['dm_enabled'] ?? false);
     }
 

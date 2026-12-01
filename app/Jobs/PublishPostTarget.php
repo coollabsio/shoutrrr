@@ -166,6 +166,15 @@ class PublishPostTarget implements ShouldQueue
                 // did upload resumes from stored state) before declaring the
                 // account needs attention.
                 if ($result->errorKind === ErrorKind::AuthExpired) {
+                    Log::info('Publish: auth rejected, forcing a token refresh and retrying once', [
+                        'post_target_id' => $target->id,
+                        'account_id' => $account->id,
+                        'platform' => $target->platform->value,
+                        'http_status' => $result->httpStatus,
+                        'error' => $result->errorMessage,
+                        'response' => $result->responseExcerpt,
+                    ]);
+
                     $credentials = $tokens->fresh($account, force: true, rejectedAccessToken: $credentials['access_token'] ?? null);
                     $result = $connector->publish($this->context($target, $credentials));
                 }
@@ -453,8 +462,24 @@ class PublishPostTarget implements ShouldQueue
         ])->save();
 
         if ($kind === ErrorKind::AuthExpired) {
-            $target->account()->firstOrFail()->forceFill([
+            $account = $target->account()->firstOrFail();
+            $reason = Str::limit(trim(($result->httpStatus !== null ? "HTTP {$result->httpStatus}: " : '').($result->errorMessage ?? 'Authentication rejected while publishing.')), 250);
+
+            Log::warning('Publish: authentication failed after retry; account needs attention', [
+                'post_target_id' => $target->id,
+                'account_id' => $account->id,
+                'platform' => $target->platform->value,
+                'http_status' => $result->httpStatus,
+                'error' => $result->errorMessage,
+                'response' => $result->responseExcerpt,
+            ]);
+
+            // Keep a reason the token refresh already recorded (it is more precise);
+            // otherwise record the publish rejection so the flip is diagnosable.
+            $account->forceFill([
                 'status' => ConnectedAccountStatus::NeedsAttention->value,
+                'refresh_failed_at' => $account->refresh_failed_at ?? Date::now(),
+                'refresh_failure_reason' => $account->refresh_failure_reason ?? $reason,
             ])->save();
         }
 
