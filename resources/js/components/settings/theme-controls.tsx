@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Check, CheckCircle2, Copy } from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
+import { useTimeFormat } from '@/hooks/use-time-format';
 import {
     customThemePresets,
     parseCustomTheme,
@@ -426,6 +427,7 @@ function CustomThemeDialog({
 
 export function ThemeControls() {
     const preferences = useShellPreferences();
+    const { timeFormat, updateTimeFormat } = useTimeFormat();
     const [dialogOpen, setDialogOpen] = useState(false);
 
     return (
@@ -518,6 +520,26 @@ export function ThemeControls() {
                     preview={
                         <span className="text-xs">12:30 and 10:30 UTC</span>
                     }
+                />
+            </Section>
+
+            <Section
+                title="Time format"
+                description="Choose how times show across the app."
+            >
+                <ChoiceCard
+                    label="12-hour"
+                    description="Times show with AM and PM."
+                    selected={timeFormat === '12h'}
+                    onClick={() => updateTimeFormat('12h')}
+                    preview={<span className="text-xs">2:30 PM</span>}
+                />
+                <ChoiceCard
+                    label="24-hour"
+                    description="Times show from 00:00 to 23:59."
+                    selected={timeFormat === '24h'}
+                    onClick={() => updateTimeFormat('24h')}
+                    preview={<span className="text-xs">14:30</span>}
                 />
             </Section>
 

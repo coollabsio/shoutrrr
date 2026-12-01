@@ -32,6 +32,16 @@ class WorkspaceMentionService
     }
 
     /**
+     * @return array<string, string>
+     */
+    public static function messages(): array
+    {
+        return [
+            'name.regex' => 'A mention name can use only letters A to Z, numbers, dots, dashes, and underscores.',
+        ];
+    }
+
+    /**
      * Create or replace the workspace mention with this name.
      *
      * @param  array<string, string|null>  $handles

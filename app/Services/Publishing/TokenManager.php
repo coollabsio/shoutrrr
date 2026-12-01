@@ -21,6 +21,7 @@ use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class TokenManager
@@ -33,11 +34,21 @@ class TokenManager
      * Lease held while refreshing a single account. Single-use refresh tokens
      * (X, Bluesky) rotate on every call, so a refresh that loses the lock
      * mid-flight lets a second worker rotate concurrently and replay the
-     * consumed token. The lease must comfortably exceed one refresh — two 10s
-     * HTTP timeouts (the request plus the DPoP-nonce retry) plus metering and
-     * DB writes under load — so it never expires while a holder is still working.
+     * consumed token. The lease must comfortably exceed one refresh — two token
+     * requests (the request plus the DPoP-nonce retry) at REFRESH_TIMEOUT_SECONDS
+     * each, plus metering and DB writes under load — so it never expires while a
+     * holder is still working.
      */
     private const int REFRESH_LOCK_SECONDS = 120;
+
+    /**
+     * Token-request timeout. A client-side timeout is the worst refresh outcome:
+     * the server may already have rotated the single-use refresh token, so we keep
+     * the consumed one and the next refresh is rejected as a replay (atproto then
+     * revokes the whole session). The atproto auth server fetches our client
+     * metadata and JWKS during the refresh, so give it ample time to answer.
+     */
+    private const int REFRESH_TIMEOUT_SECONDS = 30;
 
     // Skip a Bluesky refresh if we rotated the single-use token within this window.
     // Keeps a burst of pollers from each rotating again; 600s ≪ the accessJwt life.
@@ -280,10 +291,14 @@ class TokenManager
             $tokens = $this->refreshBlueskySession($pds, (string) ($session['refreshJwt'] ?? ''), $account)
                 ?? $this->createBlueskySession($pds, (string) $account->remote_account_id, (string) $secret->app_password, $account);
         } catch (ConnectionException $exception) {
+            Log::warning('Token refresh: connection failure', [...$this->logContext($account), 'error' => $exception->getMessage()]);
+
             throw new TransientTokenRefreshException("Token refresh failed for account {$account->id}.", previous: $exception);
         }
 
         if ($tokens === null) {
+            Log::warning('Token refresh: bluesky session refresh and app-password login failed; account needs attention', $this->logContext($account));
+
             $account->forceFill([
                 'status' => ConnectedAccountStatus::NeedsAttention->value,
                 'refresh_failed_at' => Date::now(),
@@ -295,6 +310,8 @@ class TokenManager
 
         $session = [...$session, ...$tokens, 'pds' => $pds];
         $secret->forceFill(['session' => $session])->save();
+
+        Log::info('Token refresh: bluesky app-password session refreshed', $this->logContext($account));
         $account->forceFill([
             'last_refreshed_at' => Date::now(),
             'status' => ConnectedAccountStatus::Active->value,
@@ -321,10 +338,11 @@ class TokenManager
         // Bound the request so a hung PDS cannot outlast the refresh lock's lease
         // (which would let a second worker refresh concurrently and race the
         // single-use refreshJwt); mirrors the timeouts used across the connectors.
-        $response = $this->http->timeout(10)->connectTimeout(5)->withToken($refreshJwt)->acceptJson()
+        $response = $this->http->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)->withToken($refreshJwt)->acceptJson()
             ->post($pds.'/xrpc/com.atproto.server.refreshSession');
 
         $this->meter(UsageCategory::ExternalApi, UsageOperation::TOKEN_REFRESH, $account, $response);
+        $this->logFailedResponse('Token refresh: bluesky refreshSession failed', $account, $response);
 
         if ($this->isTransientStatus($response->status())) {
             throw new TransientTokenRefreshException("Token refresh failed for account {$account->id}.");
@@ -345,13 +363,14 @@ class TokenManager
             return null;
         }
 
-        $response = $this->http->timeout(10)->connectTimeout(5)->acceptJson()
+        $response = $this->http->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)->acceptJson()
             ->post($pds.'/xrpc/com.atproto.server.createSession', [
                 'identifier' => $identifier,
                 'password' => $appPassword,
             ]);
 
         $this->meter(UsageCategory::ExternalApi, UsageOperation::TOKEN_REFRESH, $account, $response);
+        $this->logFailedResponse('Token refresh: bluesky createSession failed', $account, $response);
 
         if ($this->isTransientStatus($response->status())) {
             throw new TransientTokenRefreshException("Token refresh failed for account {$account->id}.");
@@ -405,7 +424,7 @@ class TokenManager
 
         // Bound the token request so a hung endpoint cannot outlast the refresh
         // lock's lease and let a second worker race the single-use refresh token.
-        $request = $this->http->asForm()->timeout(10)->connectTimeout(5);
+        $request = $this->http->asForm()->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5);
 
         $body = [
             'grant_type' => 'refresh_token',
@@ -422,6 +441,8 @@ class TokenManager
             /** @var array{kty: string, crv: string, x: string, y: string, d: string}|null $key */
             $key = $secret->session['dpop_private_jwk'] ?? null;
             if ($key === null || $endpoint === '') {
+                Log::error('Token refresh: bluesky oauth session is missing its DPoP key or token endpoint', $this->logContext($account));
+
                 throw new TokenRefreshException("Token refresh failed for account {$account->id}.");
             }
             // Confidential clients authenticate every token request — including refresh
@@ -459,12 +480,19 @@ class TokenManager
                     if ($usesAssertion) {
                         $body['client_assertion'] = $this->dpop->clientAssertion($issuer, $this->dpop->signingKey(), $clientId);
                     }
-                    $response = $this->http->asForm()->timeout(10)->connectTimeout(5)
+                    $response = $this->http->asForm()->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)
                         ->withHeader('DPoP', $this->dpop->proof('POST', $endpoint, $key, nonce: $nonce))
                         ->post((string) $endpoint, $body);
                 }
             }
         } catch (ConnectionException $exception) {
+            // The server may have rotated the refresh token before we gave up; if so
+            // the next refresh is rejected as a replay. Log it so that is traceable.
+            Log::warning('Token refresh: connection failure or timeout; refresh token may have been rotated server-side', [
+                ...$this->logContext($account),
+                'error' => $exception->getMessage(),
+            ]);
+
             // A timeout/connection failure is a transient provider issue, not a bad
             // token. Leave the account Active so the next sweep retries, and signal the
             // caller to back off rather than flip it to needs-attention or report an
@@ -474,6 +502,7 @@ class TokenManager
 
         if ($response->failed()) {
             $this->meter(UsageCategory::ExternalApi, UsageOperation::TOKEN_REFRESH, $account, $response);
+            $this->logFailedResponse('Token refresh: oauth refresh rejected', $account, $response);
 
             if ($this->isTransientStatus($response->status())) {
                 // Provider hiccup (429/5xx). The stored token is still valid — the sweep
@@ -519,6 +548,12 @@ class TokenManager
 
         $this->meter(UsageCategory::ExternalApi, UsageOperation::TOKEN_REFRESH, $account, $response);
 
+        Log::info('Token refresh: oauth token refreshed', [
+            ...$this->logContext($account),
+            'expires_in' => $expiresIn,
+            'refresh_token_rotated' => $response->json('refresh_token') !== null,
+        ]);
+
         return $account->platform === Platform::Bluesky
             ? $this->blueskyOAuthPayload($secret->refresh())
             : ['access_token' => $accessToken];
@@ -551,6 +586,38 @@ class TokenManager
         return $status === 429 || $status >= 500;
     }
 
+    /**
+     * @return array{account_id: string, platform: string, auth_method: string|null}
+     */
+    private function logContext(ConnectedAccount $account): array
+    {
+        return [
+            'account_id' => (string) $account->id,
+            'platform' => $account->platform->value,
+            'auth_method' => $account->auth_method,
+        ];
+    }
+
+    /**
+     * Log a failed token-endpoint response. An error body carries the provider's
+     * error code (e.g. "invalid_grant: Refresh token replayed"), never a token, so
+     * an excerpt is safe to keep for later debugging.
+     */
+    private function logFailedResponse(string $message, ConnectedAccount $account, Response $response): void
+    {
+        if (! $response->failed()) {
+            return;
+        }
+
+        Log::warning($message, [
+            ...$this->logContext($account),
+            'status' => $response->status(),
+            'error' => $response->json('error'),
+            'error_description' => $response->json('error_description') ?? $response->json('message'),
+            'body' => mb_substr($response->body(), 0, 500),
+        ]);
+    }
+
     private function refreshFailureReason(Response $response): string
     {
         $message = (string) ($response->json('error_description')
@@ -558,6 +625,7 @@ class TokenManager
             ?? $response->json('message')
             ?? 'OAuth token refresh failed.');
 
-        return "HTTP {$response->status()}: {$message}";
+        // The column is a varchar(255); a long provider description must not fail the save.
+        return mb_strimwidth("HTTP {$response->status()}: {$message}", 0, 250, '...');
     }
 }

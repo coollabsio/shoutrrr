@@ -25,6 +25,7 @@ use App\Services\Publishing\PostStatusRollup;
 use App\Services\Publishing\PublishConnectorRegistry;
 use App\Services\Publishing\SegmentMediaResolver;
 use App\Services\Publishing\TokenManager;
+use App\Support\ConnectionFailure;
 use App\Support\InstanceSettings;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -165,6 +166,15 @@ class PublishPostTarget implements ShouldQueue
                 // did upload resumes from stored state) before declaring the
                 // account needs attention.
                 if ($result->errorKind === ErrorKind::AuthExpired) {
+                    Log::info('Publish: auth rejected, forcing a token refresh and retrying once', [
+                        'post_target_id' => $target->id,
+                        'account_id' => $account->id,
+                        'platform' => $target->platform->value,
+                        'http_status' => $result->httpStatus,
+                        'error' => $result->errorMessage,
+                        'response' => $result->responseExcerpt,
+                    ]);
+
                     $credentials = $tokens->fresh($account, force: true, rejectedAccessToken: $credentials['access_token'] ?? null);
                     $result = $connector->publish($this->context($target, $credentials));
                 }
@@ -172,7 +182,7 @@ class PublishPostTarget implements ShouldQueue
                 // A transient token-endpoint failure (429/5xx/timeout) is not a bad
                 // credential — treat it as a retryable server error so the publish backs
                 // off and retries instead of flipping the account to needs-attention.
-                $result = PublishResult::failure(ErrorKind::ServerError, $e->getMessage());
+                $result = PublishResult::failure(ErrorKind::ServerError, ConnectionFailure::safeMessage($e));
             } catch (TokenRefreshException $e) {
                 $result = PublishResult::failure(ErrorKind::AuthExpired, $e->getMessage());
             }
@@ -292,11 +302,13 @@ class PublishPostTarget implements ShouldQueue
 
     private function markFailed(PostTarget $target, Throwable $e): void
     {
-        $this->closeOpenAttempt($target, 'failed', Str::limit($e->getMessage(), 1000));
+        $message = Str::limit(ConnectionFailure::safeMessage($e), 1000);
+
+        $this->closeOpenAttempt($target, 'failed', $message);
 
         $target->forceFill([
             'status' => PostTargetStatus::Failed->value,
-            'error_message' => Str::limit($e->getMessage(), 1000),
+            'error_message' => $message,
             'next_attempt_at' => null,
         ])->save();
 
@@ -450,8 +462,24 @@ class PublishPostTarget implements ShouldQueue
         ])->save();
 
         if ($kind === ErrorKind::AuthExpired) {
-            $target->account()->firstOrFail()->forceFill([
+            $account = $target->account()->firstOrFail();
+            $reason = Str::limit(trim(($result->httpStatus !== null ? "HTTP {$result->httpStatus}: " : '').($result->errorMessage ?? 'Authentication rejected while publishing.')), 250);
+
+            Log::warning('Publish: authentication failed after retry; account needs attention', [
+                'post_target_id' => $target->id,
+                'account_id' => $account->id,
+                'platform' => $target->platform->value,
+                'http_status' => $result->httpStatus,
+                'error' => $result->errorMessage,
+                'response' => $result->responseExcerpt,
+            ]);
+
+            // Keep a reason the token refresh already recorded (it is more precise);
+            // otherwise record the publish rejection so the flip is diagnosable.
+            $account->forceFill([
                 'status' => ConnectedAccountStatus::NeedsAttention->value,
+                'refresh_failed_at' => $account->refresh_failed_at ?? Date::now(),
+                'refresh_failure_reason' => $account->refresh_failure_reason ?? $reason,
             ])->save();
         }
 

@@ -161,9 +161,15 @@ class DPoP
                 ),
             );
         } catch (Throwable $e) {
-            Log::warning('Atproto signing key could not be read; regenerating.', ['error' => $e->getMessage()]);
+            // Never regenerate here: every confidential-client OAuth session is
+            // authenticated with this key, so replacing it makes each Bluesky OAuth
+            // refresh fail with invalid_client and forces every account to reconnect.
+            // An unreadable key almost always means APP_KEY changed; fail loudly.
+            Log::critical('Atproto signing key could not be read. Restore the previous APP_KEY (or APP_PREVIOUS_KEYS); delete the oauth_signing_key instance setting only if you accept reconnecting every Bluesky OAuth account.', [
+                'error' => $e->getMessage(),
+            ]);
 
-            return null;
+            throw new RuntimeException('The atproto OAuth signing key could not be read.', previous: $e);
         }
     }
 

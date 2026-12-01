@@ -210,6 +210,39 @@ test('auth expired after the recovery refresh marks the target failed without re
     Bus::assertNotDispatched(PublishPostTarget::class);
 });
 
+test('a publish rejected again after a successful refresh records why the account needs attention', function () {
+    // Regression: this flip used to leave refresh_failure_reason empty, so a broken
+    // account gave no hint whether the token refresh or the publish call failed.
+    Bus::fake();
+    $target = publishTarget();
+    $target->account()->firstOrFail()->secret()->firstOrFail()->forceFill([
+        'refresh_token' => 'refresh-old',
+    ])->save();
+
+    config()->set('services.x.client_id', 'client-id');
+    config()->set('services.x.client_secret', 'client-secret');
+    Http::fake([
+        'https://api.twitter.com/2/oauth2/token' => Http::response([
+            'access_token' => 'fresh-token',
+            'refresh_token' => 'fresh-refresh-token',
+            'expires_in' => 7200,
+        ]),
+    ]);
+    bindConnector(PublishResult::failure(ErrorKind::AuthExpired, 'Unauthorized', 401));
+
+    (new PublishPostTarget($target))->handle(
+        app(PublishConnectorRegistry::class),
+        app(TokenManager::class),
+        app(PostStatusRollup::class),
+        app(BackoffSchedule::class),
+    );
+
+    $account = $target->account()->firstOrFail();
+    expect($account->status)->toBe(ConnectedAccountStatus::NeedsAttention)
+        ->and($account->refresh_failure_reason)->toBe('HTTP 401: Unauthorized')
+        ->and($account->refresh_failed_at)->not->toBeNull();
+});
+
 test('a transient refresh failure retries the publish without flipping the account', function () {
     Bus::fake();
     $target = publishTarget();

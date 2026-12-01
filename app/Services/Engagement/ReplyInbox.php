@@ -220,7 +220,15 @@ class ReplyInbox
             'fetched_at' => now(),
         ];
 
-        if ($mediaIds === []) {
+        // A new reply replaces our failed attempts at this one; they never reached the platform.
+        PostTargetReply::withoutGlobalScopes()
+            ->where('post_target_id', $reply->post_target_id)
+            ->where('parent_remote_id', $reply->remote_reply_id)
+            ->where('is_ours', true)
+            ->where('send_status', SendStatus::Failed->value)
+            ->delete();
+
+        if ($mediaIds === [] && ! $reply->platform->sendsRepliesInBackground()) {
             $result = $this->registry->for($reply->platform)->postReply($account, $reply, $text, $credentials);
 
             if (! $result->isOk()) {

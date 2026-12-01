@@ -266,6 +266,37 @@ it('does not re-send a bluesky refresh token when the failure is not a nonce cha
         ->and($account->fresh()->refresh_failure_reason)->toContain('Refresh token replayed');
 });
 
+it('keeps a long provider error within the refresh_failure_reason column', function () {
+    $key = app(DPoP::class)->generateKey();
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::Bluesky->value,
+        'auth_method' => 'oauth',
+        'token_expires_at' => now()->subMinute(),
+    ]);
+    ConnectedAccountSecret::factory()->create([
+        'connected_account_id' => $account->id,
+        'access_token' => 'old-access',
+        'refresh_token' => 'old-refresh',
+        'session' => [
+            'token_endpoint' => 'https://auth.example/oauth/token',
+            'client_id' => 'https://app.example/oauth/bluesky/client-metadata.json',
+            'dpop_private_jwk' => $key,
+        ],
+    ]);
+
+    Http::fake([
+        'https://auth.example/oauth/token' => Http::response(
+            ['error' => 'invalid_client', 'error_description' => str_repeat('x', 400)],
+            401,
+        ),
+    ]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account))->toThrow(TokenRefreshException::class);
+
+    expect(mb_strlen((string) $account->fresh()->refresh_failure_reason))->toBeLessThanOrEqual(255)
+        ->and($account->fresh()->refresh_failure_reason)->toStartWith('HTTP 401: xxx');
+});
+
 it('falls back to the persisted bluesky session when the refresh lock times out', function () {
     $account = ConnectedAccount::factory()->bluesky()->create();
     ConnectedAccountSecret::factory()->create([

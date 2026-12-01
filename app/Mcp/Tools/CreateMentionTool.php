@@ -24,7 +24,7 @@ class CreateMentionTool extends WorkspaceTool
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
         }
 
-        $validated = $request->validate(WorkspaceMentionService::rules());
+        $validated = $request->validate(WorkspaceMentionService::rules(), WorkspaceMentionService::messages());
 
         $mention = $mentions->save($workspaceId, $validated['name'], $validated['handles']);
 

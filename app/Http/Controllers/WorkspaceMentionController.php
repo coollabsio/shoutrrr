@@ -13,7 +13,7 @@ class WorkspaceMentionController extends Controller
 {
     public function store(Request $request, WorkspaceMentionService $mentions): JsonResponse
     {
-        $validated = $request->validate(WorkspaceMentionService::rules());
+        $validated = $request->validate(WorkspaceMentionService::rules(), WorkspaceMentionService::messages());
 
         $mention = $mentions->save(
             $request->user()->current_workspace_id,

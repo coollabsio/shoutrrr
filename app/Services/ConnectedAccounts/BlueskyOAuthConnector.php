@@ -22,9 +22,10 @@ class BlueskyOAuthConnector
      * required to mint the service-auth token for video uploads: getServiceAuth
      * checks the *requested* lxm (uploadBlob), not getServiceAuth itself. It is NOT
      * covered by `repo:`/`blob:`, and dropping it regresses video publishing for
-     * OAuth accounts (it previously rode on `transition:generic`).
+     * OAuth accounts (it previously rode on `transition:generic`). Auto-repost writes
+     * `app.bsky.feed.repost` records, so that collection needs its own `repo:` scope.
      */
-    public const string SCOPE = 'atproto repo:app.bsky.feed.post repo:app.bsky.feed.like blob:*/* rpc:com.atproto.repo.uploadBlob?aud=*';
+    public const string SCOPE = 'atproto repo:app.bsky.feed.post repo:app.bsky.feed.like repo:app.bsky.feed.repost blob:*/* rpc:com.atproto.repo.uploadBlob?aud=*';
 
     public function __construct(
         private readonly HttpFactory $http,

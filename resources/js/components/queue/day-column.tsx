@@ -1,4 +1,6 @@
-import { formatTime, type Slot, timesForDay } from '@/lib/queue/queue-schedule';
+import { useTimeFormat } from '@/hooks/use-time-format';
+import { formatClock } from '@/lib/datetime/time-format';
+import { type Slot, timesForDay } from '@/lib/queue/queue-schedule';
 import { cn } from '@/lib/utils';
 
 import { AddTimePopover } from './add-time-popover';
@@ -23,6 +25,7 @@ export function DayColumn({
     onAdd,
     onRemove,
 }: Props) {
+    const { timeFormat } = useTimeFormat();
     const times = timesForDay(slots, weekday);
 
     return (
@@ -62,11 +65,11 @@ export function DayColumn({
                         key={`${hour}:${minute}`}
                         className="group/slot inline-flex items-center justify-between rounded-md bg-primary/10 py-1 pr-1 pl-2.5 text-[12.5px] font-medium text-foreground tabular-nums"
                     >
-                        {formatTime(hour, minute)}
+                        {formatClock(hour, minute, timeFormat)}
                         {canManage && (
                             <button
                                 type="button"
-                                aria-label={`Remove ${label} ${formatTime(hour, minute)}`}
+                                aria-label={`Remove ${label} ${formatClock(hour, minute, timeFormat)}`}
                                 onClick={() => onRemove(hour, minute)}
                                 className="grid size-5 place-items-center rounded text-muted-foreground transition-colors hover:bg-primary/20 hover:text-foreground"
                             >

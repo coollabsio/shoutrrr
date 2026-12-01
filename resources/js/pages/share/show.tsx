@@ -2,7 +2,9 @@ import { Head } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import { PostPreview, StatusChip } from '@/components/posts/post-preview';
+import { useTimeFormat } from '@/hooks/use-time-format';
 import { dayjs } from '@/lib/datetime/dayjs';
+import { timePattern } from '@/lib/datetime/time-format';
 import type { PublicPostView } from '@/types/share';
 
 /* -------------------------------------------------------------------------- */
@@ -174,6 +176,7 @@ function Dot() {
 }
 
 function ShareHero({ post }: { post: PublicPostView }) {
+    const { timeFormat } = useTimeFormat();
     const accounts = post.targets.length;
     const platforms = new Set(post.targets.map((t) => t.platform)).size;
     const created = dayjs(post.created_at);
@@ -195,7 +198,7 @@ function ShareHero({ post }: { post: PublicPostView }) {
                     <span>
                         Scheduled for{' '}
                         {dayjs(post.scheduled_at as string).format(
-                            'MMM D, YYYY · h:mm A',
+                            `MMM D, YYYY · ${timePattern(timeFormat)}`,
                         )}
                     </span>
                 ) : (

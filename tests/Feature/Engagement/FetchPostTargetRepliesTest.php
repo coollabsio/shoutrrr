@@ -10,6 +10,7 @@ use App\Models\ConnectedAccountSecret;
 use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
+use App\Services\Atproto\DPoP;
 use App\Services\Billing\WorkspaceSubscriptionGate;
 use App\Services\Engagement\Contracts\EngagementConnector;
 use App\Services\Engagement\EngagementConnectorRegistry;
@@ -17,6 +18,7 @@ use App\Services\Engagement\ReplyPersister;
 use App\Services\Publishing\TokenManager;
 use App\Support\InstanceSettings;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 function targetWithPost(): PostTarget
@@ -254,4 +256,39 @@ test('a linkedin unsupported fetch disables the account engagement capability', 
     (new FetchPostTargetReplies($target))->handle(app(EngagementConnectorRegistry::class), app(TokenManager::class), app(ReplyPersister::class), app(InstanceSettings::class), app(WorkspaceSubscriptionGate::class));
 
     expect($target->account->fresh()->capabilities['linkedin_engagement'])->toBeFalse();
+});
+
+test('bluesky reply fetch does not refresh the single-use oauth token', function () {
+    // Regression: Bluesky replies come from the public AppView, but the job still
+    // refreshed the token every poll; each refresh rotates the single-use refresh
+    // token and is one more chance for a replay that revokes the whole session.
+    Http::fake();
+    $post = Post::factory()->create();
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::Bluesky->value,
+        'auth_method' => 'oauth',
+        'token_expires_at' => now()->subMinute(),
+    ]);
+    ConnectedAccountSecret::factory()->create([
+        'connected_account_id' => $account->id,
+        'access_token' => 'old-access',
+        'refresh_token' => 'old-refresh',
+        'session' => [
+            'token_endpoint' => 'https://auth.example/oauth/token',
+            'client_id' => 'https://app.example/oauth/bluesky/client-metadata.json',
+            'dpop_private_jwk' => app(DPoP::class)->generateKey(),
+        ],
+    ]);
+    $target = PostTarget::factory()->for($post)->create([
+        'connected_account_id' => $account->id,
+        'platform' => Platform::Bluesky,
+        'remote_id' => 'at://root',
+        'remote_ids' => ['at://root'],
+    ]);
+    fakeFetch([]);
+
+    (new FetchPostTargetReplies($target))->handle(app(EngagementConnectorRegistry::class), app(TokenManager::class), app(ReplyPersister::class), app(InstanceSettings::class), app(WorkspaceSubscriptionGate::class));
+
+    Http::assertNothingSent();
+    expect($account->secret->refresh()->refresh_token)->toBe('old-refresh');
 });
