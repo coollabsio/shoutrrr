@@ -66,7 +66,7 @@ class OAuthConnectionController extends Controller
             if ($exception instanceof InvalidStateException && $this->hasSuccessfulConnectionFlash($request, $resolved)) {
                 $request->session()->keep('success');
 
-                return AccountConnectReturn::redirect();
+                return AccountConnectReturn::redirectAgain();
             }
 
             Log::warning('Connected-account OAuth callback failed.', [

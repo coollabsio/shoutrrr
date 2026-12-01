@@ -8,6 +8,10 @@ use App\Models\Post;
 use App\Models\SyncPipeline;
 use App\Models\User;
 use Inertia\Testing\AssertableInertia as Assert;
+use Laravel\Socialite\Facades\Socialite;
+use Laravel\Socialite\Two\AbstractProvider;
+use Laravel\Socialite\Two\InvalidStateException;
+use Laravel\Socialite\Two\User as SocialiteUser;
 
 function configureXOAuth(): void
 {
@@ -47,6 +51,30 @@ test('an abandoned agentic connect does not change where the next connect lands'
     $this->get('/accounts/connect/x');
 
     $this->get('/accounts/callback/x?error=access_denied')->assertRedirect(route('accounts.index'));
+});
+
+test('a duplicate callback after an agentic connect still returns to the agentic home', function () {
+    configureXOAuth();
+    ownerActingIn();
+
+    $provider = Mockery::mock(AbstractProvider::class);
+    $provider->shouldReceive('setScopes')->andReturnSelf();
+    $provider->shouldReceive('redirectUrl')->andReturnSelf();
+    $provider->shouldReceive('redirect')->andReturn(redirect('https://provider.test/oauth'));
+    $provider->shouldReceive('user')->once()->andReturn(
+        (new SocialiteUser)->map(['id' => 'x-dup', 'nickname' => 'dup', 'name' => null, 'avatar' => null])->setToken('tok'),
+    )->ordered();
+    $provider->shouldReceive('user')->once()->andThrow(new InvalidStateException)->ordered();
+    Socialite::shouldReceive('driver')->with('x')->andReturn($provider);
+
+    $this->get('/accounts/connect/x?return=agentic');
+
+    $this->get('/accounts/callback/x')->assertRedirect(route('agentic.home'));
+
+    $this->get('/accounts/callback/x')
+        ->assertRedirect(route('agentic.home'))
+        ->assertSessionMissing('error')
+        ->assertSessionHas('success', 'X account connected.');
 });
 
 test('agentic home lists connect links that return to the home', function () {

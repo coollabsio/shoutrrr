@@ -18,6 +18,8 @@ final class AccountConnectReturn
 
     private const SESSION_KEY = 'accounts.connect_return';
 
+    private const LANDED_KEY = 'accounts.connect_landed';
+
     /**
      * Call when a connect flow starts. Always sets or clears the flag, so an
      * abandoned flow cannot change where a later flow lands.
@@ -38,7 +40,21 @@ final class AccountConnectReturn
      */
     public static function redirect(): RedirectResponse
     {
-        return session()->pull(self::SESSION_KEY) === true
+        $route = session()->pull(self::SESSION_KEY) === true ? 'agentic.home' : 'accounts.index';
+        session()->flash(self::LANDED_KEY, $route);
+
+        return redirect()->route($route);
+    }
+
+    /**
+     * Call for a duplicate callback that arrives after a successful one. It lands
+     * where the first callback landed, because that callback already cleared the flag.
+     */
+    public static function redirectAgain(): RedirectResponse
+    {
+        session()->keep(self::LANDED_KEY);
+
+        return session()->get(self::LANDED_KEY) === 'agentic.home'
             ? redirect()->route('agentic.home')
             : redirect()->route('accounts.index');
     }
