@@ -12,6 +12,7 @@ import {
     formatSlotLabel,
     type QueueSlotState,
 } from '@/hooks/compose/use-next-slot';
+import { useTimeFormat } from '@/hooks/use-time-format';
 
 type Props = {
     state: QueueSlotState;
@@ -21,6 +22,7 @@ type Props = {
 
 /** The slot-preview line shown under the tabs when the Queue tab is selected. */
 export function QueuePreview({ state, selectedSlot, onSelectSlot }: Props) {
+    const { timeFormat } = useTimeFormat();
     if (state.status === 'idle' || state.status === 'loading') {
         return (
             <span className="text-[11px] text-muted-foreground">
@@ -70,7 +72,7 @@ export function QueuePreview({ state, selectedSlot, onSelectSlot }: Props) {
         if (state.slots.length > 1) {
             const items = state.slots.map((slot) => ({
                 value: slot,
-                label: formatSlotLabel(slot, state.tz),
+                label: formatSlotLabel(slot, state.tz, timeFormat),
             }));
 
             return (
@@ -112,7 +114,9 @@ export function QueuePreview({ state, selectedSlot, onSelectSlot }: Props) {
             <span className="text-[11px] text-muted-foreground">
                 Next open slot:{' '}
                 <span className="font-medium text-foreground">
-                    {state.slot ? formatSlotLabel(state.slot, state.tz) : ''}
+                    {state.slot
+                        ? formatSlotLabel(state.slot, state.tz, timeFormat)
+                        : ''}
                 </span>
             </span>
         );

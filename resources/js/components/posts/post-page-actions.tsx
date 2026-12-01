@@ -20,6 +20,7 @@ import {
     Trash2,
 } from '@/components/ui/icons';
 import { useSchedulingTimezone } from '@/hooks/posts/use-scheduling-timezone';
+import { useTimeFormat } from '@/hooks/use-time-format';
 import { dayjs } from '@/lib/datetime/dayjs';
 import { failureToasts, settle } from '@/lib/http/errors';
 import { postCapabilities } from '@/lib/posts/capabilities';
@@ -46,6 +47,7 @@ export function PostPageActions({ post }: Props) {
     const { features } = usePage().props;
     const caps = postCapabilities(post);
     const tz = useSchedulingTimezone();
+    const { timeFormat } = useTimeFormat();
     const confirm = useConfirm();
     const http = useHttp<Record<string, never>, { post: PostView }>({});
 
@@ -69,7 +71,7 @@ export function PostPageActions({ post }: Props) {
         return () => clearInterval(id);
     }, []);
 
-    const liveStatus = postLiveStatus(post, tz);
+    const liveStatus = postLiveStatus(post, tz, timeFormat);
 
     function refresh() {
         router.visit(ComposerController.show(post.id).url, {

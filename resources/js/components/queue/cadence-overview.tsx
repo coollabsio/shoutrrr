@@ -1,5 +1,7 @@
 import { CalendarClock } from '@/components/ui/icons';
+import { useTimeFormat } from '@/hooks/use-time-format';
 import { type Dayjs } from '@/lib/datetime/dayjs';
+import { type TimeFormat, timePattern } from '@/lib/datetime/time-format';
 import {
     DISPLAY_DAYS,
     type Slot,
@@ -33,12 +35,16 @@ function nextOccurrence(slots: Slot[], now: Dayjs): Dayjs | null {
     return best;
 }
 
-function nextLabel(next: Dayjs | null, now: Dayjs): string {
+function nextLabel(
+    next: Dayjs | null,
+    now: Dayjs,
+    timeFormat: TimeFormat,
+): string {
     if (!next) {
         return '—';
     }
     const days = next.startOf('day').diff(now.startOf('day'), 'day');
-    const time = next.format('h:mm A');
+    const time = next.format(timePattern(timeFormat));
     if (days === 0) {
         return `Today · ${time}`;
     }
@@ -46,7 +52,7 @@ function nextLabel(next: Dayjs | null, now: Dayjs): string {
         return `Tomorrow · ${time}`;
     }
 
-    return next.format('ddd · h:mm A');
+    return `${next.format('ddd')} · ${time}`;
 }
 
 /**
@@ -70,6 +76,7 @@ type Props = {
 
 /** Weekly cadence summary card: rhythm bar chart, post count headline, and next-post footer. */
 export function CadenceOverview({ slots, now, todayWeekday }: Props) {
+    const { timeFormat } = useTimeFormat();
     const activeDays = new Set(slots.map((s) => s.weekday)).size;
     const next = slots.length > 0 ? nextOccurrence(slots, now) : null;
     const busiest = DISPLAY_DAYS.reduce(
@@ -154,7 +161,7 @@ export function CadenceOverview({ slots, now, todayWeekday }: Props) {
                     />
                     <span className="text-muted-foreground">Next post</span>
                     <span className="ml-auto truncate font-medium tabular-nums">
-                        {nextLabel(next, now)}
+                        {nextLabel(next, now, timeFormat)}
                     </span>
                 </div>
             )}

@@ -14,11 +14,8 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
-
-const HOUR_ITEMS = Array.from({ length: 12 }, (_, i) => i + 1).map((h) => ({
-    value: String(h),
-    label: String(h).padStart(2, '0'),
-}));
+import { useTimeFormat } from '@/hooks/use-time-format';
+import { HOUR_ITEMS, to12h, to24h } from '@/lib/datetime/time-format';
 
 const MINUTE_ITEMS = Array.from({ length: 60 }, (_, m) => m).map((m) => ({
     value: String(m),
@@ -31,21 +28,15 @@ export function AddTimePopover({
 }: {
     onAdd: (hour: number, minute: number) => void;
 }) {
+    const { timeFormat } = useTimeFormat();
+    const is24h = timeFormat === '24h';
     const [open, setOpen] = useState(false);
-    const [hour12, setHour12] = useState(9);
+    const [hour, setHour] = useState(9);
     const [minute, setMinute] = useState(0);
-    const [meridiem, setMeridiem] = useState<'AM' | 'PM'>('AM');
-
-    function to24(): number {
-        if (meridiem === 'AM') {
-            return hour12 === 12 ? 0 : hour12;
-        }
-
-        return hour12 === 12 ? 12 : hour12 + 12;
-    }
+    const { hour12, meridiem } = to12h(hour);
 
     function add() {
-        onAdd(to24(), minute);
+        onAdd(hour, minute);
         setOpen(false);
     }
 
@@ -65,9 +56,13 @@ export function AddTimePopover({
             <PopoverContent align="start" className="w-auto p-3">
                 <div className="flex items-center gap-1.5">
                     <Select
-                        items={HOUR_ITEMS}
-                        value={String(hour12)}
-                        onValueChange={(v) => setHour12(Number(v))}
+                        items={HOUR_ITEMS[timeFormat]}
+                        value={String(is24h ? hour : hour12)}
+                        onValueChange={(v) =>
+                            setHour(
+                                is24h ? Number(v) : to24h(Number(v), meridiem),
+                            )
+                        }
                     >
                         <SelectTrigger
                             size="sm"
@@ -76,7 +71,7 @@ export function AddTimePopover({
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                            {HOUR_ITEMS.map((item) => (
+                            {HOUR_ITEMS[timeFormat].map((item) => (
                                 <SelectItem
                                     key={item.value}
                                     value={item.value}
@@ -111,23 +106,25 @@ export function AddTimePopover({
                             ))}
                         </SelectContent>
                     </Select>
-                    <div className="ml-1 inline-flex h-7 overflow-hidden rounded-md border border-border">
-                        {(['AM', 'PM'] as const).map((m) => (
-                            <button
-                                key={m}
-                                type="button"
-                                aria-pressed={m === meridiem}
-                                onClick={() => setMeridiem(m)}
-                                className={
-                                    m === meridiem
-                                        ? 'inline-flex w-8 items-center justify-center bg-foreground text-[11px] font-medium text-background'
-                                        : 'inline-flex w-8 items-center justify-center text-[11px] font-medium text-muted-foreground hover:bg-muted'
-                                }
-                            >
-                                {m}
-                            </button>
-                        ))}
-                    </div>
+                    {!is24h && (
+                        <div className="ml-1 inline-flex h-7 overflow-hidden rounded-md border border-border">
+                            {(['AM', 'PM'] as const).map((m) => (
+                                <button
+                                    key={m}
+                                    type="button"
+                                    aria-pressed={m === meridiem}
+                                    onClick={() => setHour(to24h(hour12, m))}
+                                    className={
+                                        m === meridiem
+                                            ? 'inline-flex w-8 items-center justify-center bg-foreground text-[11px] font-medium text-background'
+                                            : 'inline-flex w-8 items-center justify-center text-[11px] font-medium text-muted-foreground hover:bg-muted'
+                                    }
+                                >
+                                    {m}
+                                </button>
+                            ))}
+                        </div>
+                    )}
                     <Button
                         size="sm"
                         className="ml-1 h-7 text-[12px]"

@@ -2,6 +2,7 @@ import { useHttp } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import { dayjs } from '@/lib/datetime/dayjs';
+import { type TimeFormat, timePattern } from '@/lib/datetime/time-format';
 import { nextSlot } from '@/routes/posts';
 
 /** Raw payload returned by GET posts/next-slot. */
@@ -43,8 +44,14 @@ export function deriveQueueStatus(payload: NextSlotPayload): QueueSlotStatus {
 }
 
 /** Format an ISO instant as a slot label in `tz`, e.g. "Tue, Jun 16 · 9:00 AM". */
-export function formatSlotLabel(iso: string, tz: string): string {
-    return dayjs(iso).tz(tz).format('ddd, MMM D · h:mm A');
+export function formatSlotLabel(
+    iso: string,
+    tz: string,
+    timeFormat: TimeFormat,
+): string {
+    return dayjs(iso)
+        .tz(tz)
+        .format(`ddd, MMM D · ${timePattern(timeFormat)}`);
 }
 
 /**
