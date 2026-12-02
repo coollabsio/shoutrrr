@@ -1,5 +1,6 @@
 import type { InertiaLinkProps } from '@inertiajs/react';
-import { usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
+import { useSyncExternalStore } from 'react';
 
 import { toUrl } from '@/lib/utils';
 
@@ -27,14 +28,70 @@ export type UseCurrentUrlReturn = {
     whenCurrentUrl: WhenCurrentUrlFn;
 };
 
+let pendingPath: string | null = null;
+const pendingListeners = new Set<() => void>();
+let stopListening: (() => void) | null = null;
+
+function setPendingPath(path: string | null): void {
+    if (path === pendingPath) {
+        return;
+    }
+
+    pendingPath = path;
+    pendingListeners.forEach((listener) => listener());
+}
+
+function subscribePendingPath(listener: () => void): () => void {
+    pendingListeners.add(listener);
+
+    if (pendingListeners.size === 1) {
+        const offStart = router.on('start', (event) => {
+            const { visit } = event.detail;
+
+            if (visit.method !== 'get' || visit.only.length > 0) {
+                return;
+            }
+
+            setPendingPath(visit.url.pathname);
+        });
+        const offFinish = router.on('finish', (event) => {
+            if (event.detail.visit.url.pathname === pendingPath) {
+                setPendingPath(null);
+            }
+        });
+
+        stopListening = () => {
+            offStart();
+            offFinish();
+        };
+    }
+
+    return () => {
+        pendingListeners.delete(listener);
+
+        if (pendingListeners.size === 0) {
+            stopListening?.();
+            stopListening = null;
+            pendingPath = null;
+        }
+    };
+}
+
 export function useCurrentUrl(): UseCurrentUrlReturn {
     const page = usePage();
-    const currentUrlPath = new URL(
-        page.url,
-        typeof window !== 'undefined'
-            ? window.location.origin
-            : 'http://localhost',
-    ).pathname;
+    const pendingUrlPath = useSyncExternalStore(
+        subscribePendingPath,
+        () => pendingPath,
+        () => null,
+    );
+    const currentUrlPath =
+        pendingUrlPath ??
+        new URL(
+            page.url,
+            typeof window !== 'undefined'
+                ? window.location.origin
+                : 'http://localhost',
+        ).pathname;
 
     const isCurrentUrl: IsCurrentUrlFn = (
         urlToCheck: NonNullable<InertiaLinkProps['href']>,

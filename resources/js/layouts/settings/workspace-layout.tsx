@@ -2,6 +2,7 @@ import { usePage } from '@inertiajs/react';
 import type { PropsWithChildren } from 'react';
 
 import Heading from '@/components/common/heading';
+import { PageTransition } from '@/components/layout/page-transition';
 
 export default function WorkspaceSettingsLayout({
     children,
@@ -19,7 +20,9 @@ export default function WorkspaceSettingsLayout({
                 }
             />
 
-            <section className="space-y-12">{children}</section>
+            <PageTransition scope="workspace-settings" className="space-y-12">
+                {children}
+            </PageTransition>
         </div>
     );
 }

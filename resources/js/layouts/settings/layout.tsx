@@ -2,6 +2,7 @@ import { Link, usePage } from '@inertiajs/react';
 import type { PropsWithChildren } from 'react';
 
 import Heading from '@/components/common/heading';
+import { PageTransition } from '@/components/layout/page-transition';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { useCurrentUrl } from '@/hooks/use-current-url';
@@ -84,9 +85,12 @@ export default function SettingsLayout({ children }: PropsWithChildren) {
                 <Separator className="my-6 lg:hidden" />
 
                 <div className="flex-1 md:max-w-2xl">
-                    <section className="max-w-xl space-y-12">
+                    <PageTransition
+                        scope="settings"
+                        className="max-w-xl space-y-12"
+                    >
                         {children}
-                    </section>
+                    </PageTransition>
                 </div>
             </div>
         </div>

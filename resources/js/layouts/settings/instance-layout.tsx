@@ -1,6 +1,7 @@
 import type { PropsWithChildren } from 'react';
 
 import Heading from '@/components/common/heading';
+import { PageTransition } from '@/components/layout/page-transition';
 
 export default function InstanceSettingsLayout({
     children,
@@ -12,7 +13,12 @@ export default function InstanceSettingsLayout({
                 description="Manage settings that affect every user on this self-hosted instance"
             />
 
-            <section className="min-w-0 space-y-12">{children}</section>
+            <PageTransition
+                scope="instance-settings"
+                className="min-w-0 space-y-12"
+            >
+                {children}
+            </PageTransition>
         </div>
     );
 }
