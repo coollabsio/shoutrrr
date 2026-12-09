@@ -335,14 +335,14 @@ class InstagramConnector implements PublishConnector
             throw new RuntimeException('Instagram access token unavailable; reconnect the account.');
         }
 
-        // IG media deletion is generally unsupported via the Graph API; best-effort the
-        // call and swallow a 4xx (matches how the API responds to unsupported deletes)
-        // rather than failing the whole delete flow over it.
+        // Requires `instagram_manage_contents`. 404 = already gone; any other non-2xx
+        // fails the job so we do not mark the target deleted locally while the post
+        // remains on Instagram (e.g. missing scope, ad posts, unsupported media type).
         $response = $this->http->delete($this->baseUrl().'/'.$id, ['access_token' => $token]);
 
-        $succeeded = $response->successful() || $response->status() === 404 || $response->clientError();
+        $this->meter(UsageCategory::Publish, UsageOperation::DELETE, $target->account, $response, succeeded: $response->successful() || $response->status() === 404);
 
-        $this->meter(UsageCategory::Publish, UsageOperation::DELETE, $target->account, $response, succeeded: $succeeded);
+        $this->throwUnlessDeleteAccepted($response);
     }
 
     private function mapFailure(Response $response): PublishResult
