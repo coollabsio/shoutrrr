@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Mcp\ServerCardController;
 use App\Http\Middleware\LogMcpOAuthRegistration;
 use App\Http\Middleware\RecordApiUsage;
 use App\Http\Middleware\StampMcpLastUsed;
@@ -43,3 +44,12 @@ Route::get('/mcp', function (Request $request) {
 
     return response('', 405)->header('Allow', 'POST');
 })->name('mcp.landing');
+
+// Public MCP discovery documents (server card + AI catalog). No auth and no
+// per-visitor data; `/mcp/server-card` is a distinct path from `/mcp`, so
+// neither the protocol route nor the landing route can match it.
+Route::middleware('throttle:60,1')->group(function (): void {
+    Route::get('/mcp/server-card', [ServerCardController::class, 'card'])->name('mcp.server-card');
+    Route::get('/.well-known/mcp/server-card.json', [ServerCardController::class, 'card'])->name('mcp.server-card.well-known');
+    Route::get('/.well-known/ai-catalog.json', [ServerCardController::class, 'catalog'])->name('mcp.ai-catalog');
+});
