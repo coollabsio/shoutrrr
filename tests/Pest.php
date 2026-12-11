@@ -177,7 +177,7 @@ function bindConnector(PublishResult|callable $result): void
  * with 'oauth_access_token_id' set so AccessToken::__get('id') proxies to the
  * underlying Token id, which is what WorkspaceTool::workspaceId() reads.
  */
-function bindTokenToWorkspace(User $user, Workspace $workspace, McpAccess $access = McpAccess::Full): void
+function bindTokenToWorkspace(User $user, Workspace $workspace, McpAccess $access = McpAccess::Full): McpGrantWorkspace
 {
     // A real MCP grant is only ever issued for a workspace the user belongs to
     // (CaptureMcpWorkspaceSelection verifies membership at consent), so model that.
@@ -204,7 +204,7 @@ function bindTokenToWorkspace(User $user, Workspace $workspace, McpAccess $acces
     ]);
     $token->save();
 
-    McpGrantWorkspace::create([
+    $grant = McpGrantWorkspace::create([
         'user_id' => $user->id,
         'client_id' => $client->id,
         'workspace_id' => $workspace->id,
@@ -221,6 +221,22 @@ function bindTokenToWorkspace(User $user, Workspace $workspace, McpAccess $acces
     // actingAs() stores the same $user instance on the guard, so token() remains
     // set when the tool resolves $request->user() from the auth guard.
     $user->withAccessToken($accessToken);
+
+    return $grant;
+}
+
+/**
+ * A real bearer JWT whose token id is the grant's access token, so HTTP calls to
+ * /mcp authenticate through the api guard (and honour revocation).
+ */
+function mcpBearerForGrant(McpGrantWorkspace $grant): string
+{
+    $result = User::query()->findOrFail($grant->user_id)->createToken('mcp-http-test');
+
+    Passport::token()->newQuery()->whereKey($grant->access_token_id)->delete();
+    $grant->forceFill(['access_token_id' => $result->token->id])->save();
+
+    return $result->accessToken;
 }
 
 /**

@@ -35,6 +35,7 @@ class McpGrantWorkspace extends Model
     {
         return [
             'access' => McpAccess::class,
+            'last_used_at' => 'immutable_datetime',
         ];
     }
 

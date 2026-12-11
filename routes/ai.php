@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Http\Middleware\LogMcpOAuthRegistration;
 use App\Http\Middleware\RecordApiUsage;
+use App\Http\Middleware\StampMcpLastUsed;
 use App\Mcp\Servers\ShoutrrrServer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -17,7 +18,7 @@ Route::middleware(['throttle:20,1', LogMcpOAuthRegistration::class])->group(func
 });
 
 Mcp::web('/mcp', ShoutrrrServer::class)
-    ->middleware(['auth:api', 'throttle:mcp', RecordApiUsage::class]);
+    ->middleware(['auth:api', StampMcpLastUsed::class, 'throttle:mcp', RecordApiUsage::class]);
 
 // Browsers that GET /mcp would otherwise hit the package's bare "405 Method Not
 // Allowed" handler, which renders as a confusing error page. Override the GET
