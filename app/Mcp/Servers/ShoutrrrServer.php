@@ -6,32 +6,41 @@ namespace App\Mcp\Servers;
 
 use App\Mcp\Tools\AddPostMediaTool;
 use App\Mcp\Tools\AddPostVideoFromUrlTool;
+use App\Mcp\Tools\ArchiveCommentThreadTool;
 use App\Mcp\Tools\CheckPostTool;
 use App\Mcp\Tools\CreateAccountSetTool;
 use App\Mcp\Tools\CreatePostTool;
 use App\Mcp\Tools\CreateShareLinkTool;
 use App\Mcp\Tools\DeleteAccountSetTool;
+use App\Mcp\Tools\DeleteCommentReplyTool;
 use App\Mcp\Tools\DeletePostTool;
 use App\Mcp\Tools\DeleteShareTool;
 use App\Mcp\Tools\GetAccountAnalyticsTool;
 use App\Mcp\Tools\GetAnalyticsSummaryTool;
 use App\Mcp\Tools\GetBestPostingTimesTool;
 use App\Mcp\Tools\GetCalendarTool;
+use App\Mcp\Tools\GetCommentThreadTool;
 use App\Mcp\Tools\GetPostingScheduleTool;
 use App\Mcp\Tools\GetPostMetricsTool;
 use App\Mcp\Tools\GetPostTool;
 use App\Mcp\Tools\GetWorkspaceContextTool;
+use App\Mcp\Tools\LikeCommentTool;
 use App\Mcp\Tools\ListAccountSetsTool;
+use App\Mcp\Tools\ListCommentThreadsTool;
 use App\Mcp\Tools\ListConnectedAccountsTool;
 use App\Mcp\Tools\ListPostAnalyticsTool;
 use App\Mcp\Tools\ListPostsTool;
 use App\Mcp\Tools\ListSharesTool;
 use App\Mcp\Tools\ListWorkspacesTool;
+use App\Mcp\Tools\MarkAllCommentsReadTool;
+use App\Mcp\Tools\MarkCommentThreadReadTool;
 use App\Mcp\Tools\PublishPostTool;
 use App\Mcp\Tools\QueuePostTool;
 use App\Mcp\Tools\RemovePostMediaTool;
+use App\Mcp\Tools\ReplyToCommentTool;
 use App\Mcp\Tools\RetryPostTargetTool;
 use App\Mcp\Tools\SchedulePostTool;
+use App\Mcp\Tools\UnlikeCommentTool;
 use App\Mcp\Tools\UpdateAccountSetTool;
 use App\Mcp\Tools\UpdatePostTool;
 use Laravel\Mcp\Server;
@@ -42,7 +51,7 @@ use Laravel\Mcp\Server\Tool;
 
 #[Name('Shoutrrr')]
 #[Version('1.0.0')]
-#[Instructions('Read and manage social posts, schedules, and connected accounts for one workspace. The workspace is fixed at connection time. Use list_workspaces to see which workspace this connection operates on; reconnect to switch. Write tools let you create and edit drafts, schedule, manage media and account sets, and share links. Irreversible outward-facing actions (publish_post_now, retry_post_target, delete_post) require explicit human confirmation — call them with confirm=true only after the human approves. Every post response includes a readiness block (publishable, issues, blocked with per-account messages); fix blocked items with update_post before scheduling. Write tools accept an optional idempotency_key: reuse it to retry safely. Call get_workspace_context to resolve relative times in the workspace timezone. Analytics tools (summary, per-account, per-post, best posting times) are read-only and absent when the instance has metrics turned off; they use the app timezone for windows and the workspace timezone for best posting times. Read-only connections only see read tools.')]
+#[Instructions('Read and manage social posts, schedules, and connected accounts for one workspace. The workspace is fixed at connection time. Use list_workspaces to see which workspace this connection operates on; reconnect to switch. Write tools let you create and edit drafts, schedule, manage media and account sets, and share links. Irreversible outward-facing actions (publish_post_now, retry_post_target, delete_post) require explicit human confirmation — call them with confirm=true only after the human approves. Every post response includes a readiness block (publishable, issues, blocked with per-account messages); fix blocked items with update_post before scheduling. Write tools accept an optional idempotency_key: reuse it to retry safely. Call get_workspace_context to resolve relative times in the workspace timezone. Analytics tools (summary, per-account, per-post, best posting times) are read-only and absent when the instance has metrics turned off; they use the app timezone for windows and the workspace timezone for best posting times. Comment tools (list and read threads, reply, like, delete your reply, mark read, archive) are absent when the instance has engagement turned off; reply_to_comment and delete_comment_reply require confirm=true. Read-only connections only see read tools.')]
 class ShoutrrrServer extends Server
 {
     /**
@@ -79,5 +88,14 @@ class ShoutrrrServer extends Server
         ListPostAnalyticsTool::class,
         GetPostMetricsTool::class,
         GetBestPostingTimesTool::class,
+        ListCommentThreadsTool::class,
+        GetCommentThreadTool::class,
+        ReplyToCommentTool::class,
+        LikeCommentTool::class,
+        UnlikeCommentTool::class,
+        DeleteCommentReplyTool::class,
+        MarkCommentThreadReadTool::class,
+        MarkAllCommentsReadTool::class,
+        ArchiveCommentThreadTool::class,
     ];
 }

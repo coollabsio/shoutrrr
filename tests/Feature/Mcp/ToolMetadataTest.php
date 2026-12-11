@@ -3,21 +3,27 @@
 use App\Enums\Platform;
 use App\Enums\PostStatus;
 use App\Mcp\Servers\ShoutrrrServer;
+use App\Mcp\Tools\DeleteCommentReplyTool;
 use App\Mcp\Tools\DeletePostTool;
 use App\Mcp\Tools\GetAccountAnalyticsTool;
 use App\Mcp\Tools\GetAnalyticsSummaryTool;
 use App\Mcp\Tools\GetBestPostingTimesTool;
 use App\Mcp\Tools\GetCalendarTool;
+use App\Mcp\Tools\GetCommentThreadTool;
 use App\Mcp\Tools\GetPostingScheduleTool;
 use App\Mcp\Tools\GetPostMetricsTool;
 use App\Mcp\Tools\GetPostTool;
 use App\Mcp\Tools\GetWorkspaceContextTool;
+use App\Mcp\Tools\LikeCommentTool;
 use App\Mcp\Tools\ListAccountSetsTool;
+use App\Mcp\Tools\ListCommentThreadsTool;
 use App\Mcp\Tools\ListConnectedAccountsTool;
 use App\Mcp\Tools\ListPostAnalyticsTool;
 use App\Mcp\Tools\ListPostsTool;
 use App\Mcp\Tools\ListWorkspacesTool;
+use App\Mcp\Tools\MarkAllCommentsReadTool;
 use App\Mcp\Tools\PublishPostTool;
+use App\Mcp\Tools\ReplyToCommentTool;
 use App\Mcp\Tools\UpdatePostTool;
 use App\Models\AccountSet;
 use App\Models\ConnectedAccount;
@@ -70,7 +76,13 @@ test('annotations follow the read, destructive, idempotent and open-world split'
         ->and($annotations(GetBestPostingTimesTool::class))->toMatchArray(['readOnlyHint' => true])
         ->and($annotations(DeletePostTool::class))->toMatchArray(['destructiveHint' => true])
         ->and($annotations(UpdatePostTool::class))->toMatchArray(['idempotentHint' => true, 'destructiveHint' => false])
-        ->and($annotations(PublishPostTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => false]);
+        ->and($annotations(PublishPostTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => false])
+        ->and($annotations(ListCommentThreadsTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(GetCommentThreadTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(ReplyToCommentTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => false])
+        ->and($annotations(LikeCommentTool::class))->toMatchArray(['openWorldHint' => true, 'idempotentHint' => true])
+        ->and($annotations(DeleteCommentReplyTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => true])
+        ->and($annotations(MarkAllCommentsReadTool::class))->toMatchArray(['idempotentHint' => true]);
 });
 
 test('read tool results match their declared output schema', function (): void {
