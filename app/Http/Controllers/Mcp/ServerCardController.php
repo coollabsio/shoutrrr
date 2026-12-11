@@ -27,22 +27,18 @@ class ServerCardController extends Controller
     private function respond(Request $request, array $document, string $contentType): Response
     {
         $body = (string) json_encode($document, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
-        $etag = '"'.sha1($body).'"';
 
-        $headers = [
+        $response = response($body, 200, [
             'Content-Type' => $contentType,
             'Access-Control-Allow-Origin' => '*',
             'Access-Control-Allow-Methods' => 'GET',
             'Access-Control-Allow-Headers' => 'Content-Type, If-None-Match',
             'Access-Control-Expose-Headers' => 'ETag',
             'Cache-Control' => 'public, max-age=3600',
-            'ETag' => $etag,
-        ];
+        ]);
+        $response->setEtag(sha1($body));
+        $response->isNotModified($request);
 
-        if ($request->headers->get('If-None-Match') === $etag) {
-            return response('', 304, $headers);
-        }
-
-        return response($body, 200, $headers);
+        return $response;
     }
 }

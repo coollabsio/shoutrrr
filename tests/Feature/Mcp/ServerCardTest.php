@@ -75,3 +75,14 @@ test('the GET /mcp landing page still works', function (): void {
         ->assertOk()
         ->assertInertia(fn ($page) => $page->component('mcp/landing'));
 });
+
+test('weak, listed and wildcard If-None-Match values return 304 and a mismatch returns 200', function (string $path): void {
+    $etag = $this->get($path)->headers->get('ETag');
+
+    foreach (['W/'.$etag, '"other", '.$etag, '*'] as $header) {
+        $this->get($path, ['If-None-Match' => $header])->assertStatus(304)
+            ->assertHeader('Access-Control-Allow-Origin', '*');
+    }
+
+    $this->get($path, ['If-None-Match' => '"other"'])->assertOk();
+})->with([...SERVER_CARD_PATHS, '/.well-known/ai-catalog.json']);
