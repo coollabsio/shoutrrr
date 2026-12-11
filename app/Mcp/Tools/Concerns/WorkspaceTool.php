@@ -6,6 +6,7 @@ namespace App\Mcp\Tools\Concerns;
 
 use App\Enums\IdempotencyAttemptKind;
 use App\Enums\McpAccess;
+use App\Mcp\Support\StoredToolError;
 use App\Models\IdempotencyKey;
 use App\Models\McpGrantWorkspace;
 use App\Models\Post;
@@ -163,10 +164,11 @@ abstract class WorkspaceTool extends Tool
      * runs. With one, the first call runs and its result is stored for 24 hours,
      * scoped to this user, OAuth client, and workspace (so a token refresh keeps
      * it); a repeat with the same arguments returns the stored result instead of
-     * acting twice. Error results are never stored, so a failed call can be
-     * retried with the same key.
+     * acting twice. Error Responses are never stored, so a failed call can be
+     * retried with the same key; a StoredToolError is stored and replayed as the
+     * same error, for sends that may have landed.
      *
-     * @param  Closure(): (array<string, mixed>|Response)  $run
+     * @param  Closure(): (array<string, mixed>|Response|StoredToolError)  $run
      */
     protected function idempotent(Request $request, Closure $run): Response|ResponseFactory
     {
@@ -210,6 +212,10 @@ abstract class WorkspaceTool extends Tool
             /** @var array<string, mixed> $stored */
             $stored = json_decode((string) $attempt->record->response_body, true, flags: JSON_THROW_ON_ERROR);
 
+            if (is_string($stored['__error'] ?? null)) {
+                return Response::error($stored['__error']);
+            }
+
             return Response::structured($stored);
         }
 
@@ -227,16 +233,26 @@ abstract class WorkspaceTool extends Tool
             return $result;
         }
 
+        if ($result instanceof StoredToolError) {
+            $store->complete($attempt->record, 200, 'application/json', json_encode(['__error' => $result->message], JSON_THROW_ON_ERROR));
+
+            return Response::error($result->message);
+        }
+
         $store->complete($attempt->record, 200, 'application/json', json_encode($result, JSON_THROW_ON_ERROR));
 
         return Response::structured($result);
     }
 
     /**
-     * @param  array<string, mixed>|Response  $result
+     * @param  array<string, mixed>|Response|StoredToolError  $result
      */
-    private function toToolResponse(array|Response $result): Response|ResponseFactory
+    private function toToolResponse(array|Response|StoredToolError $result): Response|ResponseFactory
     {
+        if ($result instanceof StoredToolError) {
+            return Response::error($result->message);
+        }
+
         return $result instanceof Response ? $result : Response::structured($result);
     }
 

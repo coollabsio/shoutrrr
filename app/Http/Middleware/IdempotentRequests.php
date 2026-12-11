@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Enums\IdempotencyAttemptKind;
+use App\Enums\IdempotencyDisposition;
 use App\Models\IdempotencyKey;
 use App\Services\Api\IdempotencyStore;
 use Closure;
@@ -16,7 +17,7 @@ use Throwable;
 
 /**
  * Honors an optional `Idempotency-Key` header on API write routes. The first
- * request with a key runs and its response (anything below 500) is stored for
+ * request with a key runs and its response (anything below 500, unless the route sets DISPOSITION) is stored for
  * 24 hours; a retry with the same key and body replays that response with
  * `Idempotent-Replayed: true`. Runs after ResolveApiWorkspace, so keys are
  * scoped per API key and a revoked key can never replay.
@@ -24,6 +25,9 @@ use Throwable;
 class IdempotentRequests
 {
     public const string HEADER = 'Idempotency-Key';
+
+    /** Request attribute a send endpoint sets to an IdempotencyDisposition. */
+    public const string DISPOSITION = 'idempotency.disposition';
 
     public function __construct(private readonly IdempotencyStore $store) {}
 
@@ -77,7 +81,13 @@ class IdempotentRequests
             throw $e;
         }
 
-        if ($response->getStatusCode() >= 500) {
+        $disposition = $request->attributes->get(self::DISPOSITION);
+
+        $release = $disposition instanceof IdempotencyDisposition
+            ? $disposition === IdempotencyDisposition::Release
+            : $response->getStatusCode() >= 500;
+
+        if ($release) {
             $this->store->release($record);
 
             return $response;
