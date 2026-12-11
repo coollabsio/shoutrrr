@@ -5,14 +5,15 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Dto\Post\DraftData;
+use App\Mcp\Schemas\PostInputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Services\Posts\DraftService;
 use App\Services\Posts\PostStaleWriteException;
+use App\Support\PostFormatGuard;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
-use Illuminate\Validation\Rule;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -36,32 +37,11 @@ class UpdatePostTool extends WorkspaceTool
         return $this->idempotent($request, function () use ($request, $drafts): array|Response {
             $validated = $request->validate([
                 'post_id' => ['required', 'string'],
-                'base_text' => ['present', 'nullable', 'string'],
-                'segments' => ['array'],
-                'segments.*' => ['string'],
-                'mentions' => ['array'],
-                'mentions.*.id' => ['required', 'string'],
-                'mentions.*.label' => ['required', 'string'],
-                'mentions.*.handles' => ['array'],
-                'mentions.*.handles.x' => ['nullable', 'string'],
-                'mentions.*.handles.bluesky' => ['nullable', 'string'],
-                'mentions.*.handles.linkedin' => ['nullable', 'string'],
-                'mentions.*.handles.linkedin_urn' => ['nullable', 'string', 'max:255'],
-                'destination' => ['required', 'array'],
-                'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
-                'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
-                'targets' => ['array'],
-                'targets.*.connected_account_id' => ['required', 'string'],
-                'targets.*.auto_split' => ['boolean'],
-                'targets.*.content_override' => ['nullable', 'array'],
-                'targets.*.content_override.text' => ['nullable', 'string'],
-                'targets.*.content_override.media_ids' => ['array'],
-                'targets.*.content_override.media_ids.*' => ['string'],
-                'media_ids' => ['array'],
-                'media_ids.*' => ['string'],
-                'auto_repost' => ['sometimes', 'nullable', 'boolean'],
+                ...PostInputSchema::rules(),
                 'expected_updated_at' => ['nullable', 'string'],
             ]);
+
+            PostFormatGuard::ensureSupported($validated['targets'] ?? []);
 
             $post = Post::query()->whereKey($validated['post_id'])->first();
             if ($post === null) {
@@ -85,16 +65,8 @@ class UpdatePostTool extends WorkspaceTool
     {
         return [
             'post_id' => $schema->string()->description('Id of the draft to update.')->required(),
-            'base_text' => $schema->string()->description('New post body text. Use {{mention:id}} tokens for platform-specific mentions.'),
-            'mentions' => $schema->array()->description('Mention placeholders with per-platform handles.'),
-            'destination' => $schema->object([
-                'kind' => $schema->string()->enum(['all', 'set', 'account'])->required(),
-                'id' => $schema->string(),
-            ])->description('Where to post.')->required(),
-            'media_ids' => $schema->array()->description('Ordered media ids to attach (from add_post_media).'),
-            'auto_repost' => $schema->boolean()->description('Per-post auto-boost override: true always reshares, false never does, omit to leave the current setting unchanged (null = each account\'s automatic performance gate).'),
+            ...PostInputSchema::properties($schema),
             'expected_updated_at' => $schema->string()->description('The post updated_at you last saw, for conflict detection.'),
-            'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
         ];
     }
 }

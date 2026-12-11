@@ -4,20 +4,22 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Dto\Post\DraftData;
+use App\Mcp\Schemas\PostInputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\User;
 use App\Services\Posts\DraftService;
+use App\Support\PostFormatGuard;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
-use Illuminate\Validation\Rule;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Create a new draft post in the bound workspace. Destination kind is all (every connected account), set (an account set id), or account (a single connected account id).')]
+#[Description('Create a new draft post in the bound workspace, with its text or thread segments, attached media and per-account overrides in one call. Destination kind is all (every connected account), set (an account set id), or account (a single connected account id). The result includes readiness: whether it can publish now and what blocks it.')]
 class CreatePostTool extends WorkspaceTool
 {
     use WritesWorkspace;
@@ -38,37 +40,14 @@ class CreatePostTool extends WorkspaceTool
                 return $denied;
             }
 
-            $validated = $request->validate([
-                'base_text' => ['present', 'nullable', 'string'],
-                'segments' => ['array'],
-                'segments.*' => ['string'],
-                'mentions' => ['array'],
-                'mentions.*.id' => ['required', 'string'],
-                'mentions.*.label' => ['required', 'string'],
-                'mentions.*.handles' => ['array'],
-                'mentions.*.handles.x' => ['nullable', 'string'],
-                'mentions.*.handles.bluesky' => ['nullable', 'string'],
-                'mentions.*.handles.linkedin' => ['nullable', 'string'],
-                'mentions.*.handles.linkedin_urn' => ['nullable', 'string', 'max:255'],
-                'destination' => ['required', 'array'],
-                'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
-                'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
-            ]);
+            $validated = $request->validate(PostInputSchema::rules());
+
+            PostFormatGuard::ensureSupported($validated['targets'] ?? []);
 
             /** @var User $user */
             $user = $request->user();
 
-            $segments = isset($validated['segments']) && $validated['segments'] !== []
-                ? array_values($validated['segments'])
-                : [(string) ($validated['base_text'] ?? '')];
-
-            $post = $drafts->createDraft(
-                $workspaceId,
-                $user,
-                $validated['destination'],
-                $segments,
-                $validated['mentions'] ?? [],
-            );
+            $post = $drafts->createDraftWithContent($workspaceId, $user, DraftData::fromArray($validated));
 
             return $this->postPayload($post);
         });
@@ -79,14 +58,6 @@ class CreatePostTool extends WorkspaceTool
      */
     public function schema(JsonSchema $schema): array
     {
-        return [
-            'base_text' => $schema->string()->description('The post body text. Use {{mention:id}} tokens for platform-specific mentions.'),
-            'mentions' => $schema->array()->description('Mention placeholders with per-platform handles.'),
-            'destination' => $schema->object([
-                'kind' => $schema->string()->enum(['all', 'set', 'account'])->required(),
-                'id' => $schema->string()->description('Account set id (kind=set) or connected account id (kind=account).'),
-            ])->description('Where to post.')->required(),
-            'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
-        ];
+        return PostInputSchema::properties($schema);
     }
 }

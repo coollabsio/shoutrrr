@@ -5,12 +5,11 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1;
 
 use App\Dto\Post\DraftData;
-use App\Enums\PostFormat;
 use App\Enums\PostStatus;
 use App\Http\Controllers\Api\V1\Concerns\ResolvesWorkspacePost;
 use App\Http\Controllers\Controller;
 use App\Jobs\DeletePostTarget;
-use App\Models\ConnectedAccount;
+use App\Mcp\Schemas\PostInputSchema;
 use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\User;
@@ -18,13 +17,12 @@ use App\Services\Posts\DraftService;
 use App\Services\Posts\PostReadiness;
 use App\Services\Posts\PostStaleWriteException;
 use App\Support\CursorPage;
+use App\Support\PostFormatGuard;
 use App\Support\PostListItem;
 use App\Support\PostView;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
-use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 
 class PostsController extends Controller
 {
@@ -74,45 +72,14 @@ class PostsController extends Controller
     {
         $this->authorize('create', Post::class);
 
-        $validated = $request->validate([
-            'base_text' => ['present', 'nullable', 'string'],
-            'segments' => ['array'],
-            'segments.*' => ['string'],
-            'mentions' => ['array'],
-            'mentions.*.id' => ['required', 'string'],
-            'mentions.*.label' => ['required', 'string'],
-            'mentions.*.handles' => ['array'],
-            'mentions.*.handles.x' => ['nullable', 'string'],
-            'mentions.*.handles.bluesky' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin_urn' => ['nullable', 'string', 'max:255'],
-            'destination' => ['required', 'array'],
-            'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
-            'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
-            'targets' => ['array'],
-            'targets.*.connected_account_id' => ['required', 'string'],
-            'targets.*.format' => ['nullable', Rule::enum(PostFormat::class)],
-            'auto_repost' => ['sometimes', 'nullable', 'boolean'],
-        ]);
+        $validated = $request->validate(PostInputSchema::rules());
 
-        $this->ensureFormatsSupported($validated['targets'] ?? []);
+        PostFormatGuard::ensureSupported($validated['targets'] ?? []);
 
         /** @var User $user */
         $user = $request->user();
 
-        $segments = isset($validated['segments']) && $validated['segments'] !== []
-            ? array_values($validated['segments'])
-            : [(string) ($validated['base_text'] ?? '')];
-
-        $post = $drafts->createDraft(
-            (string) Context::get('workspace_id'),
-            $user,
-            $validated['destination'],
-            $segments,
-            $validated['mentions'] ?? [],
-            $validated['auto_repost'] ?? null,
-            DraftData::fromArray($validated),
-        );
+        $post = $drafts->createDraftWithContent((string) Context::get('workspace_id'), $user, DraftData::fromArray($validated));
 
         return response()->json(['post' => PostView::withReadiness($post->fresh(['targets.account', 'media']))], 201);
     }
@@ -123,35 +90,11 @@ class PostsController extends Controller
         $this->authorize('update', $model);
 
         $validated = $request->validate([
-            'base_text' => ['present', 'nullable', 'string'],
-            'segments' => ['array'],
-            'segments.*' => ['string'],
-            'mentions' => ['array'],
-            'mentions.*.id' => ['required', 'string'],
-            'mentions.*.label' => ['required', 'string'],
-            'mentions.*.handles' => ['array'],
-            'mentions.*.handles.x' => ['nullable', 'string'],
-            'mentions.*.handles.bluesky' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin_urn' => ['nullable', 'string', 'max:255'],
-            'destination' => ['required', 'array'],
-            'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
-            'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
-            'targets' => ['array'],
-            'targets.*.connected_account_id' => ['required', 'string'],
-            'targets.*.auto_split' => ['boolean'],
-            'targets.*.format' => ['nullable', Rule::enum(PostFormat::class)],
-            'targets.*.content_override' => ['nullable', 'array'],
-            'targets.*.content_override.text' => ['nullable', 'string'],
-            'targets.*.content_override.media_ids' => ['array'],
-            'targets.*.content_override.media_ids.*' => ['string'],
-            'media_ids' => ['array'],
-            'media_ids.*' => ['string'],
-            'auto_repost' => ['sometimes', 'nullable', 'boolean'],
+            ...PostInputSchema::rules(),
             'expected_updated_at' => ['nullable', 'string'],
         ]);
 
-        $this->ensureFormatsSupported($validated['targets'] ?? []);
+        PostFormatGuard::ensureSupported($validated['targets'] ?? []);
 
         try {
             $updated = $drafts->updateDraft($model, DraftData::fromArray($validated));
@@ -184,46 +127,5 @@ class PostsController extends Controller
         $model->forceFill(['status' => PostStatus::Deleted->value, 'deleted_at' => now()])->save();
 
         return response()->json(['deleted' => true, 'remote' => true, 'message' => 'Remote deletion queued for published targets.']);
-    }
-
-    /**
-     * Reject a per-target `format` the target's platform does not offer (e.g.
-     * Reels on X) — the same set the web composer exposes via PostFormat::forPlatform.
-     *
-     * @param  array<int, array{connected_account_id: string, format?: string|null}>  $targets
-     *
-     * @throws ValidationException
-     */
-    private function ensureFormatsSupported(array $targets): void
-    {
-        $accounts = ConnectedAccount::query()
-            ->whereKey(array_column($targets, 'connected_account_id'))
-            ->get()
-            ->keyBy('id');
-        $errors = [];
-
-        foreach ($targets as $index => $target) {
-            $format = PostFormat::tryFrom((string) ($target['format'] ?? ''));
-
-            if (! $format instanceof PostFormat) {
-                continue;
-            }
-
-            $account = $accounts->get($target['connected_account_id']);
-
-            if (! $account instanceof ConnectedAccount) {
-                $errors["targets.{$index}.connected_account_id"] = 'No connected account with that id exists in this workspace.';
-
-                continue;
-            }
-
-            if (! in_array($format, PostFormat::forPlatform($account->platform), true)) {
-                $errors["targets.{$index}.format"] = "The {$format->value} format is not available on {$account->platform->value}.";
-            }
-        }
-
-        if ($errors !== []) {
-            throw ValidationException::withMessages($errors);
-        }
     }
 }
