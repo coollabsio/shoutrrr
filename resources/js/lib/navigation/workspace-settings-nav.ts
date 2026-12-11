@@ -2,11 +2,13 @@ import type { Link } from '@inertiajs/react';
 
 import BillingController from '@/actions/App/Http/Controllers/BillingController';
 import ApiKeysController from '@/actions/App/Http/Controllers/Settings/ApiKeysController';
+import ConnectedAgentsController from '@/actions/App/Http/Controllers/Settings/ConnectedAgentsController';
 import WorkspaceSettingsController from '@/actions/App/Http/Controllers/Settings/WorkspaceSettingsController';
 
 export type WorkspaceSettingsNavKey =
     | 'overview'
     | 'members'
+    | 'agents'
     | 'apiKeys'
     | 'subscription';
 
@@ -36,6 +38,11 @@ export function workspaceSettingsNavItems({
             key: 'members',
             title: 'Members',
             href: WorkspaceSettingsController.showMembers(),
+        },
+        {
+            key: 'agents',
+            title: 'Connected agents',
+            href: ConnectedAgentsController.index(),
         },
     ];
 

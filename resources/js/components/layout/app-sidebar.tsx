@@ -9,6 +9,7 @@ import { SidebarFooterCard } from '@/components/layout/sidebar-footer-card';
 import type { IconComponent } from '@/components/ui/icons';
 import {
     Blocks,
+    Bot,
     CalendarDays,
     ChartColumn,
     CreditCard,
@@ -79,6 +80,7 @@ export const instanceSettingsLabel = 'Instance settings';
 const workspaceSettingsIcons: Record<WorkspaceSettingsNavKey, IconComponent> = {
     overview: Settings,
     members: Users,
+    agents: Bot,
     apiKeys: KeyRound,
     subscription: CreditCard,
 };

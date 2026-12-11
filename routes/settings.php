@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\Settings\ApiKeysController;
+use App\Http\Controllers\Settings\ConnectedAgentsController;
 use App\Http\Controllers\Settings\ConnectionsController;
 use App\Http\Controllers\Settings\InstanceSettingsController;
 use App\Http\Controllers\Settings\NativeTrackingController;
@@ -31,6 +32,9 @@ Route::middleware(['auth'])->group(function () {
     Route::get('settings/workspace/api-keys', [ApiKeysController::class, 'index'])->name('settings.workspace.api-keys');
     Route::post('settings/workspace/api-keys', [ApiKeysController::class, 'store'])->name('settings.workspace.api-keys.store');
     Route::delete('settings/workspace/api-keys/{apiKey}', [ApiKeysController::class, 'destroy'])->name('settings.workspace.api-keys.destroy');
+
+    Route::get('settings/workspace/agents', [ConnectedAgentsController::class, 'index'])->name('settings.workspace.agents');
+    Route::delete('settings/workspace/agents/{grant}', [ConnectedAgentsController::class, 'destroy'])->name('settings.workspace.agents.destroy');
 
     Route::get('sync', [SyncPipelinesController::class, 'index'])->name('sync.index');
     Route::post('sync', [SyncPipelinesController::class, 'store'])->name('sync.store');
