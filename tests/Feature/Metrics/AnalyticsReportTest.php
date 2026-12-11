@@ -121,3 +121,25 @@ test('clampDays bounds input', function (): void {
         ->and($report->clampDays(1))->toBe(7)
         ->and($report->clampDays(999))->toBe(365);
 });
+
+test('account-filtered post performance sums only that accounts engagement', function (): void {
+    $mine = ConnectedAccount::factory()->for($this->workspace)->create();
+    $other = ConnectedAccount::factory()->for($this->workspace)->create();
+    $post = publishedPost($this, Date::now()->subDay(), $mine);
+    PostTarget::factory()->create([
+        'post_id' => $post->id,
+        'connected_account_id' => $other->id,
+        'likes' => 100,
+        'comments' => 10,
+        'reposts' => 1,
+        'metrics_status' => MetricsStatus::Ok->value,
+    ]);
+
+    $report = app(AnalyticsReport::class);
+    $filtered = $report->postPerformance(90, $mine->id, null, 10)->items()[0];
+    $unfiltered = $report->postPerformance(90, null, null, 10)->items()[0];
+
+    expect($filtered['targets'])->toHaveCount(1)
+        ->and($filtered['engagement'])->toBe(8)
+        ->and($unfiltered['engagement'])->toBe(119);
+});

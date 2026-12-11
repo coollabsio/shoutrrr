@@ -70,17 +70,21 @@ class AnalyticsReport
             ->orderBy('published_at', 'desc')
             ->orderBy('id', 'desc')
             ->cursorPaginate($limit, ['*'], 'cursor', $cursor)
-            ->through(fn (Post $post): array => [
-                'id' => $post->id,
-                'title' => $this->resolveTitle($post),
-                'published_at' => $post->published_at,
-                'engagement' => (int) $post->targets->sum(fn (PostTarget $t): int => $t->likes + $t->comments + $t->reposts),
-                'targets' => $post->targets
-                    ->when($accountId, fn (Collection $targets) => $targets->where('connected_account_id', $accountId))
-                    ->map(fn (PostTarget $t): array => $this->targetNumbers($t))
-                    ->values()
-                    ->all(),
-            ]);
+            ->through(function (Post $post) use ($accountId): array {
+                $targets = $post->targets
+                    ->when($accountId, fn (Collection $all) => $all->where('connected_account_id', $accountId))
+                    ->values();
+
+                return [
+                    'id' => $post->id,
+                    'title' => $this->resolveTitle($post),
+                    'published_at' => $post->published_at,
+                    'engagement' => (int) $targets->sum(fn (PostTarget $t): int => $t->likes + $t->comments + $t->reposts),
+                    'targets' => $targets
+                        ->map(fn (PostTarget $t): array => $this->targetNumbers($t))
+                        ->all(),
+                ];
+            });
     }
 
     /**
