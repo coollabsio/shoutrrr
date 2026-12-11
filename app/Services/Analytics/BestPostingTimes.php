@@ -9,6 +9,7 @@ use App\Enums\PostStatus;
 use App\Enums\PostTargetStatus;
 use App\Models\PostTarget;
 use App\Support\WorkspaceTimezone;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
 
@@ -43,9 +44,9 @@ class BestPostingTimes
             ->whereHas('post', fn ($post) => $post
                 ->where('workspace_id', $workspaceId)
                 ->whereIn('status', [PostStatus::Published->value, PostStatus::Partial->value]))
-            ->where(fn ($query) => $query
+            ->where(fn (Builder $query) => $query
                 ->where('posted_at', '>=', $cutoff)
-                ->orWhere(fn ($query) => $query
+                ->orWhere(fn (Builder $query) => $query
                     ->whereNull('posted_at')
                     ->whereHas('post', fn ($post) => $post->where('published_at', '>=', $cutoff))))
             ->get()
