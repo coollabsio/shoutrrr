@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Mcp\Tools\Concerns\WorkspaceTool;
-use App\Models\PostingSchedule;
 use App\Models\Workspace;
 use App\Services\Posts\NextSlotResolver;
+use App\Support\WorkspaceTimezone;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -29,8 +29,7 @@ class GetWorkspaceContextTool extends WorkspaceTool
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
         }
 
-        $timezone = PostingSchedule::query()->where('workspace_id', $workspace->id)->value('timezone')
-            ?? (string) config('app.timezone');
+        $timezone = WorkspaceTimezone::for($workspace->id);
         $now = now($timezone);
 
         return Response::structured([
