@@ -44,7 +44,7 @@ class PostActionsController extends Controller
         }
         $model->save();
 
-        return response()->json(['post' => PostView::make($model->fresh(['targets.account', 'media']))]);
+        return response()->json(['post' => PostView::withReadiness($model->fresh(['targets.account', 'media']))]);
     }
 
     public function queue(string $id, NextSlotResolver $resolver): JsonResponse
@@ -63,7 +63,7 @@ class PostActionsController extends Controller
         $model->status = PostStatus::Scheduled;
         $model->save();
 
-        return response()->json(['post' => PostView::make($model->fresh(['targets.account', 'media']))]);
+        return response()->json(['post' => PostView::withReadiness($model->fresh(['targets.account', 'media']))]);
     }
 
     public function publish(string $id, PublishDispatcher $dispatcher, PublishPrecheck $precheck): JsonResponse
@@ -85,7 +85,7 @@ class PostActionsController extends Controller
         return response()->json([
             'status' => 'queued',
             'message' => 'Publishing started. Poll GET /posts/{id} for per-target status.',
-            'post' => PostView::make($model->fresh(['targets.account', 'media'])),
+            'post' => PostView::withReadiness($model->fresh(['targets.account', 'media'])),
         ], 202);
     }
 
@@ -116,7 +116,7 @@ class PostActionsController extends Controller
 
         return response()->json([
             'status' => 'queued',
-            'post' => PostView::make($model->fresh(['targets.account', 'media'])),
+            'post' => PostView::withReadiness($model->fresh(['targets.account', 'media'])),
         ], 202);
     }
 }

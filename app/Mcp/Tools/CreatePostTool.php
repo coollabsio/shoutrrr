@@ -8,18 +8,18 @@ use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
 use App\Models\User;
 use App\Services\Posts\DraftService;
-use App\Support\PostView;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Validation\Rule;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
 #[Description('Create a new draft post in the bound workspace. Destination kind is all (every connected account), set (an account set id), or account (a single connected account id).')]
 class CreatePostTool extends WorkspaceTool
 {
-    public function handle(Request $request, DraftService $drafts): Response
+    public function handle(Request $request, DraftService $drafts): Response|ResponseFactory
     {
         $workspaceId = $this->bindWorkspace($request);
         if ($workspaceId === null) {
@@ -62,7 +62,7 @@ class CreatePostTool extends WorkspaceTool
             $validated['mentions'] ?? [],
         );
 
-        return Response::text(json_encode(PostView::make($post->fresh(['targets.account', 'media'])), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+        return $this->postResponse($post);
     }
 
     /**

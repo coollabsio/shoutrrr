@@ -7,17 +7,17 @@ namespace App\Mcp\Tools;
 use App\Enums\PostStatus;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
-use App\Support\PostView;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
 #[Description('Schedule a post for a specific future time (ISO-8601). Omit scheduled_at or pass null to un-schedule back to draft.')]
 class SchedulePostTool extends WorkspaceTool
 {
-    public function handle(Request $request): Response
+    public function handle(Request $request): Response|ResponseFactory
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
@@ -44,7 +44,7 @@ class SchedulePostTool extends WorkspaceTool
         }
         $post->save();
 
-        return Response::text(json_encode(PostView::make($post->fresh(['targets.account', 'media'])), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+        return $this->postResponse($post);
     }
 
     /**

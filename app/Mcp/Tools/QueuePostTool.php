@@ -9,17 +9,17 @@ use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
 use App\Models\Workspace;
 use App\Services\Posts\NextSlotResolver;
-use App\Support\PostView;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
 #[Description('Schedule a post into the next open slot of the workspace posting schedule.')]
 class QueuePostTool extends WorkspaceTool
 {
-    public function handle(Request $request, NextSlotResolver $resolver): Response
+    public function handle(Request $request, NextSlotResolver $resolver): Response|ResponseFactory
     {
         $workspaceId = $this->bindWorkspace($request);
         if ($workspaceId === null) {
@@ -44,7 +44,7 @@ class QueuePostTool extends WorkspaceTool
         $post->status = PostStatus::Scheduled;
         $post->save();
 
-        return Response::text(json_encode(PostView::make($post->fresh(['targets.account', 'media'])), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+        return $this->postResponse($post);
     }
 
     /**

@@ -15,6 +15,7 @@ use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\User;
 use App\Services\Posts\DraftService;
+use App\Services\Posts\PostReadiness;
 use App\Services\Posts\PostStaleWriteException;
 use App\Support\CursorPage;
 use App\Support\PostListItem;
@@ -52,7 +53,21 @@ class PostsController extends Controller
     {
         $model = $this->findPostOrFail($id);
 
-        return response()->json(['post' => PostView::make($model->load(['targets.account', 'media']))]);
+        return response()->json(['post' => PostView::withReadiness($model->load(['targets.account', 'media']))]);
+    }
+
+    /**
+     * Check whether a post can publish.
+     *
+     * Returns the same `readiness` block every single-post response carries:
+     * `publishable`, post-level `issues` (`no_targets`), and `blocked` accounts
+     * with their issue codes and a human-readable message.
+     */
+    public function check(string $id, PostReadiness $readiness): JsonResponse
+    {
+        $model = $this->findPostOrFail($id);
+
+        return response()->json(['readiness' => $readiness->for($model)]);
     }
 
     public function store(Request $request, DraftService $drafts): JsonResponse
@@ -99,7 +114,7 @@ class PostsController extends Controller
             DraftData::fromArray($validated),
         );
 
-        return response()->json(['post' => PostView::make($post->fresh(['targets.account', 'media']))], 201);
+        return response()->json(['post' => PostView::withReadiness($post->fresh(['targets.account', 'media']))], 201);
     }
 
     public function update(Request $request, string $id, DraftService $drafts): JsonResponse
@@ -144,7 +159,7 @@ class PostsController extends Controller
             abort(409, $e->getMessage());
         }
 
-        return response()->json(['post' => PostView::make($updated->fresh(['targets.account', 'media']))]);
+        return response()->json(['post' => PostView::withReadiness($updated->fresh(['targets.account', 'media']))]);
     }
 
     public function destroy(string $id): JsonResponse

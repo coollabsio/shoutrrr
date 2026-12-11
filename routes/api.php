@@ -20,6 +20,7 @@ Route::middleware(['auth:api', ResolveApiWorkspace::class, 'throttle:api', Recor
         Route::get('connected-accounts', [ConnectedAccountsController::class, 'index']);
         Route::get('posts', [PostsController::class, 'index']);
         Route::get('posts/{id}', [PostsController::class, 'show']);
+        Route::get('posts/{id}/check', [PostsController::class, 'check']);
         Route::get('account-sets', [AccountSetsController::class, 'index']);
         Route::get('calendar', [CalendarController::class, 'index']);
         Route::get('posting-schedule', [PostingScheduleController::class, 'show']);

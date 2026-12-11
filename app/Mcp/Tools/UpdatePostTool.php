@@ -9,18 +9,18 @@ use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
 use App\Services\Posts\DraftService;
 use App\Services\Posts\PostStaleWriteException;
-use App\Support\PostView;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Validation\Rule;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
 #[Description('Update a draft post: text, destination, per-account overrides, and attached media. Pass expected_updated_at (from get_post) for optimistic concurrency; a mismatch returns a stale-write error.')]
 class UpdatePostTool extends WorkspaceTool
 {
-    public function handle(Request $request, DraftService $drafts): Response
+    public function handle(Request $request, DraftService $drafts): Response|ResponseFactory
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
@@ -66,7 +66,7 @@ class UpdatePostTool extends WorkspaceTool
             return Response::error($e->getMessage().' Re-fetch the post with get_post for the current expected_updated_at, then retry.');
         }
 
-        return Response::text(json_encode(PostView::make($updated->fresh(['targets.account', 'media'])), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+        return $this->postResponse($updated);
     }
 
     /**

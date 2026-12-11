@@ -6,17 +6,17 @@ namespace App\Mcp\Tools;
 
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
-use App\Support\PostView;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
 #[Description('Get one post by id, including per-target publish status and attempts.')]
 class GetPostTool extends WorkspaceTool
 {
-    public function handle(Request $request): Response
+    public function handle(Request $request): Response|ResponseFactory
     {
         $workspaceId = $this->bindWorkspace($request);
 
@@ -37,7 +37,7 @@ class GetPostTool extends WorkspaceTool
             return Response::error('No post with that id exists in this workspace.');
         }
 
-        return Response::text(json_encode(PostView::make($post), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+        return $this->postResponse($post);
     }
 
     /**

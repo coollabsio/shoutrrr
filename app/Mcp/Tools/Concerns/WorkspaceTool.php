@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace App\Mcp\Tools\Concerns;
 
 use App\Models\McpGrantWorkspace;
+use App\Models\Post;
 use App\Models\User;
+use App\Support\PostView;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Gate;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Tool;
 use Laravel\Passport\AccessToken;
 
@@ -98,5 +101,13 @@ abstract class WorkspaceTool extends Tool
         return Response::error(
             $consequence.' This action cannot be undone. Confirm with the human, then call again with confirm set to true.'
         );
+    }
+
+    /**
+     * A single post as structured tool output, with its publish readiness.
+     */
+    protected function postResponse(Post $post): ResponseFactory
+    {
+        return Response::structured(PostView::withReadiness($post->fresh(['targets.account', 'media']) ?? $post));
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Servers;
 
 use App\Mcp\Tools\AddPostMediaTool;
+use App\Mcp\Tools\CheckPostTool;
 use App\Mcp\Tools\CreateAccountSetTool;
 use App\Mcp\Tools\CreatePostTool;
 use App\Mcp\Tools\CreateShareLinkTool;
@@ -42,6 +43,7 @@ class ShoutrrrServer extends Server
      */
     protected array $tools = [
         GetPostTool::class,
+        CheckPostTool::class,
         ListWorkspacesTool::class,
         ListPostsTool::class,
         GetCalendarTool::class,
