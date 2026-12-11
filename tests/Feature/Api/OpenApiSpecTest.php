@@ -65,3 +65,37 @@ test('openapi spec offers the Idempotency-Key header on writes only', function (
         ->and($headerNames($paths['/posts/{id}/publish']['post']))->toContain('Idempotency-Key')
         ->and($headerNames($paths['/posts']['get']))->not->toContain('Idempotency-Key');
 });
+
+test('openapi spec documents every analytics, comment and conversation route', function (): void {
+    $paths = $this->getJson('/api/v1/openapi.json')->json('paths');
+
+    expect($paths)->toHaveKeys([
+        '/analytics/summary',
+        '/analytics/accounts',
+        '/analytics/posts',
+        '/analytics/best-times',
+        '/posts/{id}/metrics',
+        '/comment-threads',
+        '/comment-threads/{id}',
+        '/comment-threads/read-all',
+        '/comment-threads/{id}/read',
+        '/comment-threads/{id}/archive',
+        '/comments/{id}/replies',
+        '/comments/{id}/like',
+        '/comments/{id}',
+        '/conversations',
+        '/conversations/{id}/messages',
+        '/conversations/{id}/read',
+        '/conversations/{id}/archive',
+    ]);
+});
+
+test('openapi spec offers Idempotency-Key on comment replies and explains the send retry rule', function (): void {
+    $response = $this->getJson('/api/v1/openapi.json');
+    $paths = $response->json('paths');
+    $headerNames = collect($paths['/comments/{id}/replies']['post']['parameters'] ?? [])
+        ->where('in', 'header')->pluck('name')->all();
+
+    expect($headerNames)->toContain('Idempotency-Key')
+        ->and($response->json('info.description'))->toContain('may have reached the platform');
+});

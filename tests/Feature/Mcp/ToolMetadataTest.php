@@ -39,6 +39,7 @@ use App\Models\PostingSchedule;
 use App\Models\PostMedia;
 use App\Models\User;
 use App\Models\Workspace;
+use Laravel\Mcp\Server\Attributes\Instructions;
 
 /**
  * @return list<class-string>
@@ -131,4 +132,26 @@ test('read tool results match their declared output schema', function (): void {
 
         expectMatchesSchema(app($class)->toArray()['outputSchema'], $content, $class);
     }
+});
+
+test('a full connection registers all 44 tools', function (): void {
+    [$user] = metadataActor();
+
+    expect(registeredToolClasses())->toHaveCount(44);
+
+    ShoutrrrServer::actingAs($user)->tools()->assertRegistered(registeredToolClasses());
+});
+
+test('server instructions tell agents how comments, direct messages and analytics behave', function (): void {
+    $instructions = (new ReflectionClass(ShoutrrrServer::class))->getAttributes(Instructions::class)[0]->newInstance()->value;
+
+    expect($instructions)->toContain('list_comment_threads')
+        ->toContain('list_conversations')
+        ->toContain('confirm=true')
+        ->toContain('send_status: sending')
+        ->toContain('get_comment_thread')
+        ->toContain('24 hours')
+        ->toContain('media_ids')
+        ->toContain('instance timezone')
+        ->toContain('workspace timezone');
 });
