@@ -41,3 +41,27 @@ test('openapi spec documents the video upload endpoints', function (): void {
 
     expect($paths)->toHaveKeys(['/media/video/upload-url', '/media/video']);
 });
+
+test('openapi spec documents the readiness check endpoint', function (): void {
+    $paths = $this->getJson('/api/v1/openapi.json')->json('paths');
+
+    expect($paths)->toHaveKey('/posts/{id}/check');
+});
+
+test('openapi spec explains publish refusals and idempotency', function (): void {
+    $spec = json_encode($this->getJson('/api/v1/openapi.json')->json(), JSON_THROW_ON_ERROR);
+
+    expect($spec)->toContain('402')
+        ->toContain('Idempotency-Key')
+        ->toContain('X-RateLimit-Remaining');
+});
+
+test('openapi spec offers the Idempotency-Key header on writes only', function (): void {
+    $paths = $this->getJson('/api/v1/openapi.json')->json('paths');
+    $headerNames = fn (array $operation): array => collect($operation['parameters'] ?? [])
+        ->where('in', 'header')->pluck('name')->all();
+
+    expect($headerNames($paths['/posts']['post']))->toContain('Idempotency-Key')
+        ->and($headerNames($paths['/posts/{id}/publish']['post']))->toContain('Idempotency-Key')
+        ->and($headerNames($paths['/posts']['get']))->not->toContain('Idempotency-Key');
+});

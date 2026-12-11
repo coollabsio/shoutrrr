@@ -42,6 +42,10 @@ class DeleteShareTool extends WorkspaceTool
             return Response::error('No post with that id exists in this workspace.');
         }
 
+        if ($denied = $this->authorize($request, 'update', $post)) {
+            return $denied;
+        }
+
         $share = PostShare::query()->whereKey($validated['share_id'])->first();
         if ($share === null || $share->post_id !== $post->id) {
             return Response::error('No share with that id exists for this post.');

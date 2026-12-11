@@ -48,6 +48,10 @@ class UpdateAccountSetTool extends WorkspaceTool
                 return Response::error('No account set with that id exists in this workspace.');
             }
 
+            if ($denied = $this->authorize($request, 'update', $set)) {
+                return $denied;
+            }
+
             $set->update(['name' => $validated['name']]);
             $set->accounts()->sync($this->scopedAccountIds($set->workspace_id, $validated['connected_account_ids'] ?? []));
 

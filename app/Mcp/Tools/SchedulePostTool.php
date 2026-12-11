@@ -48,6 +48,10 @@ class SchedulePostTool extends WorkspaceTool
                 return Response::error('No post with that id exists in this workspace.');
             }
 
+            if ($denied = $this->authorize($request, 'update', $post)) {
+                return $denied;
+            }
+
             if (($validated['scheduled_at'] ?? null) !== null) {
                 if ($refusal = $this->refuseUnpublishable($post)) {
                     return $refusal;

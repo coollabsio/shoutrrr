@@ -37,7 +37,7 @@ use Laravel\Mcp\Server\Tool;
 
 #[Name('Shoutrrr')]
 #[Version('1.0.0')]
-#[Instructions('Read and manage social posts, schedules, and connected accounts for one workspace. The workspace is fixed at connection time. Use list_workspaces to see which workspace this connection operates on; reconnect to switch. Write tools let you create and edit drafts, schedule, manage media and account sets, and share links. Irreversible outward-facing actions (publish_post_now, retry_post_target, delete_post) require explicit human confirmation — call them with confirm=true only after the human approves.')]
+#[Instructions('Read and manage social posts, schedules, and connected accounts for one workspace. The workspace is fixed at connection time. Use list_workspaces to see which workspace this connection operates on; reconnect to switch. Write tools let you create and edit drafts, schedule, manage media and account sets, and share links. Irreversible outward-facing actions (publish_post_now, retry_post_target, delete_post) require explicit human confirmation — call them with confirm=true only after the human approves. Every post response includes a readiness block (publishable, issues, blocked with per-account messages); fix blocked items with update_post before scheduling. Write tools accept an optional idempotency_key: reuse it to retry safely. Call get_workspace_context to resolve relative times in the workspace timezone. Read-only connections only see read tools.')]
 class ShoutrrrServer extends Server
 {
     /**

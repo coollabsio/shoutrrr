@@ -53,6 +53,10 @@ class UpdatePostTool extends WorkspaceTool
                 return Response::error('No post with that id exists in this workspace.');
             }
 
+            if ($denied = $this->authorize($request, 'update', $post)) {
+                return $denied;
+            }
+
             try {
                 $updated = $drafts->updateDraft($post, DraftData::fromArray($validated));
             } catch (PostStaleWriteException $e) {

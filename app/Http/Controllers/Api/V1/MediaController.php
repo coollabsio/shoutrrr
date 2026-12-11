@@ -113,6 +113,8 @@ class MediaController extends Controller
 
     public function destroy(string $mediaId): JsonResponse
     {
+        $this->authorize('create', Post::class);
+
         $model = PostMedia::query()->whereKey($mediaId)
             ->firstOr(fn () => abort(404, 'No media with that id exists in this workspace.'));
 

@@ -40,6 +40,10 @@ class DeleteAccountSetTool extends WorkspaceTool
             return Response::error('No account set with that id exists in this workspace.');
         }
 
+        if ($denied = $this->authorize($request, 'delete', $set)) {
+            return $denied;
+        }
+
         $id = $set->id;
         $set->delete();
 

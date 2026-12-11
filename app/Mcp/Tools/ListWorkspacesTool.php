@@ -14,7 +14,7 @@ use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('List the workspace this connection is bound to plus the users other workspaces. Reconnect to operate on a different workspace.')]
+#[Description('List the workspace this connection is bound to plus the user\'s other workspaces. Reconnect to operate on a different workspace.')]
 #[IsReadOnly]
 class ListWorkspacesTool extends WorkspaceTool
 {

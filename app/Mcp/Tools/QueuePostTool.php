@@ -46,6 +46,10 @@ class QueuePostTool extends WorkspaceTool
                 return Response::error('No post with that id exists in this workspace.');
             }
 
+            if ($denied = $this->authorize($request, 'update', $post)) {
+                return $denied;
+            }
+
             if ($refusal = $this->refuseUnpublishable($post)) {
                 return $refusal;
             }

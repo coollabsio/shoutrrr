@@ -43,6 +43,7 @@ class SharesController extends Controller
     public function store(Request $request, string $id, ShareService $shares): JsonResponse
     {
         $model = $this->findPostOrFail($id);
+        $this->authorize('update', $model);
 
         $validated = $request->validate(['expires_at' => ['nullable', 'date']]);
 
@@ -65,6 +66,7 @@ class SharesController extends Controller
     public function destroy(string $id, string $shareId): JsonResponse
     {
         $model = $this->findPostOrFail($id);
+        $this->authorize('update', $model);
 
         $postShare = PostShare::query()->whereKey($shareId)->first();
         if ($postShare === null || $postShare->post_id !== $model->id) {

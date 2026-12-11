@@ -6,6 +6,7 @@ namespace App\Mcp\Tools;
 
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
+use App\Models\Post;
 use App\Models\PostMedia;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
@@ -36,6 +37,13 @@ class RemovePostMediaTool extends WorkspaceTool
         $media = PostMedia::query()->whereKey($validated['media_id'])->first();
         if ($media === null) {
             return Response::error('No media with that id exists in this workspace.');
+        }
+
+        // Attached media is part of its post; an unattached upload falls under
+        // the same gate as uploading it.
+        $post = $media->post_id === null ? null : Post::query()->whereKey($media->post_id)->first();
+        if ($denied = $this->authorize($request, $post === null ? 'create' : 'update', $post ?? Post::class)) {
+            return $denied;
         }
 
         $media->delete();
