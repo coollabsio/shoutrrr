@@ -13,6 +13,7 @@ use App\Mcp\Schemas\PostInputSchema;
 use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\User;
+use App\Services\Analytics\AnalyticsReport;
 use App\Services\Posts\DraftService;
 use App\Services\Posts\PostReadiness;
 use App\Services\Posts\PostStaleWriteException;
@@ -66,6 +67,13 @@ class PostsController extends Controller
         $model = $this->findPostOrFail($id);
 
         return response()->json(['readiness' => $readiness->for($model)]);
+    }
+
+    public function metrics(string $id, AnalyticsReport $report): JsonResponse
+    {
+        $model = $this->findPostOrFail($id);
+
+        return response()->json(['post_id' => $model->id, 'targets' => $report->postMetrics($model)]);
     }
 
     public function store(Request $request, DraftService $drafts): JsonResponse

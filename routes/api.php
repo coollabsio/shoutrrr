@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Api\V1\AccountSetsController;
+use App\Http\Controllers\Api\V1\AnalyticsController;
 use App\Http\Controllers\Api\V1\CalendarController;
 use App\Http\Controllers\Api\V1\ConnectedAccountsController;
 use App\Http\Controllers\Api\V1\MediaController;
@@ -26,6 +27,14 @@ Route::middleware(['auth:api', ResolveApiWorkspace::class, 'throttle:api', Recor
         Route::get('calendar', [CalendarController::class, 'index']);
         Route::get('posting-schedule', [PostingScheduleController::class, 'show']);
         Route::get('posts/{id}/shares', [SharesController::class, 'index']);
+
+        Route::middleware('metrics.enabled')->group(function (): void {
+            Route::get('analytics/summary', [AnalyticsController::class, 'summary']);
+            Route::get('analytics/accounts', [AnalyticsController::class, 'accounts']);
+            Route::get('analytics/posts', [AnalyticsController::class, 'posts']);
+            Route::get('analytics/best-times', [AnalyticsController::class, 'bestTimes']);
+            Route::get('posts/{id}/metrics', [PostsController::class, 'metrics']);
+        });
 
         // Not idempotent-stored: the response carries the share link's secret,
         // which ShareService only ever keeps hashed.

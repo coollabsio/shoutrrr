@@ -4,12 +4,17 @@ use App\Enums\Platform;
 use App\Enums\PostStatus;
 use App\Mcp\Servers\ShoutrrrServer;
 use App\Mcp\Tools\DeletePostTool;
+use App\Mcp\Tools\GetAccountAnalyticsTool;
+use App\Mcp\Tools\GetAnalyticsSummaryTool;
+use App\Mcp\Tools\GetBestPostingTimesTool;
 use App\Mcp\Tools\GetCalendarTool;
 use App\Mcp\Tools\GetPostingScheduleTool;
+use App\Mcp\Tools\GetPostMetricsTool;
 use App\Mcp\Tools\GetPostTool;
 use App\Mcp\Tools\GetWorkspaceContextTool;
 use App\Mcp\Tools\ListAccountSetsTool;
 use App\Mcp\Tools\ListConnectedAccountsTool;
+use App\Mcp\Tools\ListPostAnalyticsTool;
 use App\Mcp\Tools\ListPostsTool;
 use App\Mcp\Tools\ListWorkspacesTool;
 use App\Mcp\Tools\PublishPostTool;
@@ -58,6 +63,11 @@ test('annotations follow the read, destructive, idempotent and open-world split'
 
     expect($annotations(GetPostTool::class))->toMatchArray(['readOnlyHint' => true])
         ->and($annotations(ListPostsTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(GetAnalyticsSummaryTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(GetAccountAnalyticsTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(ListPostAnalyticsTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(GetPostMetricsTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(GetBestPostingTimesTool::class))->toMatchArray(['readOnlyHint' => true])
         ->and($annotations(DeletePostTool::class))->toMatchArray(['destructiveHint' => true])
         ->and($annotations(UpdatePostTool::class))->toMatchArray(['idempotentHint' => true, 'destructiveHint' => false])
         ->and($annotations(PublishPostTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => false]);
@@ -81,6 +91,11 @@ test('read tool results match their declared output schema', function (): void {
         [ListWorkspacesTool::class, []],
         [GetPostingScheduleTool::class, []],
         [GetWorkspaceContextTool::class, []],
+        [GetAnalyticsSummaryTool::class, []],
+        [GetAccountAnalyticsTool::class, []],
+        [ListPostAnalyticsTool::class, []],
+        [GetPostMetricsTool::class, ['post_id' => $post->id]],
+        [GetBestPostingTimesTool::class, []],
     ];
 
     foreach ($calls as [$class, $arguments]) {
