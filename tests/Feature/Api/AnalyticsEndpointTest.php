@@ -66,7 +66,8 @@ test('posts paginates with next_cursor', function (): void {
 
     $first = $this->withToken($token)->getJson('/api/v1/analytics/posts?limit=2')->assertOk();
 
-    expect($first->json('data'))->toHaveCount(2)
+    expect($first->json('window.timezone'))->toBe(config('app.timezone'))
+        ->and($first->json('data'))->toHaveCount(2)
         ->and($first->json('has_more'))->toBeTrue()
         ->and($first->json('data.0.published_at'))->toBeString()
         ->and($first->json('data.0.targets'))->toHaveCount(1);

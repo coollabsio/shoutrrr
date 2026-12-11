@@ -7,7 +7,7 @@ namespace App\Mcp\Tools;
 use App\Mcp\Schemas\AnalyticsOutputSchema;
 use App\Mcp\Tools\Concerns\RequiresMetrics;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
-use App\Services\Analytics\AnalyticsReport;
+use App\Services\Analytics\AnalyticsResponses;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -22,25 +22,13 @@ class GetAccountAnalyticsTool extends WorkspaceTool
 {
     use RequiresMetrics;
 
-    public function handle(Request $request, AnalyticsReport $report): Response|ResponseFactory
+    public function handle(Request $request, AnalyticsResponses $responses): Response|ResponseFactory
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
         }
 
-        $validated = $request->validate([
-            'days' => ['nullable', 'integer'],
-            'account_id' => ['nullable', 'string'],
-        ]);
-        $days = $report->clampDays($validated['days'] ?? null);
-        $accountId = $validated['account_id'] ?? null;
-
-        $accounts = collect($report->payload($days)['accounts'])
-            ->when($accountId, fn ($all, string $id) => $all->where('id', $id))
-            ->values()
-            ->all();
-
-        return Response::structured(['window' => $report->window($days), 'data' => $accounts]);
+        return Response::structured($responses->accounts($request->validate(AnalyticsResponses::rules(account: true))));
     }
 
     /**

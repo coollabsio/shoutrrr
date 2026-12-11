@@ -5,78 +5,33 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
-use App\Services\Analytics\AnalyticsReport;
-use App\Services\Analytics\BestPostingTimes;
-use App\Support\AnalyticsPostItem;
+use App\Services\Analytics\AnalyticsResponses;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
 
 class AnalyticsController extends Controller
 {
-    public function summary(Request $request, AnalyticsReport $report): JsonResponse
+    public function summary(Request $request, AnalyticsResponses $responses): JsonResponse
     {
-        $days = $this->days($request, $report);
-        $payload = $report->payload($days);
-
-        return response()->json([
-            'window' => $report->window($days),
-            'summary' => $payload['summary'],
-            'comparison' => $payload['comparison'],
-        ]);
+        return response()->json($responses->summary($request->validate(AnalyticsResponses::rules())));
     }
 
-    public function accounts(Request $request, AnalyticsReport $report): JsonResponse
+    public function accounts(Request $request, AnalyticsResponses $responses): JsonResponse
     {
-        $validated = $request->validate(['account_id' => ['nullable', 'string']]);
-        $days = $this->days($request, $report);
-        $accountId = $validated['account_id'] ?? null;
-
-        $accounts = collect($report->payload($days)['accounts'])
-            ->when($accountId, fn ($all, string $id) => $all->where('id', $id))
-            ->values()
-            ->all();
-
-        return response()->json(['window' => $report->window($days), 'data' => $accounts]);
+        return response()->json($responses->accounts($request->validate(AnalyticsResponses::rules(account: true))));
     }
 
-    public function posts(Request $request, AnalyticsReport $report): JsonResponse
+    public function posts(Request $request, AnalyticsResponses $responses): JsonResponse
     {
-        $validated = $request->validate([
-            'account_id' => ['nullable', 'string'],
-            'cursor' => ['nullable', 'string'],
-            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
-        ]);
-
-        $page = $report->postPerformance(
-            $this->days($request, $report),
-            $validated['account_id'] ?? null,
-            $validated['cursor'] ?? null,
-            (int) ($validated['limit'] ?? 25),
-        );
-
-        return response()->json([
-            'data' => array_map(AnalyticsPostItem::make(...), $page->items()),
-            'next_cursor' => $page->nextCursor()?->encode(),
-            'has_more' => $page->hasMorePages(),
-        ]);
+        return response()->json($responses->posts($request->validate(AnalyticsResponses::rules(account: true, paginated: true))));
     }
 
-    public function bestTimes(Request $request, AnalyticsReport $report, BestPostingTimes $times): JsonResponse
+    public function bestTimes(Request $request, AnalyticsResponses $responses): JsonResponse
     {
-        $validated = $request->validate(['account_id' => ['nullable', 'string']]);
-
-        return response()->json($times->compute(
+        return response()->json($responses->bestTimes(
             (string) Context::get('workspace_id'),
-            $this->days($request, $report),
-            $validated['account_id'] ?? null,
+            $request->validate(AnalyticsResponses::rules(account: true)),
         ));
-    }
-
-    private function days(Request $request, AnalyticsReport $report): int
-    {
-        $validated = $request->validate(['days' => ['nullable', 'integer']]);
-
-        return $report->clampDays(isset($validated['days']) ? (int) $validated['days'] : null);
     }
 }

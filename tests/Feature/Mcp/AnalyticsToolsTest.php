@@ -69,7 +69,8 @@ test('list_post_analytics paginates and serialises published_at', function (): v
 
     $first = structuredContentOf(ShoutrrrServer::actingAs($user)->tool(ListPostAnalyticsTool::class, ['limit' => 2])->assertOk());
 
-    expect($first['data'])->toHaveCount(2)
+    expect($first['window']['timezone'])->toBe(config('app.timezone'))
+        ->and($first['data'])->toHaveCount(2)
         ->and($first['has_more'])->toBeTrue()
         ->and($first['data'][0]['published_at'])->toBeString()
         ->and($first['next_cursor'])->toBeString();

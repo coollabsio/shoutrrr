@@ -7,7 +7,7 @@ namespace App\Mcp\Tools;
 use App\Mcp\Schemas\AnalyticsOutputSchema;
 use App\Mcp\Tools\Concerns\RequiresMetrics;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
-use App\Services\Analytics\AnalyticsReport;
+use App\Services\Analytics\AnalyticsResponses;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -22,21 +22,13 @@ class GetAnalyticsSummaryTool extends WorkspaceTool
 {
     use RequiresMetrics;
 
-    public function handle(Request $request, AnalyticsReport $report): Response|ResponseFactory
+    public function handle(Request $request, AnalyticsResponses $responses): Response|ResponseFactory
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
         }
 
-        $validated = $request->validate(['days' => ['nullable', 'integer']]);
-        $days = $report->clampDays($validated['days'] ?? null);
-        $payload = $report->payload($days);
-
-        return Response::structured([
-            'window' => $report->window($days),
-            'summary' => $payload['summary'],
-            'comparison' => $payload['comparison'],
-        ]);
+        return Response::structured($responses->summary($request->validate(AnalyticsResponses::rules())));
     }
 
     /**

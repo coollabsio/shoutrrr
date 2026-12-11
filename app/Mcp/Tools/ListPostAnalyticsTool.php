@@ -7,8 +7,7 @@ namespace App\Mcp\Tools;
 use App\Mcp\Schemas\AnalyticsOutputSchema;
 use App\Mcp\Tools\Concerns\RequiresMetrics;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
-use App\Services\Analytics\AnalyticsReport;
-use App\Support\AnalyticsPostItem;
+use App\Services\Analytics\AnalyticsResponses;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -23,31 +22,13 @@ class ListPostAnalyticsTool extends WorkspaceTool
 {
     use RequiresMetrics;
 
-    public function handle(Request $request, AnalyticsReport $report): Response|ResponseFactory
+    public function handle(Request $request, AnalyticsResponses $responses): Response|ResponseFactory
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
         }
 
-        $validated = $request->validate([
-            'days' => ['nullable', 'integer'],
-            'account_id' => ['nullable', 'string'],
-            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
-            'cursor' => ['nullable', 'string'],
-        ]);
-
-        $page = $report->postPerformance(
-            $report->clampDays($validated['days'] ?? null),
-            $validated['account_id'] ?? null,
-            $validated['cursor'] ?? null,
-            (int) ($validated['limit'] ?? 25),
-        );
-
-        return Response::structured([
-            'data' => array_map(AnalyticsPostItem::make(...), $page->items()),
-            'next_cursor' => $page->nextCursor()?->encode(),
-            'has_more' => $page->hasMorePages(),
-        ]);
+        return Response::structured($responses->posts($request->validate(AnalyticsResponses::rules(account: true, paginated: true))));
     }
 
     /**
@@ -69,6 +50,7 @@ class ListPostAnalyticsTool extends WorkspaceTool
     public function outputSchema(JsonSchema $schema): array
     {
         return [
+            'window' => AnalyticsOutputSchema::window($schema),
             'data' => $schema->array()->items(AnalyticsOutputSchema::postItem($schema))->required(),
             'next_cursor' => $schema->string()->nullable()->description('Pass as cursor to fetch the next page; null on the last page.'),
             'has_more' => $schema->boolean()->required(),
