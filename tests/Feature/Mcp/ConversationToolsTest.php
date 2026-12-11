@@ -78,6 +78,26 @@ test('send_direct_message requires confirm and never calls the connector', funct
         ->and($media->fresh()->direct_message_id)->toBeNull();
 });
 
+test('send_direct_message reports a closed window before asking to confirm', function (): void {
+    [$user, , $conversation] = conversationToolsActor(platform: Platform::Instagram);
+    $conversation->forceFill(['messaging_window_expires_at' => now()->subMinute()])->save();
+    conversationToolsConnector()->shouldNotReceive('sendMessage');
+
+    ShoutrrrServer::actingAs($user)->tool(SendDirectMessageTool::class, ['conversation_id' => $conversation->id, 'text' => 'hi'])
+        ->assertHasErrors(['The 24-hour reply window has closed.'])
+        ->assertDontSee('This will send a direct message');
+});
+
+test('send_direct_message reports a disabled account before asking to confirm', function (): void {
+    [$user, , $conversation, $account] = conversationToolsActor();
+    $account->forceFill(['disabled_at' => now()])->save();
+    conversationToolsConnector()->shouldNotReceive('sendMessage');
+
+    ShoutrrrServer::actingAs($user)->tool(SendDirectMessageTool::class, ['conversation_id' => $conversation->id, 'text' => 'hi'])
+        ->assertHasErrors(['This account is disabled in the workspace. Enable it to reply.'])
+        ->assertDontSee('This will send a direct message');
+});
+
 test('an unconfirmed send does not burn the idempotency_key', function (): void {
     [$user, , $conversation] = conversationToolsActor();
     conversationToolsConnector()->shouldReceive('sendMessage')->once()->andReturn(MessageSendResult::ok('dm-1'));

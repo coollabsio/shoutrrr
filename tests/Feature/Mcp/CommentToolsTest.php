@@ -76,9 +76,29 @@ test('reply_to_comment refuses without confirm and never calls the connector', f
     commentToolsConnector()->shouldNotReceive('postReply');
 
     ShoutrrrServer::actingAs($user)->tool(ReplyToCommentTool::class, ['comment_id' => $comment->id, 'text' => 'thanks'])
-        ->assertHasErrors(['This will publicly reply as @', 'on X to @'.$comment->author_handle, '"thanks" with 0 media.']);
+        ->assertHasErrors(['This will publicly reply as @', 'on X to '.$comment->author_handle, '"thanks" with 0 media.']);
 
     expect(PostTargetReply::query()->where('is_ours', true)->count())->toBe(0);
+});
+
+test('the reply confirmation names each handle with a single @', function (): void {
+    [$user, , $comment] = commentToolsActor();
+    commentToolsConnector()->shouldNotReceive('postReply');
+    $comment->target->account->forceFill(['handle' => '@brand'])->save();
+    $comment->forceFill(['author_handle' => '@fan'])->save();
+
+    ShoutrrrServer::actingAs($user)->tool(ReplyToCommentTool::class, ['comment_id' => $comment->id, 'text' => 'thanks'])
+        ->assertHasErrors(['This will publicly reply as @brand on X to @fan: "thanks" with 0 media.']);
+});
+
+test('reply_to_comment reports a disabled account before asking to confirm', function (): void {
+    [$user, , $comment] = commentToolsActor();
+    commentToolsConnector()->shouldNotReceive('postReply');
+    $comment->target->account->forceFill(['disabled_at' => now()])->save();
+
+    ShoutrrrServer::actingAs($user)->tool(ReplyToCommentTool::class, ['comment_id' => $comment->id, 'text' => 'thanks'])
+        ->assertHasErrors(['This account is disabled in the workspace. Enable it to reply.'])
+        ->assertDontSee('This will publicly reply');
 });
 
 test('an unconfirmed reply does not block the confirmed call with the same key', function (): void {
@@ -221,4 +241,25 @@ test('comment tools are hidden when engagement is disabled', function (): void {
     app(InstanceSettings::class)->update(['engagement_enabled' => false]);
 
     ShoutrrrServer::actingAs($user)->tools()->assertNotRegistered($tools);
+});
+
+test('comment write tools refuse a comment from another workspace without calling the platform', function (): void {
+    [$user] = commentToolsActor();
+    [, , $foreign] = commentToolsActor();
+    $connector = commentToolsConnector();
+    $connector->shouldNotReceive('postReply');
+    $connector->shouldNotReceive('likeReply');
+    $connector->shouldNotReceive('deleteReply');
+    $foreign->forceFill(['is_ours' => true])->save();
+
+    ShoutrrrServer::actingAs($user)->tool(ReplyToCommentTool::class, ['comment_id' => $foreign->id, 'text' => 'hi', 'confirm' => true])
+        ->assertHasErrors(['No comment with that id exists in this workspace.']);
+    ShoutrrrServer::actingAs($user)->tool(LikeCommentTool::class, ['comment_id' => $foreign->id])
+        ->assertHasErrors(['No comment with that id exists in this workspace.']);
+    ShoutrrrServer::actingAs($user)->tool(DeleteCommentReplyTool::class, ['comment_id' => $foreign->id, 'confirm' => true])
+        ->assertHasErrors(['No comment with that id exists in this workspace.']);
+
+    expect($foreign->fresh())->not->toBeNull()
+        ->and($foreign->fresh()->liked_at)->toBeNull()
+        ->and(PostTargetReply::withoutGlobalScopes()->where('is_ours', true)->count())->toBe(1);
 });

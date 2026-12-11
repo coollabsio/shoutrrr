@@ -53,14 +53,10 @@ final readonly class CommentActions
             ->map(fn (PostMedia $media): string => $media->id)
             ->all());
 
-        $account = $reply->target?->account;
+        $account = $this->replyingAccount($reply);
 
-        if ($account === null) {
-            return $this->refuse('respond', $reply, EngagementStatus::Unsupported, 'This account is no longer connected.', 'Account no longer connected.');
-        }
-
-        if ($account->isDisabled()) {
-            return $this->refuse('respond', $reply, EngagementStatus::Unsupported, 'This account is disabled in the workspace. Enable it to reply.', 'Account disabled in the workspace.');
+        if ($account instanceof CommentActionResult) {
+            return $account;
         }
 
         try {
@@ -119,6 +115,18 @@ final readonly class CommentActions
         SendReply::dispatch($ourRow->id, $reply->id, $mediaIds, $text, $reply->platform);
 
         return CommentActionResult::ok($ourRow, background: true);
+    }
+
+    /**
+     * The refusal a reply would get before any platform request (the account
+     * is gone or disabled), or null when it can go ahead. Lets a caller ask
+     * for confirmation only for a reply that can actually be sent.
+     */
+    public function replyRefusal(PostTargetReply $reply): ?CommentActionResult
+    {
+        $account = $this->replyingAccount($reply);
+
+        return $account instanceof CommentActionResult ? $account : null;
     }
 
     public function like(PostTargetReply $reply): CommentActionResult
@@ -252,6 +260,25 @@ final readonly class CommentActions
             'is_ours' => true,
             'fetched_at' => now(),
         ];
+    }
+
+    /**
+     * The account a reply is sent from, or the refusal when it is gone or
+     * disabled.
+     */
+    private function replyingAccount(PostTargetReply $reply): ConnectedAccount|CommentActionResult
+    {
+        $account = $reply->target?->account;
+
+        if ($account === null) {
+            return $this->refuse('respond', $reply, EngagementStatus::Unsupported, 'This account is no longer connected.', 'Account no longer connected.');
+        }
+
+        if ($account->isDisabled()) {
+            return $this->refuse('respond', $reply, EngagementStatus::Unsupported, 'This account is disabled in the workspace. Enable it to reply.', 'Account disabled in the workspace.');
+        }
+
+        return $account;
     }
 
     /**

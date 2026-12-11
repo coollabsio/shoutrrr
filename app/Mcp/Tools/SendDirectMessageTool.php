@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Dto\Messaging\MessageActionResult;
 use App\Mcp\Schemas\CommentOutputSchema;
 use App\Mcp\Schemas\MessageOutputSchema;
 use App\Mcp\Support\StoredToolError;
@@ -60,6 +61,13 @@ class SendDirectMessageTool extends WorkspaceTool
             /** @var list<string> $mediaIds */
             $mediaIds = array_values($validated['media_ids'] ?? []);
             ReplyMediaRules::resolve($conversation->workspace_id, $conversation->platform, $mediaIds, ReplyMediaRules::KIND_DM, 'media_ids');
+
+            // Refusals that need no platform request (a closed window
+            // included) come before the confirmation, so a human is never
+            // asked to approve a message that cannot be sent.
+            if (($refusal = $actions->sendRefusal($conversation)) instanceof MessageActionResult) {
+                return $this->failedSend($refusal);
+            }
 
             $text = (string) ($validated['text'] ?? '');
             $handle = $conversation->account === null ? 'your account' : ltrim($conversation->account->handle, '@');

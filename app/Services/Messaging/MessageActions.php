@@ -84,18 +84,10 @@ final readonly class MessageActions
     {
         $media = array_values(ReplyMediaRules::resolve($conversation->workspace_id, $conversation->platform, $mediaIds, ReplyMediaRules::KIND_DM)->all());
 
-        $account = $conversation->account;
+        $account = $this->sendingAccount($conversation);
 
-        if ($account === null) {
-            return $this->refuse($conversation, EngagementStatus::Unsupported, 'This account is no longer connected.', 'Account no longer connected.');
-        }
-
-        if ($account->isDisabled()) {
-            return $this->refuse($conversation, EngagementStatus::Unsupported, 'This account is disabled in the workspace. Enable it to reply.', 'Account disabled in the workspace.');
-        }
-
-        if (! $conversation->canReplyNow()) {
-            return MessageActionResult::windowClosed();
+        if ($account instanceof MessageActionResult) {
+            return $account;
         }
 
         try {
@@ -144,6 +136,19 @@ final readonly class MessageActions
         return MessageActionResult::ok($row);
     }
 
+    /**
+     * The refusal a send would get before any platform request (the account
+     * is gone or disabled, or the reply window has closed), or null when it
+     * can go ahead. Lets a caller ask for confirmation only for a message
+     * that can actually be sent.
+     */
+    public function sendRefusal(Conversation $conversation): ?MessageActionResult
+    {
+        $account = $this->sendingAccount($conversation);
+
+        return $account instanceof MessageActionResult ? $account : null;
+    }
+
     public function markRead(Conversation $conversation): void
     {
         $conversation->forceFill(['read_at' => now(), 'unread_count' => 0])->save();
@@ -152,6 +157,29 @@ final readonly class MessageActions
     public function archive(Conversation $conversation): void
     {
         $conversation->forceFill(['archived_at' => now()])->save();
+    }
+
+    /**
+     * The account a message is sent from, or the refusal when it is gone or
+     * disabled or the reply window has closed.
+     */
+    private function sendingAccount(Conversation $conversation): ConnectedAccount|MessageActionResult
+    {
+        $account = $conversation->account;
+
+        if ($account === null) {
+            return $this->refuse($conversation, EngagementStatus::Unsupported, 'This account is no longer connected.', 'Account no longer connected.');
+        }
+
+        if ($account->isDisabled()) {
+            return $this->refuse($conversation, EngagementStatus::Unsupported, 'This account is disabled in the workspace. Enable it to reply.', 'Account disabled in the workspace.');
+        }
+
+        if (! $conversation->canReplyNow()) {
+            return MessageActionResult::windowClosed();
+        }
+
+        return $account;
     }
 
     /**

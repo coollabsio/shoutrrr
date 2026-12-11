@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Dto\Engagement\CommentActionResult;
 use App\Mcp\Schemas\CommentOutputSchema;
 use App\Mcp\Support\StoredToolError;
 use App\Mcp\Tools\Concerns\HandlesCommentActions;
@@ -60,14 +61,22 @@ class ReplyToCommentTool extends WorkspaceTool
             $mediaIds = array_values($validated['media_ids'] ?? []);
             ReplyMediaRules::resolve($comment->workspace_id, $comment->platform, $mediaIds, ReplyMediaRules::KIND_REPLY, 'media_ids');
 
+            // Refusals that need no platform request come before the
+            // confirmation, so a human is never asked to approve a reply
+            // that cannot be sent.
+            if (($refusal = $actions->replyRefusal($comment)) instanceof CommentActionResult) {
+                return $this->failedOutcome($refusal, 'Could not post the reply.');
+            }
+
             $text = (string) ($validated['text'] ?? '');
             $account = $comment->target?->account;
-            $handle = $account === null ? 'your account' : $account->handle;
+            // Stored handles already carry their '@'.
+            $handle = $account === null ? 'your account' : ltrim($account->handle, '@');
             $consequence = sprintf(
                 'This will publicly reply as @%s on %s to @%s: "%s" with %d media.',
                 $handle,
                 $comment->platform->label(),
-                $comment->author_handle,
+                ltrim($comment->author_handle, '@'),
                 Str::limit($text, 80),
                 count($mediaIds),
             );
