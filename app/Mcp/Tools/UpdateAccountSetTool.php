@@ -14,8 +14,12 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Description('Update the name and/or member accounts of an account set in the bound workspace.')]
+#[IsIdempotent]
+#[IsDestructive(false)]
 class UpdateAccountSetTool extends WorkspaceTool
 {
     use ManagesAccountSets;
@@ -61,6 +65,18 @@ class UpdateAccountSetTool extends WorkspaceTool
             'name' => $schema->string()->description('New account set name.')->required(),
             'connected_account_ids' => $schema->array()->description('Connected account ids to include (replaces existing members).'),
             'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'id' => $schema->string()->required(),
+            'name' => $schema->string(),
+            'connected_account_ids' => $schema->array()->items($schema->string()),
         ];
     }
 }

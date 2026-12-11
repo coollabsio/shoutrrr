@@ -6,6 +6,7 @@ namespace App\Mcp\Tools;
 
 use App\Dto\Post\DraftData;
 use App\Mcp\Schemas\PostInputSchema;
+use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
@@ -18,8 +19,10 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Description('Create a new draft post in the bound workspace, with its text or thread segments, attached media and per-account overrides in one call. Destination kind is all (every connected account), set (an account set id), or account (a single connected account id). The result includes readiness: whether it can publish now and what blocks it.')]
+#[IsDestructive(false)]
 class CreatePostTool extends WorkspaceTool
 {
     use WritesWorkspace;
@@ -59,5 +62,13 @@ class CreatePostTool extends WorkspaceTool
     public function schema(JsonSchema $schema): array
     {
         return PostInputSchema::properties($schema);
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return PostOutputSchema::properties($schema);
     }
 }

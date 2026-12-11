@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
 use App\Services\Posts\PostReadiness;
@@ -46,5 +47,13 @@ class CheckPostTool extends WorkspaceTool
         return [
             'post_id' => $schema->string()->description('The id of the post to check.')->required(),
         ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return ['readiness' => PostOutputSchema::readiness($schema)->required()];
     }
 }

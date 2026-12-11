@@ -16,8 +16,10 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Description('Create a share link for a post. Returns a public URL that can be shared without authentication.')]
+#[IsDestructive(false)]
 class CreateShareLinkTool extends WorkspaceTool
 {
     use WritesWorkspace;
@@ -69,6 +71,18 @@ class CreateShareLinkTool extends WorkspaceTool
             'post_id' => $schema->string()->description('Id of the post to share.')->required(),
             'expires_at' => $schema->string()->description('Optional ISO-8601 expiry date for the share link.'),
             'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'id' => $schema->string()->required(),
+            'url' => $schema->string()->required()->description('Public preview link. Shown once; it cannot be retrieved again.'),
+            'expires_at' => $schema->string()->nullable(),
         ];
     }
 }

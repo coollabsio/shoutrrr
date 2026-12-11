@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Enums\PostStatus;
+use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
@@ -15,8 +16,12 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 
 #[Description('Publish a post to its connected accounts immediately. Irreversible and outward-facing. Requires confirm=true. Publishing is asynchronous — poll get_post for per-target results.')]
+#[IsOpenWorld]
+#[IsDestructive(false)]
 class PublishPostTool extends WorkspaceTool
 {
     use WritesWorkspace;
@@ -78,6 +83,18 @@ class PublishPostTool extends WorkspaceTool
             'post_id' => $schema->string()->description('Id of the post to publish.')->required(),
             'confirm' => $schema->boolean()->description('Must be true to actually publish.'),
             'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'status' => $schema->string()->required(),
+            'message' => $schema->string(),
+            'post' => $schema->object(PostOutputSchema::properties($schema)),
         ];
     }
 }

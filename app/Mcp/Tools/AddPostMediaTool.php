@@ -14,9 +14,11 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use RuntimeException;
 
 #[Description('Attach an image to the workspace media library by downloading it from a public URL (jpeg, png, webp, gif; max 8 MiB). Returns the media id to use in create_post/update_post media_ids.')]
+#[IsDestructive(false)]
 class AddPostMediaTool extends WorkspaceTool
 {
     use WritesWorkspace;
@@ -69,6 +71,20 @@ class AddPostMediaTool extends WorkspaceTool
             'url' => $schema->string()->description('Public https URL of the image.')->required(),
             'alt_text' => $schema->string()->description('Accessibility alt text.'),
             'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'id' => $schema->string()->required(),
+            'mime' => $schema->string(),
+            'width' => $schema->integer()->nullable(),
+            'height' => $schema->integer()->nullable(),
+            'alt_text' => $schema->string()->nullable(),
         ];
     }
 }

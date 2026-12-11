@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Enums\PostStatus;
+use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
@@ -16,8 +17,12 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Description('Schedule a post into the next open slot of the workspace posting schedule. Refused when the post is not publishable (see check_post) or the workspace has no active subscription.')]
+#[IsIdempotent]
+#[IsDestructive(false)]
 class QueuePostTool extends WorkspaceTool
 {
     use WritesWorkspace;
@@ -69,5 +74,13 @@ class QueuePostTool extends WorkspaceTool
             'post_id' => $schema->string()->description('Id of the post to queue.')->required(),
             'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
         ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return PostOutputSchema::properties($schema);
     }
 }

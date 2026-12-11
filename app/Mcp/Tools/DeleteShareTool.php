@@ -12,14 +12,17 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Description('Revoke a share link for a post in the bound workspace.')]
+#[IsDestructive]
 class DeleteShareTool extends WorkspaceTool
 {
     use WritesWorkspace;
 
-    public function handle(Request $request): Response
+    public function handle(Request $request): Response|ResponseFactory
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
@@ -46,7 +49,7 @@ class DeleteShareTool extends WorkspaceTool
 
         $share->forceFill(['revoked_at' => now()])->save();
 
-        return Response::text(json_encode(['revoked' => true], JSON_THROW_ON_ERROR));
+        return Response::structured(['revoked' => true]);
     }
 
     /**
@@ -57,6 +60,16 @@ class DeleteShareTool extends WorkspaceTool
         return [
             'post_id' => $schema->string()->description('Id of the post.')->required(),
             'share_id' => $schema->string()->description('Id of the share link to revoke.')->required(),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'revoked' => $schema->boolean()->required(),
         ];
     }
 }

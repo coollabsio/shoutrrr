@@ -14,14 +14,17 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Description('Delete a post. A draft is removed permanently; a published post is also deleted from the connected accounts where possible. Irreversible. Requires confirm=true.')]
+#[IsDestructive]
 class DeletePostTool extends WorkspaceTool
 {
     use WritesWorkspace;
 
-    public function handle(Request $request): Response
+    public function handle(Request $request): Response|ResponseFactory
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
@@ -59,7 +62,7 @@ class DeletePostTool extends WorkspaceTool
         if (! $hadBeenPublished) {
             $post->delete();
 
-            return Response::text(json_encode(['deleted' => true, 'remote' => false], JSON_THROW_ON_ERROR));
+            return Response::structured(['deleted' => true, 'remote' => false]);
         }
 
         $post->targets
@@ -68,7 +71,7 @@ class DeletePostTool extends WorkspaceTool
 
         $post->forceFill(['status' => PostStatus::Deleted->value, 'deleted_at' => now()])->save();
 
-        return Response::text(json_encode(['deleted' => true, 'remote' => true, 'message' => 'Remote deletion queued for published targets.'], JSON_THROW_ON_ERROR));
+        return Response::structured(['deleted' => true, 'remote' => true, 'message' => 'Remote deletion queued for published targets.']);
     }
 
     /**
@@ -79,6 +82,18 @@ class DeletePostTool extends WorkspaceTool
         return [
             'post_id' => $schema->string()->description('Id of the post to delete.')->required(),
             'confirm' => $schema->boolean()->description('Must be true to delete.'),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'deleted' => $schema->boolean()->required(),
+            'remote' => $schema->boolean()->description('True when published copies are being removed from the platforms.'),
+            'message' => $schema->string(),
         ];
     }
 }

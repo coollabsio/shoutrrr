@@ -6,6 +6,7 @@ namespace App\Mcp\Tools;
 
 use App\Dto\Post\DraftData;
 use App\Mcp\Schemas\PostInputSchema;
+use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
@@ -18,8 +19,12 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Description('Update a draft post: text, destination, per-account overrides, and attached media. Pass expected_updated_at (from get_post) for optimistic concurrency; a mismatch returns a stale-write error.')]
+#[IsIdempotent]
+#[IsDestructive(false)]
 class UpdatePostTool extends WorkspaceTool
 {
     use WritesWorkspace;
@@ -68,5 +73,13 @@ class UpdatePostTool extends WorkspaceTool
             ...PostInputSchema::properties($schema),
             'expected_updated_at' => $schema->string()->description('The post updated_at you last saw, for conflict detection.'),
         ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return PostOutputSchema::properties($schema);
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Enums\PostStatus;
+use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
@@ -14,8 +15,12 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Description('Schedule a post for a specific future time (ISO-8601). Omit scheduled_at or pass null to un-schedule back to draft. Scheduling is refused when the post is not publishable (see check_post) or the workspace has no active subscription.')]
+#[IsIdempotent]
+#[IsDestructive(false)]
 class SchedulePostTool extends WorkspaceTool
 {
     use WritesWorkspace;
@@ -70,5 +75,13 @@ class SchedulePostTool extends WorkspaceTool
             'scheduled_at' => $schema->string()->description('Future ISO-8601 time, or null to un-schedule.'),
             'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
         ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return PostOutputSchema::properties($schema);
     }
 }

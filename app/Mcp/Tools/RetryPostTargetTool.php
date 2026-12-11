@@ -6,6 +6,7 @@ namespace App\Mcp\Tools;
 
 use App\Enums\PostTargetStatus;
 use App\Jobs\PublishPostTarget;
+use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
@@ -17,8 +18,12 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 
 #[Description('Retry a failed or skipped publish target. Outward-facing (re-attempts a live post). Requires confirm=true.')]
+#[IsOpenWorld]
+#[IsDestructive(false)]
 class RetryPostTargetTool extends WorkspaceTool
 {
     use WritesWorkspace;
@@ -90,6 +95,17 @@ class RetryPostTargetTool extends WorkspaceTool
             'target_id' => $schema->string()->description('Failed or skipped target id.')->required(),
             'confirm' => $schema->boolean()->description('Must be true to retry.'),
             'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'status' => $schema->string()->required(),
+            'post' => $schema->object(PostOutputSchema::properties($schema)),
         ];
     }
 }

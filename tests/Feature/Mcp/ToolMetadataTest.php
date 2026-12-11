@@ -1,0 +1,89 @@
+<?php
+
+use App\Enums\Platform;
+use App\Enums\PostStatus;
+use App\Mcp\Servers\ShoutrrrServer;
+use App\Mcp\Tools\DeletePostTool;
+use App\Mcp\Tools\GetCalendarTool;
+use App\Mcp\Tools\GetPostingScheduleTool;
+use App\Mcp\Tools\GetPostTool;
+use App\Mcp\Tools\ListAccountSetsTool;
+use App\Mcp\Tools\ListConnectedAccountsTool;
+use App\Mcp\Tools\ListPostsTool;
+use App\Mcp\Tools\ListWorkspacesTool;
+use App\Mcp\Tools\PublishPostTool;
+use App\Mcp\Tools\UpdatePostTool;
+use App\Models\AccountSet;
+use App\Models\ConnectedAccount;
+use App\Models\Post;
+use App\Models\PostingSchedule;
+use App\Models\PostMedia;
+use App\Models\User;
+use App\Models\Workspace;
+
+/**
+ * @return list<class-string>
+ */
+function registeredToolClasses(): array
+{
+    return (new ReflectionProperty(ShoutrrrServer::class, 'tools'))->getDefaultValue();
+}
+
+/**
+ * @return array{0: User, 1: Workspace}
+ */
+function metadataActor(): array
+{
+    $user = User::factory()->create();
+    $workspace = Workspace::factory()->create();
+    $user->forceFill(['current_workspace_id' => $workspace->id])->save();
+    bindTokenToWorkspace($user, $workspace);
+
+    return [$user, $workspace];
+}
+
+test('every tool declares a behaviour hint and an output schema', function (): void {
+    foreach (registeredToolClasses() as $class) {
+        $tool = app($class)->toArray();
+        $hints = array_filter(array_keys($tool['annotations'] ?? []), fn (string $key): bool => str_ends_with($key, 'Hint'));
+
+        expect($hints)->not->toBeEmpty("{$class} has no behaviour hints")
+            ->and($tool['outputSchema'] ?? null)->not->toBeNull("{$class} has no outputSchema");
+    }
+});
+
+test('annotations follow the read, destructive, idempotent and open-world split', function (): void {
+    $annotations = fn (string $class): array => app($class)->toArray()['annotations'];
+
+    expect($annotations(GetPostTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(ListPostsTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(DeletePostTool::class))->toMatchArray(['destructiveHint' => true])
+        ->and($annotations(UpdatePostTool::class))->toMatchArray(['idempotentHint' => true, 'destructiveHint' => false])
+        ->and($annotations(PublishPostTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => false]);
+});
+
+test('read tool results match their declared output schema', function (): void {
+    [$user, $workspace] = metadataActor();
+    $account = ConnectedAccount::factory()->for($workspace)->create(['platform' => Platform::X->value]);
+    AccountSet::factory()->for($workspace)->create()->accounts()->sync([$account->id]);
+    $post = Post::factory()->for($workspace)->create(['status' => PostStatus::Scheduled->value, 'scheduled_at' => now()->addDay()]);
+    addPublishableTarget($post);
+    PostMedia::factory()->for($workspace)->create(['post_id' => $post->id]);
+    PostingSchedule::factory()->for($workspace)->create()->slots()->create(['weekday' => 1, 'hour' => 9, 'minute' => 30, 'position' => 0]);
+
+    $calls = [
+        [GetPostTool::class, ['post_id' => $post->id]],
+        [ListPostsTool::class, []],
+        [GetCalendarTool::class, ['month' => now()->addDay()->format('Y-m')]],
+        [ListConnectedAccountsTool::class, []],
+        [ListAccountSetsTool::class, []],
+        [ListWorkspacesTool::class, []],
+        [GetPostingScheduleTool::class, []],
+    ];
+
+    foreach ($calls as [$class, $arguments]) {
+        $content = structuredContentOf(ShoutrrrServer::actingAs($user)->tool($class, $arguments)->assertOk());
+
+        expectMatchesSchema(app($class)->toArray()['outputSchema'], $content, $class);
+    }
+});

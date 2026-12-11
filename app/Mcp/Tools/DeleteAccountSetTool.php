@@ -11,14 +11,17 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Description('Delete an account set from the bound workspace. Does not affect posts that used the set.')]
+#[IsDestructive]
 class DeleteAccountSetTool extends WorkspaceTool
 {
     use WritesWorkspace;
 
-    public function handle(Request $request): Response
+    public function handle(Request $request): Response|ResponseFactory
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
@@ -40,7 +43,7 @@ class DeleteAccountSetTool extends WorkspaceTool
         $id = $set->id;
         $set->delete();
 
-        return Response::text(json_encode(['deleted' => true, 'id' => $id], JSON_THROW_ON_ERROR));
+        return Response::structured(['deleted' => true, 'id' => $id]);
     }
 
     /**
@@ -50,6 +53,17 @@ class DeleteAccountSetTool extends WorkspaceTool
     {
         return [
             'account_set_id' => $schema->string()->description('Id of the account set to delete.')->required(),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'deleted' => $schema->boolean()->required(),
+            'id' => $schema->string(),
         ];
     }
 }

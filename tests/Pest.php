@@ -20,6 +20,8 @@ use App\Services\Publishing\PublishConnectorRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Str;
+use Illuminate\Testing\Fluent\AssertableJson;
+use Laravel\Mcp\Server\Testing\TestResponse;
 use Laravel\Passport\AccessToken;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
@@ -310,4 +312,66 @@ function withoutSubscription(Workspace $workspace): void
 {
     config(['subscriptions.enabled' => true]);
     $workspace->forceFill(['is_initial' => false])->save();
+}
+
+/**
+ * The structuredContent of an MCP tool test response, as a plain array.
+ *
+ * @return array<string, mixed>
+ */
+function structuredContentOf(TestResponse $response): array
+{
+    $content = [];
+    $response->assertStructuredContent(function (AssertableJson $json) use (&$content): void {
+        $content = $json->toArray();
+        $json->etc();
+    });
+
+    return $content;
+}
+
+/**
+ * Assert a value fits a JSON Schema fragment as the MCP tools emit them: type
+ * (string or list, with "null"), object properties and array items. Enough to
+ * catch a tool returning what its outputSchema says it never does, which strict
+ * clients reject.
+ *
+ * @param  array<string, mixed>  $schema
+ */
+function expectMatchesSchema(array $schema, mixed $value, string $path = '$'): void
+{
+    $types = (array) ($schema['type'] ?? []);
+    $actual = match (true) {
+        $value === null => 'null',
+        is_bool($value) => 'boolean',
+        is_int($value) => 'integer',
+        is_float($value) => 'number',
+        is_string($value) => 'string',
+        is_array($value) && array_is_list($value) && $value !== [] => 'array',
+        is_array($value) => 'object',
+        default => get_debug_type($value),
+    };
+    $accepted = $types === []
+        || in_array($actual, $types, true)
+        || ($actual === 'integer' && in_array('number', $types, true))
+        || ($value === [] && (in_array('array', $types, true) || in_array('object', $types, true)));
+
+    expect($accepted)->toBeTrue("{$path} is {$actual}, schema allows ".implode('|', $types));
+
+    if ($actual === 'object' && isset($schema['properties']) && is_array($value)) {
+        foreach ($schema['properties'] as $key => $property) {
+            if (array_key_exists($key, $value)) {
+                expectMatchesSchema($property, $value[$key], "{$path}.{$key}");
+            }
+        }
+        foreach ($schema['required'] ?? [] as $key) {
+            expect(array_key_exists($key, $value))->toBeTrue("{$path}.{$key} is required");
+        }
+    }
+
+    if ($actual === 'array' && isset($schema['items']) && is_array($value)) {
+        foreach ($value as $index => $item) {
+            expectMatchesSchema($schema['items'], $item, "{$path}[{$index}]");
+        }
+    }
 }

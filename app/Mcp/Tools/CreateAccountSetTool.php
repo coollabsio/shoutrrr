@@ -14,8 +14,10 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Description('Create a named account set (a reusable group of connected accounts) in the bound workspace.')]
+#[IsDestructive(false)]
 class CreateAccountSetTool extends WorkspaceTool
 {
     use ManagesAccountSets;
@@ -59,6 +61,18 @@ class CreateAccountSetTool extends WorkspaceTool
             'name' => $schema->string()->description('Account set name.')->required(),
             'connected_account_ids' => $schema->array()->description('Connected account ids to include.'),
             'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'id' => $schema->string()->required(),
+            'name' => $schema->string(),
+            'connected_account_ids' => $schema->array()->items($schema->string()),
         ];
     }
 }
