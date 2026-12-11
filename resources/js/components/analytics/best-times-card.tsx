@@ -48,27 +48,34 @@ export function BestTimesCard({ bestTimes }: { bestTimes: BestTimes }) {
                         {bestTimes.timezone}
                     </span>
                 </div>
-                <ol className="flex flex-wrap gap-2">
-                    {bestTimes.top.map((slot, index) => (
-                        <li
-                            key={`${slot.weekday}-${slot.hour}`}
-                            className="flex items-baseline gap-2 rounded-xl bg-muted px-3 py-1.5 text-sm"
-                        >
-                            <span className="text-xs text-muted-foreground tabular-nums">
-                                {index + 1}
-                            </span>
-                            <span className="font-medium">
-                                {weekdayLabel(slot.weekday)}{' '}
-                                {hourLabel(slot.hour)}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                                {slot.posts} posts
-                            </span>
-                        </li>
-                    ))}
-                </ol>
+                {bestTimes.top.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        No hour has enough posts yet to rank.
+                    </p>
+                ) : (
+                    <ol className="flex flex-wrap gap-2">
+                        {bestTimes.top.map((slot, index) => (
+                            <li
+                                key={`${slot.weekday}-${slot.hour}`}
+                                className="flex items-baseline gap-2 rounded-xl bg-muted px-3 py-1.5 text-sm"
+                            >
+                                <span className="text-xs text-muted-foreground tabular-nums">
+                                    {index + 1}
+                                </span>
+                                <span className="font-medium">
+                                    {weekdayLabel(slot.weekday)}{' '}
+                                    {hourLabel(slot.hour)}
+                                </span>
+                                <span className="text-xs text-muted-foreground">
+                                    {slot.posts} posts
+                                </span>
+                            </li>
+                        ))}
+                    </ol>
+                )}
+                {/* Weekday-major data: one row per weekday, hours left to right. */}
                 <div
-                    className="grid grid-flow-col grid-rows-7 gap-px"
+                    className="grid grid-cols-24 gap-px"
                     role="img"
                     aria-label="Engagement by weekday and hour"
                 >

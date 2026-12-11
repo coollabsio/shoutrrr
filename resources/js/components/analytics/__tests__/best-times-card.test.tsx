@@ -40,4 +40,41 @@ describe('BestTimesCard', () => {
             'Not enough published posts with metrics yet — 4 of 10',
         );
     });
+
+    it('lays the grid out as one row per weekday, hours left to right', () => {
+        const grid = Array.from({ length: 168 }, (_, index) => ({
+            weekday: Math.floor(index / 24) + 1,
+            hour: index % 24,
+            score: null,
+            posts: 0,
+        }));
+        const { getByRole } = render(
+            <BestTimesCard bestTimes={{ ...base, grid }} />,
+        );
+
+        const heat = getByRole('img');
+        const cells = Array.from(heat.children);
+
+        expect(heat.className).toContain('grid-cols-24');
+        expect(heat.className).not.toContain('grid-flow-col');
+        expect(cells).toHaveLength(168);
+        cells.forEach((cell, index) => {
+            const weekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][
+                Math.floor(index / 24)
+            ];
+            const hour = String(index % 24).padStart(2, '0');
+
+            expect(cell.getAttribute('title')).toBe(`${weekday} ${hour}:00`);
+        });
+    });
+
+    it('says so when no hour has enough posts to rank', () => {
+        const { container } = render(
+            <BestTimesCard bestTimes={{ ...base, top: [] }} />,
+        );
+
+        expect(container.textContent).toContain(
+            'No hour has enough posts yet to rank.',
+        );
+    });
 });
