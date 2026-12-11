@@ -15,6 +15,7 @@ use App\Services\Messaging\MessageActions;
 use App\Support\DirectMessageView;
 use App\Support\ReplyMediaRules;
 use App\Support\SendDisposition;
+use Dedoc\Scramble\Attributes\QueryParameter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -37,10 +38,11 @@ class ConversationsController extends Controller
      * List conversations.
      *
      * Latest message first. Without `archived`, archived conversations are
-     * left out; `archived=1` lists only archived ones. `can_reply_now` is false
+     * left out; `archived=true` (or `1`) lists only archived ones. `can_reply_now` is false
      * once a platform's reply window (24 hours on Instagram and Facebook) has
      * closed or the account is disconnected or disabled.
      */
+    #[QueryParameter('archived', description: '`true` or `1` lists only archived conversations; `false` or `0` (the default) leaves them out.', type: 'bool')]
     public function index(Request $request, ConversationResponses $responses): JsonResponse
     {
         return response()->json($responses->conversations($request->validate(ConversationResponses::listRules())));

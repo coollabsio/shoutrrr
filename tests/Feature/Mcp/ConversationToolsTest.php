@@ -252,3 +252,14 @@ test('list_conversations rejects get_conversation cursor as a tool error', funct
     ShoutrrrServer::actingAs($user)->tool(GetConversationTool::class, ['conversation_id' => $conversation->id, 'cursor' => 'not-a-cursor'])
         ->assertHasErrors(['This cursor was not issued by this list.']);
 });
+
+test('list_conversations takes archived as a JSON boolean', function (): void {
+    [$user, , $conversation] = conversationToolsActor();
+    $conversation->forceFill(['archived_at' => now()])->save();
+
+    $archived = structuredContentOf(ShoutrrrServer::actingAs($user)->tool(ListConversationsTool::class, ['archived' => true])->assertOk());
+    $open = structuredContentOf(ShoutrrrServer::actingAs($user)->tool(ListConversationsTool::class, ['archived' => false])->assertOk());
+
+    expect(array_column($archived['data'], 'id'))->toBe([$conversation->id])
+        ->and($open['data'])->toBe([]);
+});

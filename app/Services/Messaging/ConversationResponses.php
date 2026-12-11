@@ -11,6 +11,7 @@ use App\Support\ApiCursor;
 use App\Support\ConversationView;
 use App\Support\DirectMessageView;
 use App\Support\ReplyMediaRules;
+use Closure;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -36,11 +37,23 @@ final readonly class ConversationResponses
     public static function listRules(): array
     {
         return [
-            'archived' => ['nullable', 'boolean'],
+            'archived' => ['nullable', self::booleanFlag(...)],
             'account_id' => ['nullable', 'uuid'],
             'platform' => ['nullable', Rule::enum(Platform::class)],
             ...self::pageRules(),
         ];
+    }
+
+    /**
+     * A query-string flag: true/false, 1/0 (or JSON booleans over MCP).
+     * Laravel's `boolean` rule refuses the words "true" and "false", which
+     * are what most HTTP clients send.
+     */
+    public static function booleanFlag(string $attribute, mixed $value, Closure $fail): void
+    {
+        if (! is_scalar($value) || filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === null) {
+            $fail('The :attribute field must be true or false.');
+        }
     }
 
     /**

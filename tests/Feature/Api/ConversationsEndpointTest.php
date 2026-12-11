@@ -107,6 +107,28 @@ test('lists conversations newest first with cursor', function (): void {
     $this->withToken($token)->getJson('/api/v1/conversations?platform=bogus')->assertUnprocessable()->assertJsonValidationErrors('platform');
 });
 
+test('archived accepts true and false as words as well as 1 and 0', function (): void {
+    [, $workspace, $token] = issuedKey('read');
+    $open = conversationsApiSeed($workspace);
+    $archived = conversationsApiSeed($workspace, overrides: ['archived_at' => now()]);
+
+    foreach (['true', '1'] as $value) {
+        $this->withToken($token)->getJson("/api/v1/conversations?archived={$value}")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $archived['conversation']->id);
+    }
+
+    foreach (['false', '0'] as $value) {
+        $this->withToken($token)->getJson("/api/v1/conversations?archived={$value}")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $open['conversation']->id);
+    }
+
+    $this->withToken($token)->getJson('/api/v1/conversations?archived=maybe')
+        ->assertUnprocessable()->assertJsonValidationErrors('archived');
+
+    $parameters = collect($this->getJson('/api/v1/openapi.json')->json('paths./conversations.get.parameters'));
+    expect($parameters->firstWhere('name', 'archived')['schema']['type'])->toBe('boolean');
+});
+
 test('conversation list never includes another workspace conversations', function (): void {
     [, $workspace, $token] = issuedKey('read');
     $mine = conversationsApiSeed($workspace);
