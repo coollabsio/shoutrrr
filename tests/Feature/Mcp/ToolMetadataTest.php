@@ -3,6 +3,7 @@
 use App\Enums\Platform;
 use App\Enums\PostStatus;
 use App\Mcp\Servers\ShoutrrrServer;
+use App\Mcp\Tools\ArchiveConversationTool;
 use App\Mcp\Tools\DeleteCommentReplyTool;
 use App\Mcp\Tools\DeletePostTool;
 use App\Mcp\Tools\GetAccountAnalyticsTool;
@@ -10,6 +11,7 @@ use App\Mcp\Tools\GetAnalyticsSummaryTool;
 use App\Mcp\Tools\GetBestPostingTimesTool;
 use App\Mcp\Tools\GetCalendarTool;
 use App\Mcp\Tools\GetCommentThreadTool;
+use App\Mcp\Tools\GetConversationTool;
 use App\Mcp\Tools\GetPostingScheduleTool;
 use App\Mcp\Tools\GetPostMetricsTool;
 use App\Mcp\Tools\GetPostTool;
@@ -18,15 +20,20 @@ use App\Mcp\Tools\LikeCommentTool;
 use App\Mcp\Tools\ListAccountSetsTool;
 use App\Mcp\Tools\ListCommentThreadsTool;
 use App\Mcp\Tools\ListConnectedAccountsTool;
+use App\Mcp\Tools\ListConversationsTool;
 use App\Mcp\Tools\ListPostAnalyticsTool;
 use App\Mcp\Tools\ListPostsTool;
 use App\Mcp\Tools\ListWorkspacesTool;
 use App\Mcp\Tools\MarkAllCommentsReadTool;
+use App\Mcp\Tools\MarkConversationReadTool;
 use App\Mcp\Tools\PublishPostTool;
 use App\Mcp\Tools\ReplyToCommentTool;
+use App\Mcp\Tools\SendDirectMessageTool;
 use App\Mcp\Tools\UpdatePostTool;
 use App\Models\AccountSet;
 use App\Models\ConnectedAccount;
+use App\Models\Conversation;
+use App\Models\DirectMessage;
 use App\Models\Post;
 use App\Models\PostingSchedule;
 use App\Models\PostMedia;
@@ -82,7 +89,12 @@ test('annotations follow the read, destructive, idempotent and open-world split'
         ->and($annotations(ReplyToCommentTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => false])
         ->and($annotations(LikeCommentTool::class))->toMatchArray(['openWorldHint' => true, 'idempotentHint' => true])
         ->and($annotations(DeleteCommentReplyTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => true])
-        ->and($annotations(MarkAllCommentsReadTool::class))->toMatchArray(['idempotentHint' => true]);
+        ->and($annotations(MarkAllCommentsReadTool::class))->toMatchArray(['idempotentHint' => true])
+        ->and($annotations(ListConversationsTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(GetConversationTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(SendDirectMessageTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => false])
+        ->and($annotations(MarkConversationReadTool::class))->toMatchArray(['idempotentHint' => true])
+        ->and($annotations(ArchiveConversationTool::class))->toMatchArray(['idempotentHint' => true]);
 });
 
 test('read tool results match their declared output schema', function (): void {
@@ -93,6 +105,8 @@ test('read tool results match their declared output schema', function (): void {
     addPublishableTarget($post);
     PostMedia::factory()->for($workspace)->create(['post_id' => $post->id]);
     PostingSchedule::factory()->for($workspace)->create()->slots()->create(['weekday' => 1, 'hour' => 9, 'minute' => 30, 'position' => 0]);
+    $conversation = Conversation::factory()->for($account, 'account')->create(['workspace_id' => $workspace->id, 'platform' => Platform::X]);
+    DirectMessage::factory()->create(['workspace_id' => $workspace->id, 'conversation_id' => $conversation->id]);
 
     $calls = [
         [GetPostTool::class, ['post_id' => $post->id]],
@@ -108,6 +122,8 @@ test('read tool results match their declared output schema', function (): void {
         [ListPostAnalyticsTool::class, []],
         [GetPostMetricsTool::class, ['post_id' => $post->id]],
         [GetBestPostingTimesTool::class, []],
+        [ListConversationsTool::class, []],
+        [GetConversationTool::class, ['conversation_id' => $conversation->id]],
     ];
 
     foreach ($calls as [$class, $arguments]) {

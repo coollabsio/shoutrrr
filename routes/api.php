@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\V1\CalendarController;
 use App\Http\Controllers\Api\V1\CommentsController;
 use App\Http\Controllers\Api\V1\CommentThreadsController;
 use App\Http\Controllers\Api\V1\ConnectedAccountsController;
+use App\Http\Controllers\Api\V1\ConversationsController;
 use App\Http\Controllers\Api\V1\MediaController;
 use App\Http\Controllers\Api\V1\PostActionsController;
 use App\Http\Controllers\Api\V1\PostingScheduleController;
@@ -51,6 +52,17 @@ Route::middleware(['auth:api', ResolveApiWorkspace::class, 'throttle:api', Recor
                 Route::post('comments/{id}/like', [CommentsController::class, 'like']);
                 Route::delete('comments/{id}/like', [CommentsController::class, 'unlike']);
                 Route::delete('comments/{id}', [CommentsController::class, 'destroy']);
+            });
+        });
+
+        Route::middleware('messages.enabled')->group(function (): void {
+            Route::get('conversations', [ConversationsController::class, 'index']);
+            Route::get('conversations/{id}/messages', [ConversationsController::class, 'messages']);
+
+            Route::middleware([RequireWriteScope::class, IdempotentRequests::class])->group(function (): void {
+                Route::post('conversations/{id}/messages', [ConversationsController::class, 'send']);
+                Route::post('conversations/{id}/read', [ConversationsController::class, 'read']);
+                Route::post('conversations/{id}/archive', [ConversationsController::class, 'archive']);
             });
         });
 
