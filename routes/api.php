@@ -5,6 +5,8 @@ declare(strict_types=1);
 use App\Http\Controllers\Api\V1\AccountSetsController;
 use App\Http\Controllers\Api\V1\AnalyticsController;
 use App\Http\Controllers\Api\V1\CalendarController;
+use App\Http\Controllers\Api\V1\CommentsController;
+use App\Http\Controllers\Api\V1\CommentThreadsController;
 use App\Http\Controllers\Api\V1\ConnectedAccountsController;
 use App\Http\Controllers\Api\V1\MediaController;
 use App\Http\Controllers\Api\V1\PostActionsController;
@@ -34,6 +36,22 @@ Route::middleware(['auth:api', ResolveApiWorkspace::class, 'throttle:api', Recor
             Route::get('analytics/posts', [AnalyticsController::class, 'posts']);
             Route::get('analytics/best-times', [AnalyticsController::class, 'bestTimes']);
             Route::get('posts/{id}/metrics', [PostsController::class, 'metrics']);
+        });
+
+        Route::middleware('engagement.enabled')->group(function (): void {
+            Route::get('comment-threads', [CommentThreadsController::class, 'index']);
+            Route::get('comment-threads/{id}', [CommentThreadsController::class, 'show']);
+
+            Route::middleware([RequireWriteScope::class, IdempotentRequests::class])->group(function (): void {
+                Route::post('comment-threads/read-all', [CommentThreadsController::class, 'readAll']);
+                Route::post('comment-threads/{id}/read', [CommentThreadsController::class, 'read']);
+                Route::post('comment-threads/{id}/archive', [CommentThreadsController::class, 'archive']);
+
+                Route::post('comments/{id}/replies', [CommentsController::class, 'reply']);
+                Route::post('comments/{id}/like', [CommentsController::class, 'like']);
+                Route::delete('comments/{id}/like', [CommentsController::class, 'unlike']);
+                Route::delete('comments/{id}', [CommentsController::class, 'destroy']);
+            });
         });
 
         // Not idempotent-stored: the response carries the share link's secret,
