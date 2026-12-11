@@ -27,6 +27,10 @@ Route::middleware(['auth:api', ResolveApiWorkspace::class, 'throttle:api', Recor
         Route::get('posting-schedule', [PostingScheduleController::class, 'show']);
         Route::get('posts/{id}/shares', [SharesController::class, 'index']);
 
+        // Not idempotent-stored: the response carries the share link's secret,
+        // which ShareService only ever keeps hashed.
+        Route::post('posts/{id}/shares', [SharesController::class, 'store'])->middleware(RequireWriteScope::class);
+
         Route::middleware([RequireWriteScope::class, IdempotentRequests::class])->group(function (): void {
             Route::post('posts', [PostsController::class, 'store']);
             Route::patch('posts/{id}', [PostsController::class, 'update']);
@@ -37,7 +41,6 @@ Route::middleware(['auth:api', ResolveApiWorkspace::class, 'throttle:api', Recor
             Route::post('posts/{id}/publish', [PostActionsController::class, 'publish']);
             Route::post('posts/{id}/targets/{targetId}/retry', [PostActionsController::class, 'retry']);
 
-            Route::post('posts/{id}/shares', [SharesController::class, 'store']);
             Route::delete('posts/{id}/shares/{shareId}', [SharesController::class, 'destroy']);
 
             Route::post('media', [MediaController::class, 'store']);

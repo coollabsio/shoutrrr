@@ -74,3 +74,16 @@ test('create_post and update_post schemas declare the full post input', function
     expect($properties)->toHaveKeys(['base_text', 'segments', 'mentions', 'destination', 'targets', 'media_ids', 'auto_repost', 'idempotency_key'])
         ->and($properties['targets']['items']['properties'])->toHaveKeys(['connected_account_id', 'format', 'auto_split', 'content_override']);
 })->with([CreatePostTool::class, UpdatePostTool::class]);
+
+test('create_post with an empty segments list keeps base_text', function (): void {
+    [$user] = parityActor();
+
+    ShoutrrrServer::actingAs($user)->tool(CreatePostTool::class, [
+        'base_text' => 'hello world',
+        'segments' => [],
+        'destination' => ['kind' => 'all'],
+    ])->assertOk()->assertStructuredContent(fn (AssertableJson $json) => $json
+        ->where('base_text', 'hello world')
+        ->where('segments', ['hello world'])
+        ->etc());
+});

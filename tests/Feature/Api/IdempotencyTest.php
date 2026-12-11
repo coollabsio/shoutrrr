@@ -177,3 +177,38 @@ test('expired keys are pruned', function (): void {
 
     expect(IdempotencyKey::query()->pluck('key')->all())->toBe(['fresh']);
 });
+
+test('an in-flight key abandoned past its lease is reclaimed', function (): void {
+    [, , $token] = issuedKey();
+    $apiKey = ApiKey::query()->firstOrFail();
+    IdempotencyKey::query()->create([
+        'scope' => "api_key:{$apiKey->id}",
+        'key' => 'crashed',
+        'method' => 'POST',
+        'path' => 'api/v1/posts',
+        'request_hash' => IdempotencyStore::hashRequest('POST', 'api/v1/posts', draftPayload()),
+        'state' => 'in_flight',
+        'expires_at' => now()->addDay(),
+    ]);
+
+    $this->travel(IdempotencyStore::IN_FLIGHT_LEASE_MINUTES + 1)->minutes();
+
+    $this->withToken($token)->withHeader('Idempotency-Key', 'crashed')->postJson('/api/v1/posts', draftPayload())
+        ->assertCreated();
+
+    expect(Post::query()->count())->toBe(1)
+        ->and(IdempotencyKey::query()->sole()->state)->toBe('completed');
+});
+
+test('share link creation never stores the secret link for replay', function (): void {
+    [, $workspace, $token] = issuedKey();
+    $post = Post::factory()->for($workspace)->create();
+
+    $url = $this->withToken($token)->withHeader('Idempotency-Key', 'share-1')
+        ->postJson("/api/v1/posts/{$post->id}/shares")
+        ->assertCreated()
+        ->json('url');
+
+    expect(IdempotencyKey::query()->get()->filter(fn (IdempotencyKey $row): bool => str_contains((string) $row->response_body, basename((string) $url))))->toBeEmpty()
+        ->and(IdempotencyKey::query()->count())->toBe(0);
+});

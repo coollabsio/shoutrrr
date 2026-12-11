@@ -30,7 +30,7 @@ class ScrambleServiceProvider extends ServiceProvider
 
         **Rate limits.** 60 requests per minute per key. Every response carries `X-RateLimit-Limit` and `X-RateLimit-Remaining`; a `429` also carries `Retry-After`.
 
-        **Idempotency.** Write endpoints accept an optional `Idempotency-Key` header (1-255 visible ASCII characters). Retrying with the same key and the same body returns the original response with `Idempotent-Replayed: true` instead of acting twice. Reusing a key with a different body returns `422`; retrying while the first request is still running returns `409`. Keys last 24 hours.
+        **Idempotency.** Write endpoints accept an optional `Idempotency-Key` header (1-255 visible ASCII characters), except creating a share link, whose response carries a link that is never stored. Retrying with the same key and the same body returns the original response with `Idempotent-Replayed: true` instead of acting twice. Reusing a key with a different body returns `422`; retrying while the first request is still running returns `409` (a request that never finished frees its key after 10 minutes). Keys last 24 hours.
 
         **Readiness.** Post responses include a `readiness` block (`publishable`, `issues`, `blocked` with a per-account `message`). `GET /posts/{id}/check` returns it alone. Scheduling, queueing and publishing refuse a post that could not publish with `422`, an unsubscribed workspace with `402`, and publishing a post that is already publishing or published with `409`.
         MD;

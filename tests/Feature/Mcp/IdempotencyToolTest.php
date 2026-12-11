@@ -3,6 +3,7 @@
 use App\Jobs\PublishPostTarget;
 use App\Mcp\Servers\ShoutrrrServer;
 use App\Mcp\Tools\CreatePostTool;
+use App\Mcp\Tools\CreateShareLinkTool;
 use App\Mcp\Tools\PublishPostTool;
 use App\Mcp\Tools\QueuePostTool;
 use App\Models\IdempotencyKey;
@@ -112,6 +113,15 @@ test('a failed call does not store the key', function (): void {
 
     ShoutrrrServer::actingAs($user)->tool(QueuePostTool::class, ['post_id' => $post->id, 'idempotency_key' => 'q'])
         ->assertHasErrors();
+
+    expect(IdempotencyKey::query()->count())->toBe(0);
+});
+
+test('create_share_link never stores the secret link for replay', function (): void {
+    [$user, $workspace] = idempotentActor();
+    $post = Post::factory()->for($workspace)->create();
+
+    ShoutrrrServer::actingAs($user)->tool(CreateShareLinkTool::class, ['post_id' => $post->id, 'idempotency_key' => 'share-1'])->assertOk();
 
     expect(IdempotencyKey::query()->count())->toBe(0);
 });

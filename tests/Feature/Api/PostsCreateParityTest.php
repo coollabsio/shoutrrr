@@ -60,3 +60,15 @@ test('rest create rejects media from another workspace', function (): void {
 
     expect($foreign->fresh()->post_id)->toBeNull();
 });
+
+test('rest create with an empty segments list keeps base_text', function (): void {
+    [, , $token] = issuedKey();
+
+    $this->withToken($token)->postJson('/api/v1/posts', [
+        'base_text' => 'hello world',
+        'segments' => [],
+        'destination' => ['kind' => 'all'],
+    ])->assertCreated()
+        ->assertJsonPath('post.base_text', 'hello world')
+        ->assertJsonPath('post.segments', ['hello world']);
+});

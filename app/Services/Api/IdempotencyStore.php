@@ -19,6 +19,15 @@ class IdempotencyStore
 {
     public const int TTL_HOURS = 24;
 
+    /**
+     * How long an in-flight claim holds before it counts as abandoned. A request
+     * killed outright (fatal error, OOM, worker restart) never releases its key,
+     * so without a lease every retry would get "in progress" until the key
+     * expires. Comfortably above the slowest request (video fetches time out
+     * at 300 seconds).
+     */
+    public const int IN_FLIGHT_LEASE_MINUTES = 10;
+
     public const string MISMATCH_MESSAGE = 'Idempotency-Key was already used with a different request.';
 
     public const string IN_FLIGHT_MESSAGE = 'A request with this Idempotency-Key is still in progress.';
@@ -58,7 +67,9 @@ class IdempotencyStore
         }
 
         if ($record->state === IdempotencyKey::STATE_IN_FLIGHT) {
-            return new IdempotencyAttempt(IdempotencyAttemptKind::InFlight, $record);
+            return $this->reclaimAbandoned($record)
+                ? new IdempotencyAttempt(IdempotencyAttemptKind::Proceed, $record)
+                : new IdempotencyAttempt(IdempotencyAttemptKind::InFlight, $record);
         }
 
         return new IdempotencyAttempt(IdempotencyAttemptKind::Replay, $record);
@@ -116,5 +127,26 @@ class IdempotencyStore
         }
 
         return array_map(self::canonicalize(...), $value);
+    }
+
+    /**
+     * Take over an in-flight claim whose lease has lapsed. The conditional
+     * update means only one of several concurrent retries wins it.
+     */
+    private function reclaimAbandoned(IdempotencyKey $record): bool
+    {
+        $leaseStart = now()->subMinutes(self::IN_FLIGHT_LEASE_MINUTES);
+
+        if ($record->updated_at === null || $record->updated_at->greaterThan($leaseStart)) {
+            return false;
+        }
+
+        $claimed = IdempotencyKey::query()
+            ->whereKey($record->id)
+            ->where('state', IdempotencyKey::STATE_IN_FLIGHT)
+            ->where('updated_at', $record->updated_at)
+            ->update(['updated_at' => now()]);
+
+        return $claimed === 1;
     }
 }

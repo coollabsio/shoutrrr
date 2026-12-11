@@ -18,7 +18,7 @@ use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
-#[Description('Create a share link for a post. Returns a public URL that can be shared without authentication.')]
+#[Description('Create a share link for a post. Returns a public URL that can be shared without authentication. The URL is shown only once and is never stored, so this tool takes no idempotency_key; a retry creates a second link (revoke extras with delete_share).')]
 #[IsDestructive(false)]
 class CreateShareLinkTool extends WorkspaceTool
 {
@@ -34,36 +34,34 @@ class CreateShareLinkTool extends WorkspaceTool
             return $denied;
         }
 
-        return $this->idempotent($request, function () use ($request, $shares): array|Response {
-            $validated = $request->validate([
-                'post_id' => ['required', 'string'],
-                'expires_at' => ['nullable', 'date'],
-            ]);
+        $validated = $request->validate([
+            'post_id' => ['required', 'string'],
+            'expires_at' => ['nullable', 'date'],
+        ]);
 
-            $post = Post::query()->whereKey($validated['post_id'])->first();
-            if ($post === null) {
-                return Response::error('No post with that id exists in this workspace.');
-            }
+        $post = Post::query()->whereKey($validated['post_id'])->first();
+        if ($post === null) {
+            return Response::error('No post with that id exists in this workspace.');
+        }
 
-            if ($denied = $this->authorize($request, 'update', $post)) {
-                return $denied;
-            }
+        if ($denied = $this->authorize($request, 'update', $post)) {
+            return $denied;
+        }
 
-            /** @var User $user */
-            $user = $request->user();
+        /** @var User $user */
+        $user = $request->user();
 
-            $expiresAt = ($validated['expires_at'] ?? null) !== null
-                ? CarbonImmutable::parse($validated['expires_at'])
-                : null;
+        $expiresAt = ($validated['expires_at'] ?? null) !== null
+            ? CarbonImmutable::parse($validated['expires_at'])
+            : null;
 
-            [$share, $token] = $shares->mint($post, $user, $expiresAt);
+        [$share, $token] = $shares->mint($post, $user, $expiresAt);
 
-            return [
-                'id' => $share->id,
-                'url' => $shares->url($token),
-                'expires_at' => $share->expires_at?->toIso8601String(),
-            ];
-        });
+        return Response::structured([
+            'id' => $share->id,
+            'url' => $shares->url($token),
+            'expires_at' => $share->expires_at?->toIso8601String(),
+        ]);
     }
 
     /**
@@ -74,7 +72,6 @@ class CreateShareLinkTool extends WorkspaceTool
         return [
             'post_id' => $schema->string()->description('Id of the post to share.')->required(),
             'expires_at' => $schema->string()->description('Optional ISO-8601 expiry date for the share link.'),
-            'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
         ];
     }
 
