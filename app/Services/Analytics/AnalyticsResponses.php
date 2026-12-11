@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services\Analytics;
 
 use App\Support\AnalyticsPostItem;
+use App\Support\ApiCursor;
+use Illuminate\Validation\ValidationException;
 
 /**
  * The response shapes and input rules for analytics over REST and MCP, kept in
@@ -68,6 +70,8 @@ class AnalyticsResponses
     /**
      * @param  array<string, mixed>  $input  validated input
      * @return array<string, mixed>
+     *
+     * @throws ValidationException on a cursor this list did not issue
      */
     public function posts(array $input): array
     {
@@ -75,7 +79,7 @@ class AnalyticsResponses
         $page = $this->report->postPerformance(
             $days,
             $input['account_id'] ?? null,
-            $input['cursor'] ?? null,
+            ApiCursor::check(is_string($input['cursor'] ?? null) ? $input['cursor'] : null, ['published_at' => ApiCursor::TIMESTAMP, 'id' => ApiCursor::UUID]),
             (int) ($input['limit'] ?? self::DEFAULT_LIMIT),
         );
 

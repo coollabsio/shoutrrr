@@ -9,6 +9,7 @@ use App\Models\PostTarget;
 use App\Models\Workspace;
 use App\Services\Analytics\AnalyticsReport;
 use App\Support\InstanceSettings;
+use Illuminate\Pagination\Cursor;
 
 function analyticsApiPublishedPost(Workspace $workspace, ConnectedAccount $account, string $publishedAt, int $likes = 5): Post
 {
@@ -77,6 +78,20 @@ test('posts paginates with next_cursor', function (): void {
     expect($second->json('data'))->toHaveCount(1)
         ->and($second->json('has_more'))->toBeFalse()
         ->and($second->json('next_cursor'))->toBeNull();
+});
+
+test('posts rejects a cursor it did not issue with 422', function (): void {
+    [, , $token] = issuedKey('read');
+    $conversationsCursor = (new Cursor(['last_message_at' => now()->toDateTimeString(), 'id' => fake()->uuid()]))->encode();
+    $garbageValue = (new Cursor(['published_at' => 'yesterday-ish', 'id' => fake()->uuid()]))->encode();
+    $ownCursor = (new Cursor(['published_at' => now()->toDateTimeString(), 'id' => fake()->uuid()]))->encode();
+
+    foreach (['not-a-cursor', $conversationsCursor, $garbageValue] as $cursor) {
+        $this->withToken($token)->getJson('/api/v1/analytics/posts?cursor='.$cursor)
+            ->assertUnprocessable()->assertJsonValidationErrors(['cursor' => 'This cursor was not issued by this list.']);
+    }
+
+    $this->withToken($token)->getJson('/api/v1/analytics/posts?cursor='.$ownCursor)->assertOk();
 });
 
 test('best times returns the computed shape', function (): void {

@@ -7,11 +7,13 @@ namespace App\Services\Messaging;
 use App\Enums\Platform;
 use App\Models\Conversation;
 use App\Models\DirectMessage;
+use App\Support\ApiCursor;
 use App\Support\ConversationView;
 use App\Support\DirectMessageView;
 use App\Support\ReplyMediaRules;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * The input rules and response shapes for DM conversations over REST and MCP,
@@ -75,6 +77,8 @@ final readonly class ConversationResponses
      *
      * @param  array<string, mixed>  $input  validated input
      * @return array{data: list<array<string, mixed>>, next_cursor: string|null, has_more: bool}
+     *
+     * @throws ValidationException on a cursor this list did not issue
      */
     public function conversations(array $input): array
     {
@@ -96,7 +100,7 @@ final readonly class ConversationResponses
             ->with('account')
             ->orderByDesc('last_message_at')
             ->orderByDesc('id')
-            ->cursorPaginate(self::limit($input), ['*'], 'cursor', self::cursor($input));
+            ->cursorPaginate(self::limit($input), ['*'], 'cursor', self::cursor($input, ['last_message_at' => ApiCursor::TIMESTAMP, 'id' => ApiCursor::UUID]));
 
         // The next cursor is read off the models before they are reshaped, so
         // the keyset columns are still there.
@@ -113,10 +117,13 @@ final readonly class ConversationResponses
      *
      * @param  array<string, mixed>  $input  validated input
      * @return array{data: list<array<string, mixed>>, next_cursor: string|null, has_more: bool}
+     *
+     * @throws ValidationException on a cursor this list did not issue
      */
     public function messages(Conversation $conversation, array $input): array
     {
-        $page = $this->actions->messages($conversation, self::cursor($input), self::limit($input));
+        $cursor = self::cursor($input, ['remote_created_at' => ApiCursor::NULLABLE_TIMESTAMP, 'id' => ApiCursor::UUID]);
+        $page = $this->actions->messages($conversation, $cursor, self::limit($input));
 
         /** @var list<DirectMessage> $items */
         $items = array_values($page->items());
@@ -137,12 +144,17 @@ final readonly class ConversationResponses
     }
 
     /**
+     * The validated cursor for a list keyed on `$columns`.
+     *
      * @param  array<string, mixed>  $input
+     * @param  array<string, ApiCursor::TIMESTAMP|ApiCursor::NULLABLE_TIMESTAMP|ApiCursor::UUID>  $columns
+     *
+     * @throws ValidationException on a cursor this list did not issue
      */
-    private static function cursor(array $input): ?string
+    private static function cursor(array $input, array $columns): ?string
     {
         $cursor = $input['cursor'] ?? null;
 
-        return is_string($cursor) && $cursor !== '' ? $cursor : null;
+        return ApiCursor::check(is_string($cursor) ? $cursor : null, $columns);
     }
 }

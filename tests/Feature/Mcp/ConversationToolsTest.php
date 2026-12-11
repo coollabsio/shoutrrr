@@ -200,3 +200,21 @@ test('DM tools are hidden when messages are disabled', function (): void {
 
     ShoutrrrServer::actingAs($user)->tools()->assertNotRegistered($tools);
 });
+
+test('list_conversations rejects get_conversation cursor as a tool error', function (): void {
+    [$user, $workspace, $conversation] = conversationToolsActor(McpAccess::ReadOnly);
+    DirectMessage::factory()->create([
+        'workspace_id' => $workspace->id,
+        'conversation_id' => $conversation->id,
+        'remote_created_at' => now()->subHours(2),
+    ]);
+
+    $thread = structuredContentOf(ShoutrrrServer::actingAs($user)->tool(GetConversationTool::class, ['conversation_id' => $conversation->id, 'limit' => 1])->assertOk());
+
+    expect($thread['next_cursor'])->toBeString();
+
+    ShoutrrrServer::actingAs($user)->tool(ListConversationsTool::class, ['cursor' => $thread['next_cursor']])
+        ->assertHasErrors(['This cursor was not issued by this list.']);
+    ShoutrrrServer::actingAs($user)->tool(GetConversationTool::class, ['conversation_id' => $conversation->id, 'cursor' => 'not-a-cursor'])
+        ->assertHasErrors(['This cursor was not issued by this list.']);
+});

@@ -13,6 +13,7 @@ use App\Models\Workspace;
 use App\Services\Messaging\Contracts\DirectMessageConnector;
 use App\Services\Messaging\MessageConnectorRegistry;
 use App\Support\InstanceSettings;
+use Illuminate\Pagination\Cursor;
 use Mockery\MockInterface;
 
 /**
@@ -333,4 +334,29 @@ test('openapi documents the conversation endpoints with Idempotency-Key on write
 
     expect($sendParameters)->toContain('Idempotency-Key')
         ->and($listParameters)->not->toContain('Idempotency-Key');
+});
+
+test('conversation and message lists reject cursors they did not issue with 422', function (): void {
+    [, $workspace, $token] = issuedKey('read');
+    $seed = conversationsApiSeed($workspace);
+    $messagesUrl = "/api/v1/conversations/{$seed['conversation']->id}/messages";
+    $messagesCursor = (new Cursor(['remote_created_at' => now()->toDateTimeString(), 'id' => fake()->uuid()]))->encode();
+    $conversationsCursor = (new Cursor(['last_message_at' => now()->toDateTimeString(), 'id' => fake()->uuid()]))->encode();
+    $analyticsCursor = (new Cursor(['published_at' => now()->toDateTimeString(), 'id' => fake()->uuid()]))->encode();
+    $garbageValue = (new Cursor(['last_message_at' => 'not-a-date', 'id' => fake()->uuid()]))->encode();
+    $garbageId = (new Cursor(['last_message_at' => now()->toDateTimeString(), 'id' => 'nope']))->encode();
+    $extraKey = (new Cursor(['last_message_at' => now()->toDateTimeString(), 'id' => fake()->uuid(), 'x' => 1]))->encode();
+
+    foreach (['not-a-cursor', $messagesCursor, $analyticsCursor, $garbageValue, $garbageId, $extraKey] as $cursor) {
+        $this->withToken($token)->getJson('/api/v1/conversations?cursor='.$cursor)
+            ->assertUnprocessable()->assertJsonValidationErrors(['cursor' => 'This cursor was not issued by this list.']);
+    }
+
+    foreach (['not-a-cursor', $conversationsCursor, $analyticsCursor] as $cursor) {
+        $this->withToken($token)->getJson($messagesUrl.'?cursor='.$cursor)
+            ->assertUnprocessable()->assertJsonValidationErrors(['cursor' => 'This cursor was not issued by this list.']);
+    }
+
+    $this->withToken($token)->getJson('/api/v1/conversations?cursor='.$conversationsCursor)->assertOk();
+    $this->withToken($token)->getJson($messagesUrl.'?cursor='.$messagesCursor)->assertOk();
 });
