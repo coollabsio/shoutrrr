@@ -9,10 +9,13 @@ use App\Enums\PostTargetStatus;
 use App\Http\Controllers\Api\V1\Concerns\ResolvesWorkspacePost;
 use App\Http\Controllers\Controller;
 use App\Jobs\PublishPostTarget;
+use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\Workspace;
+use App\Services\Billing\WorkspaceSubscriptionGate;
 use App\Services\Posts\NextSlotResolver;
-use App\Services\Posts\PublishPrecheck;
+use App\Services\Posts\PostNotPublishableException;
+use App\Services\Posts\PostReadiness;
 use App\Services\Publishing\PostStatusRollup;
 use App\Services\Publishing\PublishDispatcher;
 use App\Support\PostView;
@@ -24,7 +27,15 @@ class PostActionsController extends Controller
 {
     use ResolvesWorkspacePost;
 
-    public function schedule(Request $request, string $id): JsonResponse
+    /**
+     * Schedule or unschedule a post.
+     *
+     * Scheduling (a non-null `scheduled_at`) returns 402 when the workspace's
+     * subscription does not allow publishing, and 422 with `issues`/`blocked`
+     * when the post could not publish (see `GET /posts/{id}/check`).
+     * Unscheduling (`scheduled_at: null`) is never refused.
+     */
+    public function schedule(Request $request, string $id, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
@@ -36,6 +47,10 @@ class PostActionsController extends Controller
         ]);
 
         if (($validated['scheduled_at'] ?? null) !== null) {
+            if ($refusal = $this->refuseUnpublishable($model, $readiness, $subscriptions)) {
+                return $refusal;
+            }
+
             $model->scheduled_at = $validated['scheduled_at'];
             $model->status = PostStatus::Scheduled;
         } else {
@@ -47,10 +62,21 @@ class PostActionsController extends Controller
         return response()->json(['post' => PostView::withReadiness($model->fresh(['targets.account', 'media']))]);
     }
 
-    public function queue(string $id, NextSlotResolver $resolver): JsonResponse
+    /**
+     * Queue a post into the next open posting slot.
+     *
+     * Returns 402 when the workspace's subscription does not allow publishing,
+     * and 422 with `issues`/`blocked` when the post could not publish.
+     */
+    public function queue(string $id, NextSlotResolver $resolver, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
+
+        if ($refusal = $this->refuseUnpublishable($model, $readiness, $subscriptions)) {
+            return $refusal;
+        }
+
         $workspace = Workspace::query()->whereKey(Context::get('workspace_id'))->firstOrFail();
 
         $slot = $resolver->resolve($workspace);
@@ -66,17 +92,29 @@ class PostActionsController extends Controller
         return response()->json(['post' => PostView::withReadiness($model->fresh(['targets.account', 'media']))]);
     }
 
-    public function publish(string $id, PublishDispatcher $dispatcher, PublishPrecheck $precheck): JsonResponse
+    /**
+     * Publish a post now.
+     *
+     * Returns 202 and publishes asynchronously; poll `GET /posts/{id}` for
+     * per-target status. Returns 409 when the post is already publishing or
+     * published (nothing is dispatched), 402 when the workspace's subscription
+     * does not allow publishing, and 422 with `issues`/`blocked` when the post
+     * could not publish.
+     */
+    public function publish(string $id, PublishDispatcher $dispatcher, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
 
-        $blocked = $precheck->blockingTargets($model->loadMissing(['targets.account', 'media']));
-        if ($blocked !== []) {
+        if (in_array($model->status, [PostStatus::Publishing, PostStatus::Published], true)) {
             return response()->json([
-                'message' => "Some accounts can't be published yet.",
-                'blocked' => $blocked,
-            ], 422);
+                'message' => 'This post is already publishing or published.',
+                'post' => PostView::withReadiness($model->fresh(['targets.account', 'media']) ?? $model),
+            ], 409);
+        }
+
+        if ($refusal = $this->refuseUnpublishable($model, $readiness, $subscriptions)) {
+            return $refusal;
         }
 
         $model->forceFill(['status' => PostStatus::Publishing->value])->save();
@@ -118,5 +156,27 @@ class PostActionsController extends Controller
             'status' => 'queued',
             'post' => PostView::withReadiness($model->fresh(['targets.account', 'media'])),
         ], 202);
+    }
+
+    /**
+     * The 402 (subscription) or 422 (not publishable) response for a post that
+     * must not be scheduled, queued, or published; null when it may proceed.
+     */
+    private function refuseUnpublishable(Post $post, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): ?JsonResponse
+    {
+        if (! $subscriptions->canPublish($post->workspace()->firstOrFail())) {
+            return response()->json([
+                'message' => 'Subscribe to publish this post.',
+                'billing_url' => route('billing.index'),
+            ], 402);
+        }
+
+        try {
+            $readiness->ensurePublishable($post);
+        } catch (PostNotPublishableException $e) {
+            return response()->json($e->body(), 422);
+        }
+
+        return null;
     }
 }

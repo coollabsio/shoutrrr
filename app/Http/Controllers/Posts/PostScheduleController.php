@@ -9,13 +9,15 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Post\SchedulePostRequest;
 use App\Models\Post;
 use App\Services\Billing\WorkspaceSubscriptionGate;
+use App\Services\Posts\PostNotPublishableException;
+use App\Services\Posts\PostReadiness;
 use App\Support\PostView;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 
 class PostScheduleController extends Controller
 {
-    public function update(SchedulePostRequest $request, Post $post, WorkspaceSubscriptionGate $subscriptions): JsonResponse|RedirectResponse
+    public function update(SchedulePostRequest $request, Post $post, WorkspaceSubscriptionGate $subscriptions, PostReadiness $readiness): JsonResponse|RedirectResponse
     {
         $workspace = $post->workspace()->firstOrFail();
 
@@ -28,6 +30,15 @@ class PostScheduleController extends Controller
                 'message' => 'Subscribe to publish this post.',
                 'billing_url' => route('billing.index'),
             ], 402);
+        }
+
+        if ($request->validated('scheduled_at') !== null) {
+            try {
+                $readiness->ensurePublishable($post);
+            } catch (PostNotPublishableException $e) {
+                // 409, not 422: useHttp resolves undefined on a 422 and skips onHttpException.
+                return response()->json($e->body(), 409);
+            }
         }
 
         $scheduledAt = $request->validated('scheduled_at');

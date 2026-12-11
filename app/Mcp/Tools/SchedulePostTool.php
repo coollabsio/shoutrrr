@@ -14,7 +14,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Schedule a post for a specific future time (ISO-8601). Omit scheduled_at or pass null to un-schedule back to draft.')]
+#[Description('Schedule a post for a specific future time (ISO-8601). Omit scheduled_at or pass null to un-schedule back to draft. Scheduling is refused when the post is not publishable (see check_post) or the workspace has no active subscription.')]
 class SchedulePostTool extends WorkspaceTool
 {
     public function handle(Request $request): Response|ResponseFactory
@@ -36,6 +36,10 @@ class SchedulePostTool extends WorkspaceTool
         }
 
         if (($validated['scheduled_at'] ?? null) !== null) {
+            if ($refusal = $this->refuseUnpublishable($post)) {
+                return $refusal;
+            }
+
             $post->scheduled_at = $validated['scheduled_at'];
             $post->status = PostStatus::Scheduled;
         } else {

@@ -17,7 +17,9 @@ class PostNotPublishableException extends RuntimeException
      */
     public function __construct(public readonly array $readiness)
     {
-        parent::__construct("Some accounts can't be published yet.");
+        parent::__construct($readiness['blocked'] === [] && in_array('no_targets', $readiness['issues'], true)
+            ? 'Select at least one account to publish.'
+            : "Some accounts can't be published yet.");
     }
 
     /**

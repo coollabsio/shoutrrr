@@ -16,7 +16,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Schedule a post into the next open slot of the workspace posting schedule.')]
+#[Description('Schedule a post into the next open slot of the workspace posting schedule. Refused when the post is not publishable (see check_post) or the workspace has no active subscription.')]
 class QueuePostTool extends WorkspaceTool
 {
     public function handle(Request $request, NextSlotResolver $resolver): Response|ResponseFactory
@@ -31,6 +31,10 @@ class QueuePostTool extends WorkspaceTool
         $post = Post::query()->whereKey($validated['post_id'])->first();
         if ($post === null) {
             return Response::error('No post with that id exists in this workspace.');
+        }
+
+        if ($refusal = $this->refuseUnpublishable($post)) {
+            return $refusal;
         }
 
         $workspace = Workspace::query()->whereKey($workspaceId)->firstOrFail();

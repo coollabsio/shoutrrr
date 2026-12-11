@@ -307,8 +307,14 @@ export function SubmitBar({
                         revert();
                         setNoSlot(true);
                     },
-                    // 409 = no open slot in the workspace posting schedule.
+                    // A 409 carrying blocked accounts means the post can't
+                    // publish; any other 409 = no open slot in the schedule.
                     onHttpException: (response) => {
+                        if (parseServerBlocked(response.data).length > 0) {
+                            handleSubmitException(response, revert);
+
+                            return;
+                        }
                         if (response.status === 409) {
                             revert();
                             setNoSlot(true);

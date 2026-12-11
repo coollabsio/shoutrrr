@@ -281,3 +281,31 @@ function fakeOAuthUser(string $driver, array $data): SocialiteUser
 
     return $user;
 }
+
+/**
+ * Give a post one publishable X target (an account in the post's workspace with
+ * plain text), so schedule/queue/publish readiness checks pass.
+ */
+function addPublishableTarget(Post $post, string $text = 'hello'): PostTarget
+{
+    $account = ConnectedAccount::factory()->create([
+        'workspace_id' => $post->workspace_id,
+        'platform' => Platform::X->value,
+    ]);
+
+    return PostTarget::factory()->for($post)->create([
+        'connected_account_id' => $account->id,
+        'platform' => Platform::X->value,
+        'sections' => [$text],
+    ]);
+}
+
+/**
+ * Turn subscriptions on and make the workspace a non-initial, unsubscribed one,
+ * so WorkspaceSubscriptionGate::canPublish() returns false for it.
+ */
+function withoutSubscription(Workspace $workspace): void
+{
+    config(['subscriptions.enabled' => true]);
+    $workspace->forceFill(['is_initial' => false])->save();
+}

@@ -7,6 +7,9 @@ namespace App\Mcp\Tools\Concerns;
 use App\Models\McpGrantWorkspace;
 use App\Models\Post;
 use App\Models\User;
+use App\Services\Billing\WorkspaceSubscriptionGate;
+use App\Services\Posts\PostNotPublishableException;
+use App\Services\Posts\PostReadiness;
 use App\Support\PostView;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Context;
@@ -109,5 +112,25 @@ abstract class WorkspaceTool extends Tool
     protected function postResponse(Post $post): ResponseFactory
     {
         return Response::structured(PostView::withReadiness($post->fresh(['targets.account', 'media']) ?? $post));
+    }
+
+    /**
+     * Refuse scheduling, queueing, or publishing a post the workspace may not
+     * publish (subscription) or the platforms would reject (readiness). The
+     * readiness body is appended as JSON so an agent sees `issues`/`blocked`.
+     */
+    protected function refuseUnpublishable(Post $post): ?Response
+    {
+        if (! app(WorkspaceSubscriptionGate::class)->canPublish($post->workspace()->firstOrFail())) {
+            return Response::error('Subscribe to publish this post.');
+        }
+
+        try {
+            app(PostReadiness::class)->ensurePublishable($post);
+        } catch (PostNotPublishableException $e) {
+            return Response::error($e->getMessage()."\n".json_encode($e->body(), JSON_THROW_ON_ERROR));
+        }
+
+        return null;
     }
 }
