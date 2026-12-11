@@ -110,7 +110,11 @@ class SendReply implements ShouldQueue
             return;
         }
 
-        $media = array_values(PostMedia::withoutGlobalScopes()->whereIn('id', $this->mediaIds)->get()->all());
+        $media = array_values(PostMedia::withoutGlobalScopes()
+            ->where('workspace_id', $ourRow->workspace_id)
+            ->whereIn('id', $this->mediaIds)
+            ->get()
+            ->all());
 
         $connector = $registry->for($parent->platform);
         $result = $this->containerId !== null && $connector instanceof PublishesReplyContainers
@@ -152,6 +156,8 @@ class SendReply implements ShouldQueue
                 'status' => ReplyStatus::Responded->value,
                 'our_reply_remote_id' => $result->remoteReplyId,
             ])->save();
+
+            $this->claimMedia($ourRow, $media);
         } catch (Throwable $e) {
             $this->fail(new ReplyMayHavePosted($e));
         }
@@ -170,6 +176,25 @@ class SendReply implements ShouldQueue
         // — handle() may have posted successfully and thrown only afterwards.
         if ($ourRow !== null && $ourRow->send_status !== SendStatus::Sent) {
             $this->failRow($ourRow, $e instanceof ReplyMayHavePosted ? ReplyMayHavePosted::USER_MESSAGE : null);
+        }
+    }
+
+    /**
+     * Hand the delivered attachments to our reply, so the upload prune stops
+     * treating them as abandoned. Only on success: after a failure they stay
+     * free for the user's next attempt, which replaces the failed row.
+     *
+     * @param  list<PostMedia>  $media
+     */
+    private function claimMedia(PostTargetReply $ourRow, array $media): void
+    {
+        $order = array_flip($this->mediaIds);
+
+        foreach ($media as $item) {
+            $item->forceFill([
+                'post_target_reply_id' => $ourRow->id,
+                'position' => $order[$item->id] ?? $item->position,
+            ])->save();
         }
     }
 

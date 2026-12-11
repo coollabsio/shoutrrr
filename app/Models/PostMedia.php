@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $workspace_id
  * @property string|null $post_id
  * @property string|null $direct_message_id
+ * @property string|null $post_target_reply_id
  * @property string $disk
  * @property string $path
  * @property string $mime
@@ -37,6 +38,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'workspace_id',
     'post_id',
     'direct_message_id',
+    'post_target_reply_id',
     'disk',
     'path',
     'mime',
@@ -99,6 +101,16 @@ class PostMedia extends Model
     public function post(): BelongsTo
     {
         return $this->belongsTo(Post::class);
+    }
+
+    /**
+     * The outgoing comment reply this attachment was sent with.
+     *
+     * @return BelongsTo<PostTargetReply, $this>
+     */
+    public function reply(): BelongsTo
+    {
+        return $this->belongsTo(PostTargetReply::class, 'post_target_reply_id');
     }
 
     /**
