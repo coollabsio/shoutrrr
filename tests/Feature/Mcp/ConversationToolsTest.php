@@ -19,6 +19,7 @@ use App\Models\Workspace;
 use App\Services\Messaging\Contracts\DirectMessageConnector;
 use App\Services\Messaging\MessageConnectorRegistry;
 use App\Support\InstanceSettings;
+use Illuminate\Support\Facades\Exceptions;
 use Mockery\MockInterface;
 
 /**
@@ -122,6 +123,19 @@ test('a possibly-sent failure is replayed as the same error', function (): void 
 
     ShoutrrrServer::actingAs($user)->tool(SendDirectMessageTool::class, $args)->assertHasErrors(['It may have gone through anyway']);
     ShoutrrrServer::actingAs($user)->tool(SendDirectMessageTool::class, $args)->assertHasErrors(['It may have gone through anyway']);
+});
+
+test('a message the platform accepted but we could not save is replayed as an error, not re-sent', function (): void {
+    Exceptions::fake();
+    [$user, , $conversation] = conversationToolsActor();
+    conversationToolsConnector()->shouldReceive('sendMessage')->once()->andReturn(MessageSendResult::ok('dm-1'));
+    DirectMessage::creating(fn (): never => throw new RuntimeException('database blip'));
+    $args = ['conversation_id' => $conversation->id, 'text' => 'hi', 'confirm' => true, 'idempotency_key' => 'dm-saved'];
+
+    ShoutrrrServer::actingAs($user)->tool(SendDirectMessageTool::class, $args)->assertHasErrors(['It may have gone through anyway']);
+    ShoutrrrServer::actingAs($user)->tool(SendDirectMessageTool::class, $args)->assertHasErrors(['It may have gone through anyway']);
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'database blip');
 });
 
 test('a rate limit releases the key and reports when to retry', function (): void {

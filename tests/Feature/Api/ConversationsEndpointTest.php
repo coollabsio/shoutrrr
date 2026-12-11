@@ -14,6 +14,7 @@ use App\Services\Messaging\Contracts\DirectMessageConnector;
 use App\Services\Messaging\MessageConnectorRegistry;
 use App\Support\InstanceSettings;
 use Illuminate\Pagination\Cursor;
+use Illuminate\Support\Facades\Exceptions;
 use Mockery\MockInterface;
 
 /**
@@ -194,6 +195,25 @@ test('send with media claims it', function (): void {
     $this->withToken($token)->withHeader('Idempotency-Key', 'send-1')
         ->postJson("/api/v1/conversations/{$seed['conversation']->id}/messages", ['text' => 'look', 'media_ids' => [$media->id]])
         ->assertCreated()->assertHeader('Idempotent-Replayed', 'true');
+});
+
+test('a message the platform accepted but we could not save is stored and replayed, not re-sent', function (): void {
+    Exceptions::fake();
+    [, $workspace, $token] = issuedKey('write');
+    $seed = conversationsApiSeed($workspace);
+    conversationsApiConnector()->shouldReceive('sendMessage')->once()->andReturn(MessageSendResult::ok('dm-1'));
+    DirectMessage::creating(fn (): never => throw new RuntimeException('database blip'));
+    $url = "/api/v1/conversations/{$seed['conversation']->id}/messages";
+
+    $first = $this->withToken($token)->withHeader('Idempotency-Key', 'saved-1')->postJson($url, ['text' => 'hi'])
+        ->assertStatus(502)->assertJsonPath('status', 'failed');
+
+    expect($first->json('message'))->toContain('check the conversation');
+
+    $this->withToken($token)->withHeader('Idempotency-Key', 'saved-1')->postJson($url, ['text' => 'hi'])
+        ->assertStatus(502)->assertHeader('Idempotent-Replayed', 'true');
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'database blip');
 });
 
 test('send rejects media from another workspace or already attached with 422', function (): void {

@@ -20,6 +20,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 /**
  * Writes on the comment inbox, shared by the web inbox, the REST API and MCP.
@@ -85,16 +86,25 @@ final readonly class CommentActions
                 return CommentActionResult::afterRequest($result->status, $result->message);
             }
 
-            $reply->forceFill([
-                'status' => ReplyStatus::Responded->value,
-                'our_reply_remote_id' => $result->remoteReplyId,
-            ])->save();
+            // The platform has the reply now: if recording it fails, the outcome
+            // must still read as possibly sent, or a retry would post it twice.
+            try {
+                $reply->forceFill([
+                    'status' => ReplyStatus::Responded->value,
+                    'our_reply_remote_id' => $result->remoteReplyId,
+                ])->save();
 
-            $ourRow = PostTargetReply::withoutGlobalScopes()->create([
-                ...$this->ourRowAttributes($reply, $account, $text),
-                'remote_reply_id' => $result->remoteReplyId,
-                'remote_cid' => $result->remoteCid,
-            ]);
+                $ourRow = PostTargetReply::withoutGlobalScopes()->create([
+                    ...$this->ourRowAttributes($reply, $account, $text),
+                    'remote_reply_id' => $result->remoteReplyId,
+                    'remote_cid' => $result->remoteCid,
+                ]);
+            } catch (Throwable $e) {
+                report($e);
+                $this->logFailure('respond', $reply, EngagementStatus::Failed, 'Reply posted but not recorded.');
+
+                return CommentActionResult::afterRequest(EngagementStatus::Failed, 'The reply was sent but could not be recorded.');
+            }
 
             return CommentActionResult::ok($ourRow);
         }

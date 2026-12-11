@@ -26,6 +26,7 @@ use App\Models\Workspace;
 use App\Services\Engagement\Contracts\EngagementConnector;
 use App\Services\Engagement\EngagementConnectorRegistry;
 use App\Support\InstanceSettings;
+use Illuminate\Support\Facades\Exceptions;
 use Mockery\MockInterface;
 
 /**
@@ -122,6 +123,19 @@ test('possibly-sent failure is replayed as the same error with the same idempote
 
     ShoutrrrServer::actingAs($user)->tool(ReplyToCommentTool::class, $args)->assertHasErrors(['It may have gone through anyway']);
     ShoutrrrServer::actingAs($user)->tool(ReplyToCommentTool::class, $args)->assertHasErrors(['It may have gone through anyway']);
+});
+
+test('a reply the platform accepted but we could not save is replayed as an error, not re-sent', function (): void {
+    Exceptions::fake();
+    [$user, , $comment] = commentToolsActor();
+    commentToolsConnector()->shouldReceive('postReply')->once()->andReturn(ReplyPostResult::ok('x-mine'));
+    PostTargetReply::creating(fn (): never => throw new RuntimeException('database blip'));
+    $args = ['comment_id' => $comment->id, 'text' => 'thanks', 'confirm' => true, 'idempotency_key' => 'k-saved'];
+
+    ShoutrrrServer::actingAs($user)->tool(ReplyToCommentTool::class, $args)->assertHasErrors(['It may have gone through anyway']);
+    ShoutrrrServer::actingAs($user)->tool(ReplyToCommentTool::class, $args)->assertHasErrors(['It may have gone through anyway']);
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'database blip');
 });
 
 test('a definite refusal releases the key so the retry sends', function (): void {

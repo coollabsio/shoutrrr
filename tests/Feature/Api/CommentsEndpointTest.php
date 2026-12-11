@@ -17,6 +17,7 @@ use App\Models\Workspace;
 use App\Services\Engagement\Contracts\EngagementConnector;
 use App\Services\Engagement\EngagementConnectorRegistry;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Exceptions;
 use Mockery\MockInterface;
 
 /**
@@ -281,6 +282,25 @@ test('a possibly-sent failure is replayed, not re-sent', function (): void {
 
     $this->withToken($token)->withHeader('Idempotency-Key', 'fail-1')->postJson($url, ['text' => 'hi'])
         ->assertStatus(502)->assertHeader('Idempotent-Replayed', 'true');
+});
+
+test('a reply the platform accepted but we could not save is stored and replayed, not re-sent', function (): void {
+    Exceptions::fake();
+    [, $workspace, $token] = issuedKey('write');
+    $seed = commentsApiSeed($workspace);
+    commentsApiConnector()->shouldReceive('postReply')->once()->andReturn(ReplyPostResult::ok('x-mine'));
+    PostTargetReply::creating(fn (): never => throw new RuntimeException('database blip'));
+    $url = "/api/v1/comments/{$seed['comment']->id}/replies";
+
+    $first = $this->withToken($token)->withHeader('Idempotency-Key', 'saved-1')->postJson($url, ['text' => 'hi'])
+        ->assertStatus(502)->assertJsonPath('status', 'failed');
+
+    expect($first->json('message'))->toContain('check the thread');
+
+    $this->withToken($token)->withHeader('Idempotency-Key', 'saved-1')->postJson($url, ['text' => 'hi'])
+        ->assertStatus(502)->assertHeader('Idempotent-Replayed', 'true');
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'database blip');
 });
 
 test('rate-limited reply releases the key', function (): void {

@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 /**
  * Reads and writes on the DM inbox, shared by the web inbox, the REST API and
@@ -115,21 +116,30 @@ final readonly class MessageActions
             return MessageActionResult::afterRequest($result->status, $result->excerpt, $result->retryAfterSeconds, $partial);
         }
 
-        $row = DirectMessage::create([
-            'workspace_id' => $conversation->workspace_id,
-            'conversation_id' => $conversation->id,
-            'remote_message_id' => $result->remoteMessageId ?? 'pending:'.Str::uuid(),
-            'direction' => MessageDirection::Outbound,
-            'author_remote_id' => $account->remote_account_id,
-            'text' => $text,
-            'attachments' => [],
-            'remote_created_at' => now(),
-            'is_ours' => true,
-            'send_status' => SendStatus::Sent,
-            'our_remote_id' => $result->remoteMessageId,
-        ]);
+        // The platform has the message now: if recording it fails, the outcome
+        // must still read as possibly sent, or a retry would deliver it twice.
+        try {
+            $row = DirectMessage::create([
+                'workspace_id' => $conversation->workspace_id,
+                'conversation_id' => $conversation->id,
+                'remote_message_id' => $result->remoteMessageId ?? 'pending:'.Str::uuid(),
+                'direction' => MessageDirection::Outbound,
+                'author_remote_id' => $account->remote_account_id,
+                'text' => $text,
+                'attachments' => [],
+                'remote_created_at' => now(),
+                'is_ours' => true,
+                'send_status' => SendStatus::Sent,
+                'our_remote_id' => $result->remoteMessageId,
+            ]);
 
-        $this->claimMedia($row, $media);
+            $this->claimMedia($row, $media);
+        } catch (Throwable $e) {
+            report($e);
+            $this->logFailure($conversation, EngagementStatus::Failed, 'Message sent but not recorded.');
+
+            return MessageActionResult::afterRequest(EngagementStatus::Failed, 'The message was sent but could not be recorded.');
+        }
 
         return MessageActionResult::ok($row);
     }
