@@ -6,6 +6,7 @@ namespace App\Mcp\Tools;
 
 use App\Enums\PostStatus;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
+use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\Workspace;
 use App\Services\Posts\NextSlotResolver;
@@ -19,11 +20,17 @@ use Laravel\Mcp\Server\Attributes\Description;
 #[Description('Schedule a post into the next open slot of the workspace posting schedule. Refused when the post is not publishable (see check_post) or the workspace has no active subscription.')]
 class QueuePostTool extends WorkspaceTool
 {
+    use WritesWorkspace;
+
     public function handle(Request $request, NextSlotResolver $resolver): Response|ResponseFactory
     {
         $workspaceId = $this->bindWorkspace($request);
         if ($workspaceId === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
+        }
+
+        if ($denied = $this->requireWriteAccess($request)) {
+            return $denied;
         }
 
         $validated = $request->validate(['post_id' => ['required', 'string']]);

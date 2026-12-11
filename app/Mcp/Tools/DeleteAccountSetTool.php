@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Mcp\Tools\Concerns\WorkspaceTool;
+use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\AccountSet;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
@@ -15,10 +16,16 @@ use Laravel\Mcp\Server\Attributes\Description;
 #[Description('Delete an account set from the bound workspace. Does not affect posts that used the set.')]
 class DeleteAccountSetTool extends WorkspaceTool
 {
+    use WritesWorkspace;
+
     public function handle(Request $request): Response
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
+        }
+
+        if ($denied = $this->requireWriteAccess($request)) {
+            return $denied;
         }
 
         $validated = $request->validate([

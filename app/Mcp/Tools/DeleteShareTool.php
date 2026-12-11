@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Mcp\Tools\Concerns\WorkspaceTool;
+use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\PostShare;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -16,10 +17,16 @@ use Laravel\Mcp\Server\Attributes\Description;
 #[Description('Revoke a share link for a post in the bound workspace.')]
 class DeleteShareTool extends WorkspaceTool
 {
+    use WritesWorkspace;
+
     public function handle(Request $request): Response
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
+        }
+
+        if ($denied = $this->requireWriteAccess($request)) {
+            return $denied;
         }
 
         $validated = $request->validate([

@@ -38,6 +38,13 @@
             @endforeach
         </select>
 
+        <label for="access">Access</label>
+        <select name="access" id="access" required>
+            @foreach (\App\Enums\McpAccess::cases() as $access)
+                <option value="{{ $access->value }}" @selected($access === \App\Enums\McpAccess::Full)>{{ $access->label() }}</option>
+            @endforeach
+        </select>
+
         <button type="submit">Authorize</button>
     </form>
 

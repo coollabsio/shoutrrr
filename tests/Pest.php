@@ -2,6 +2,7 @@
 
 use App\Dto\Publishing\PublishContext;
 use App\Dto\Publishing\PublishResult;
+use App\Enums\McpAccess;
 use App\Enums\Platform;
 use App\Enums\PostStatus;
 use App\Enums\WorkspaceRole;
@@ -174,7 +175,7 @@ function bindConnector(PublishResult|callable $result): void
  * with 'oauth_access_token_id' set so AccessToken::__get('id') proxies to the
  * underlying Token id, which is what WorkspaceTool::workspaceId() reads.
  */
-function bindTokenToWorkspace(User $user, Workspace $workspace): void
+function bindTokenToWorkspace(User $user, Workspace $workspace, McpAccess $access = McpAccess::Full): void
 {
     // A real MCP grant is only ever issued for a workspace the user belongs to
     // (CaptureMcpWorkspaceSelection verifies membership at consent), so model that.
@@ -206,6 +207,7 @@ function bindTokenToWorkspace(User $user, Workspace $workspace): void
         'client_id' => $client->id,
         'workspace_id' => $workspace->id,
         'access_token_id' => $tokenId,
+        'access' => $access,
     ]);
 
     // AccessToken wraps the underlying Token and implements ScopeAuthorizable.

@@ -7,6 +7,7 @@ namespace App\Mcp\Tools;
 use App\Enums\PostStatus;
 use App\Jobs\DeletePostTarget;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
+use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\PostTarget;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -18,10 +19,16 @@ use Laravel\Mcp\Server\Attributes\Description;
 #[Description('Delete a post. A draft is removed permanently; a published post is also deleted from the connected accounts where possible. Irreversible. Requires confirm=true.')]
 class DeletePostTool extends WorkspaceTool
 {
+    use WritesWorkspace;
+
     public function handle(Request $request): Response
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
+        }
+
+        if ($denied = $this->requireWriteAccess($request)) {
+            return $denied;
         }
 
         $validated = $request->validate([

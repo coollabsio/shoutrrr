@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools\Concerns;
 
+use App\Enums\McpAccess;
 use App\Models\McpGrantWorkspace;
 use App\Models\Post;
 use App\Models\User;
@@ -30,9 +31,9 @@ use Laravel\Passport\AccessToken;
 abstract class WorkspaceTool extends Tool
 {
     /**
-     * Resolve the workspace id bound to the current access token, or null.
+     * The workspace binding for the current access token, or null.
      */
-    protected function workspaceId(Request $request): ?string
+    protected function grant(Request $request): ?McpGrantWorkspace
     {
         $accessToken = $request->user()?->currentAccessToken();
 
@@ -40,9 +41,37 @@ abstract class WorkspaceTool extends Tool
             return null;
         }
 
-        $tokenId = $accessToken->oauth_access_token_id;
+        return McpGrantWorkspace::query()->where('access_token_id', $accessToken->oauth_access_token_id)->first();
+    }
 
-        return McpGrantWorkspace::where('access_token_id', $tokenId)->value('workspace_id');
+    /**
+     * Resolve the workspace id bound to the current access token, or null.
+     */
+    protected function workspaceId(Request $request): ?string
+    {
+        return $this->grant($request)?->workspace_id;
+    }
+
+    /**
+     * What this connection may do, as chosen at consent. A missing binding reads
+     * as Full here; bindWorkspace() refuses such calls anyway.
+     */
+    protected function access(Request $request): McpAccess
+    {
+        return $this->grant($request)->access ?? McpAccess::Full;
+    }
+
+    /**
+     * Refuse a write on a read-only connection. Returns an error Response to
+     * return immediately, or null to proceed.
+     */
+    protected function requireWriteAccess(Request $request): ?Response
+    {
+        if ($this->access($request) === McpAccess::ReadOnly) {
+            return Response::error('This connection is read-only. Reconnect with full access to make changes.');
+        }
+
+        return null;
     }
 
     /**

@@ -7,6 +7,7 @@ namespace App\Mcp\Tools;
 use App\Enums\PostTargetStatus;
 use App\Jobs\PublishPostTarget;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
+use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\PostTarget;
 use App\Services\Publishing\PostStatusRollup;
@@ -20,10 +21,16 @@ use Laravel\Mcp\Server\Attributes\Description;
 #[Description('Retry a failed or skipped publish target. Outward-facing (re-attempts a live post). Requires confirm=true.')]
 class RetryPostTargetTool extends WorkspaceTool
 {
+    use WritesWorkspace;
+
     public function handle(Request $request, PostStatusRollup $rollup): Response
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
+        }
+
+        if ($denied = $this->requireWriteAccess($request)) {
+            return $denied;
         }
 
         $validated = $request->validate([

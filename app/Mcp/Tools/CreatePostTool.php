@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Mcp\Tools\Concerns\WorkspaceTool;
+use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\User;
 use App\Services\Posts\DraftService;
@@ -19,11 +20,17 @@ use Laravel\Mcp\Server\Attributes\Description;
 #[Description('Create a new draft post in the bound workspace. Destination kind is all (every connected account), set (an account set id), or account (a single connected account id).')]
 class CreatePostTool extends WorkspaceTool
 {
+    use WritesWorkspace;
+
     public function handle(Request $request, DraftService $drafts): Response|ResponseFactory
     {
         $workspaceId = $this->bindWorkspace($request);
         if ($workspaceId === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
+        }
+
+        if ($denied = $this->requireWriteAccess($request)) {
+            return $denied;
         }
 
         if ($denied = $this->authorize($request, 'create', Post::class)) {

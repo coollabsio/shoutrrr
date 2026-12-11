@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Mcp\Tools\Concerns\WorkspaceTool;
+use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\User;
 use App\Services\Posts\ShareService;
@@ -18,10 +19,16 @@ use Laravel\Mcp\Server\Attributes\Description;
 #[Description('Create a share link for a post. Returns a public URL that can be shared without authentication.')]
 class CreateShareLinkTool extends WorkspaceTool
 {
+    use WritesWorkspace;
+
     public function handle(Request $request, ShareService $shares): Response
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
+        }
+
+        if ($denied = $this->requireWriteAccess($request)) {
+            return $denied;
         }
 
         $validated = $request->validate([

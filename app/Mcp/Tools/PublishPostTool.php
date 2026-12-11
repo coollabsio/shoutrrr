@@ -6,6 +6,7 @@ namespace App\Mcp\Tools;
 
 use App\Enums\PostStatus;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
+use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Services\Publishing\PublishDispatcher;
 use App\Support\PostView;
@@ -18,10 +19,16 @@ use Laravel\Mcp\Server\Attributes\Description;
 #[Description('Publish a post to its connected accounts immediately. Irreversible and outward-facing. Requires confirm=true. Publishing is asynchronous — poll get_post for per-target results.')]
 class PublishPostTool extends WorkspaceTool
 {
+    use WritesWorkspace;
+
     public function handle(Request $request, PublishDispatcher $dispatcher): Response
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
+        }
+
+        if ($denied = $this->requireWriteAccess($request)) {
+            return $denied;
         }
 
         $validated = $request->validate([
