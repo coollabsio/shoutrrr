@@ -127,6 +127,7 @@ test('analytics endpoints 404 when metrics are disabled', function (): void {
     app(InstanceSettings::class)->update(['metrics_enabled' => false]);
 
     foreach (['analytics/summary', 'analytics/accounts', 'analytics/posts', 'analytics/best-times', "posts/{$post->id}/metrics"] as $path) {
-        $this->withToken($token)->getJson("/api/v1/{$path}")->assertNotFound();
+        $this->withToken($token)->getJson("/api/v1/{$path}")->assertNotFound()
+            ->assertJsonPath('message', 'Analytics are disabled on this instance.');
     }
 });

@@ -347,7 +347,8 @@ test('messages disabled returns 404', function (): void {
     $this->withToken($token)->getJson("/api/v1/conversations/{$id}/messages")->assertNotFound();
     $this->withToken($token)->postJson("/api/v1/conversations/{$id}/messages", ['text' => 'hi'])->assertNotFound();
     $this->withToken($token)->postJson("/api/v1/conversations/{$id}/read")->assertNotFound();
-    $this->withToken($token)->postJson("/api/v1/conversations/{$id}/archive")->assertNotFound();
+    $this->withToken($token)->postJson("/api/v1/conversations/{$id}/archive")->assertNotFound()
+        ->assertJsonPath('message', 'Direct messages are disabled on this instance.');
 });
 
 test('cross-workspace conversation is 404', function (): void {

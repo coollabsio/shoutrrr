@@ -13,7 +13,7 @@ class EnsureMetricsEnabled
 {
     public function handle(Request $request, Closure $next): Response
     {
-        abort_unless(app(InstanceSettings::class)->metricsEnabled(), 404);
+        abort_unless(app(InstanceSettings::class)->metricsEnabled(), 404, 'Analytics are disabled on this instance.');
 
         return $next($request);
     }

@@ -390,7 +390,8 @@ test('engagement disabled returns 404', function (): void {
     $this->withToken($token)->getJson('/api/v1/comment-threads')->assertNotFound();
     $this->withToken($token)->getJson("/api/v1/comment-threads/{$id}")->assertNotFound();
     $this->withToken($token)->postJson("/api/v1/comments/{$id}/replies", ['text' => 'hi'])->assertNotFound();
-    $this->withToken($token)->postJson('/api/v1/comment-threads/read-all')->assertNotFound();
+    $this->withToken($token)->postJson('/api/v1/comment-threads/read-all')->assertNotFound()
+        ->assertJsonPath('message', 'Comments are disabled on this instance.');
 });
 
 test('read and archive act on the whole thread', function (): void {
