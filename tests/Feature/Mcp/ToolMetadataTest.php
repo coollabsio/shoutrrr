@@ -7,6 +7,7 @@ use App\Mcp\Tools\DeletePostTool;
 use App\Mcp\Tools\GetCalendarTool;
 use App\Mcp\Tools\GetPostingScheduleTool;
 use App\Mcp\Tools\GetPostTool;
+use App\Mcp\Tools\GetWorkspaceContextTool;
 use App\Mcp\Tools\ListAccountSetsTool;
 use App\Mcp\Tools\ListConnectedAccountsTool;
 use App\Mcp\Tools\ListPostsTool;
@@ -79,6 +80,7 @@ test('read tool results match their declared output schema', function (): void {
         [ListAccountSetsTool::class, []],
         [ListWorkspacesTool::class, []],
         [GetPostingScheduleTool::class, []],
+        [GetWorkspaceContextTool::class, []],
     ];
 
     foreach ($calls as [$class, $arguments]) {

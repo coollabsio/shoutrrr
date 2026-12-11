@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Servers;
 
 use App\Mcp\Tools\AddPostMediaTool;
+use App\Mcp\Tools\AddPostVideoFromUrlTool;
 use App\Mcp\Tools\CheckPostTool;
 use App\Mcp\Tools\CreateAccountSetTool;
 use App\Mcp\Tools\CreatePostTool;
@@ -15,6 +16,7 @@ use App\Mcp\Tools\DeleteShareTool;
 use App\Mcp\Tools\GetCalendarTool;
 use App\Mcp\Tools\GetPostingScheduleTool;
 use App\Mcp\Tools\GetPostTool;
+use App\Mcp\Tools\GetWorkspaceContextTool;
 use App\Mcp\Tools\ListAccountSetsTool;
 use App\Mcp\Tools\ListConnectedAccountsTool;
 use App\Mcp\Tools\ListPostsTool;
@@ -42,6 +44,7 @@ class ShoutrrrServer extends Server
      * @var array<int, class-string<Tool>>
      */
     protected array $tools = [
+        GetWorkspaceContextTool::class,
         GetPostTool::class,
         CheckPostTool::class,
         ListWorkspacesTool::class,
@@ -55,6 +58,7 @@ class ShoutrrrServer extends Server
         SchedulePostTool::class,
         QueuePostTool::class,
         AddPostMediaTool::class,
+        AddPostVideoFromUrlTool::class,
         RemovePostMediaTool::class,
         CreateAccountSetTool::class,
         UpdateAccountSetTool::class,
