@@ -19,7 +19,7 @@ final class McpServerCard
         return [
             '$schema' => 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
             'name' => 'com.shoutrrr/shoutrrr',
-            'version' => (string) (config('app.version') ?? '0.0.0-dev'),
+            'version' => (string) (config('app.version') ?: '0.0.0-dev'),
             'title' => 'Shoutrrr',
             'description' => 'Draft, schedule and publish social posts; read analytics, comments and DMs.',
             'websiteUrl' => 'https://shoutrrr.com',

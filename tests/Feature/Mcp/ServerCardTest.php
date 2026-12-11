@@ -22,6 +22,15 @@ test('the card has the required fields and a valid name', function (): void {
         ->and($card)->not->toHaveKey('tools');
 });
 
+test('an untagged build with an empty APP_VERSION serves the dev version', function (?string $version): void {
+    config(['app.version' => $version]);
+
+    expect($this->getJson('/mcp/server-card')->assertOk()->json('version'))->toBe('0.0.0-dev');
+})->with([
+    'empty' => [''],
+    'unset' => [null],
+]);
+
 test('the card is served at both paths with the right content type and CORS', function (string $path): void {
     $response = $this->get($path)->assertOk();
 
