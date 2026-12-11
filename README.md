@@ -156,6 +156,12 @@ Set `INERTIA_SSR_ENABLED=true` for server-side rendering. To run the worker/sche
 
 The Compose file declares named volumes for `storage` and the SQLite database, so your data and uploads survive redeploys. To run against managed Postgres/Redis instead, point the `DB_*` / `REDIS_*` env vars at them and switch `DB_CONNECTION`, `CACHE_STORE`, and `QUEUE_CONNECTION` accordingly.
 
+### Deploy with Appdonia
+
+[![Deploy on Appdonia](https://appdonia.com/images/badges/deploy-on-appdonia.svg)](https://appdonia.com/self-host/shoutrrr)
+
+[Appdonia](https://appdonia.com/self-host/shoutrrr) deploys the prebuilt `ghcr.io/coollabsio/shoutrrr` image on your own server. It sets up the domain and HTTPS, generates `APP_KEY`, sets `APP_URL` to your domain, and keeps the SQLite database and `storage` on persistent volumes. Your `X_*`, `LINKEDIN_*`, `FACEBOOK_*` and `THREADS_*` credentials and SMTP settings can be added in the app's settings there.
+
 ### Security headers & Content-Security-Policy
 
 Outside `local`, Shoutrrr sends a strict, nonce-based **Content-Security-Policy** along with `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, and (in production) `Strict-Transport-Security`. This is deliberate hardening — but if you customise the frontend or front the app with an unusual proxy/CDN, it's the first place to look when something renders wrong.
