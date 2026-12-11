@@ -30,8 +30,12 @@ class BestPostingTimes
     public function compute(string $workspaceId, int $days, ?string $accountId): array
     {
         $timezone = WorkspaceTimezone::for($workspaceId);
+        $cutoff = Date::now()->subDays($days);
 
+        // The window is applied in SQL: a target's own posted_at, or the
+        // post's published_at when the target has none.
         $targets = PostTarget::query()
+            ->select(['id', 'post_id', 'connected_account_id', 'likes', 'comments', 'reposts', 'posted_at'])
             ->with('post:id,published_at')
             ->where('status', PostTargetStatus::Published->value)
             ->where('metrics_status', MetricsStatus::Ok->value)
@@ -39,14 +43,18 @@ class BestPostingTimes
             ->whereHas('post', fn ($post) => $post
                 ->where('workspace_id', $workspaceId)
                 ->whereIn('status', [PostStatus::Published->value, PostStatus::Partial->value]))
+            ->where(fn ($query) => $query
+                ->where('posted_at', '>=', $cutoff)
+                ->orWhere(fn ($query) => $query
+                    ->whereNull('posted_at')
+                    ->whereHas('post', fn ($post) => $post->where('published_at', '>=', $cutoff))))
             ->get()
             ->map(fn (PostTarget $target): array => [
                 'account' => $target->connected_account_id,
                 'engagement' => $target->likes + $target->comments + $target->reposts,
                 'at' => $target->posted_at ?? $target->post->published_at,
             ])
-            ->filter(fn (array $row): bool => $row['at'] !== null
-                && $row['at']->greaterThanOrEqualTo(Date::now()->subDays($days)))
+            ->filter(fn (array $row): bool => $row['at'] !== null)
             ->values();
 
         $accountMeans = $targets->groupBy('account')

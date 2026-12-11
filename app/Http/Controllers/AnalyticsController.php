@@ -23,7 +23,7 @@ class AnalyticsController extends Controller
 
         return Inertia::render('analytics/index', [
             ...$report->payload($days),
-            'bestTimes' => $bestTimes->compute((string) $request->user()->current_workspace_id, $days, null),
+            'bestTimes' => fn (): array => $bestTimes->compute((string) $request->user()->current_workspace_id, $days, null),
             'rangeDays' => $days,
             'polling' => [
                 'post_metrics_enabled' => collect(Platform::cases())

@@ -4,6 +4,7 @@ use App\Enums\MetricsStatus;
 use App\Enums\PostStatus;
 use App\Enums\PostTargetStatus;
 use App\Enums\WorkspaceRole;
+use App\Http\Middleware\HandleInertiaRequests;
 use App\Models\ConnectedAccount;
 use App\Models\Post;
 use App\Models\PostingSchedule;
@@ -141,4 +142,42 @@ test('the analytics page receives bestTimes', function (): void {
             ->has('bestTimes.enough_data')
             ->where('bestTimes.enough_data', false)
             ->has('bestTimes.grid', 168));
+});
+
+test('targets older than the window are never loaded', function (): void {
+    $account = ConnectedAccount::factory()->for($this->workspace)->create();
+    $recent = Date::now()->subDays(5);
+    $old = Date::now()->subDays(60);
+
+    bestTimesTarget($this, $account, $recent, 10);
+    bestTimesTarget($this, $account, $old, 10);
+    // No posted_at: the post's published_at decides.
+    bestTimesTarget($this, $account, $recent, 10)->forceFill(['posted_at' => null])->save();
+    bestTimesTarget($this, $account, $old, 10)->forceFill(['posted_at' => null])->save();
+
+    $loaded = 0;
+    PostTarget::retrieved(function () use (&$loaded): void {
+        $loaded++;
+    });
+
+    $result = app(BestPostingTimes::class)->compute($this->workspace->id, 30, null);
+
+    expect($loaded)->toBe(2)
+        ->and($result['sample_size'])->toBe(2);
+});
+
+test('a partial reload without bestTimes does not compute it', function (): void {
+    $this->mock(BestPostingTimes::class)->shouldNotReceive('compute');
+
+    $this->actingAs($this->user)
+        ->withHeaders([
+            'X-Inertia' => 'true',
+            'X-Inertia-Version' => (string) app(HandleInertiaRequests::class)->version(request()),
+            'X-Inertia-Partial-Component' => 'analytics/index',
+            'X-Inertia-Partial-Data' => 'rangeDays',
+        ])
+        ->get(route('analytics.index'))
+        ->assertOk()
+        ->assertJsonPath('props.rangeDays', 90)
+        ->assertJsonMissingPath('props.bestTimes');
 });
