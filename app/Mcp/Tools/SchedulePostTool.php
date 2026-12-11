@@ -30,32 +30,34 @@ class SchedulePostTool extends WorkspaceTool
             return $denied;
         }
 
-        $validated = $request->validate([
-            'post_id' => ['required', 'string'],
-            'scheduled_at' => ['nullable', 'date', 'after:now'],
-        ], [
-            'scheduled_at.after' => 'Choose a time in the future — a post cannot be scheduled in the past.',
-        ]);
+        return $this->idempotent($request, function () use ($request): array|Response {
+            $validated = $request->validate([
+                'post_id' => ['required', 'string'],
+                'scheduled_at' => ['nullable', 'date', 'after:now'],
+            ], [
+                'scheduled_at.after' => 'Choose a time in the future — a post cannot be scheduled in the past.',
+            ]);
 
-        $post = Post::query()->whereKey($validated['post_id'])->first();
-        if ($post === null) {
-            return Response::error('No post with that id exists in this workspace.');
-        }
-
-        if (($validated['scheduled_at'] ?? null) !== null) {
-            if ($refusal = $this->refuseUnpublishable($post)) {
-                return $refusal;
+            $post = Post::query()->whereKey($validated['post_id'])->first();
+            if ($post === null) {
+                return Response::error('No post with that id exists in this workspace.');
             }
 
-            $post->scheduled_at = $validated['scheduled_at'];
-            $post->status = PostStatus::Scheduled;
-        } else {
-            $post->scheduled_at = null;
-            $post->status = PostStatus::Draft;
-        }
-        $post->save();
+            if (($validated['scheduled_at'] ?? null) !== null) {
+                if ($refusal = $this->refuseUnpublishable($post)) {
+                    return $refusal;
+                }
 
-        return $this->postResponse($post);
+                $post->scheduled_at = $validated['scheduled_at'];
+                $post->status = PostStatus::Scheduled;
+            } else {
+                $post->scheduled_at = null;
+                $post->status = PostStatus::Draft;
+            }
+            $post->save();
+
+            return $this->postPayload($post);
+        });
     }
 
     /**
@@ -66,6 +68,7 @@ class SchedulePostTool extends WorkspaceTool
         return [
             'post_id' => $schema->string()->description('Id of the post to schedule.')->required(),
             'scheduled_at' => $schema->string()->description('Future ISO-8601 time, or null to un-schedule.'),
+            'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
         ];
     }
 }

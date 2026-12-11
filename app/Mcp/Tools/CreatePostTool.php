@@ -33,43 +33,45 @@ class CreatePostTool extends WorkspaceTool
             return $denied;
         }
 
-        if ($denied = $this->authorize($request, 'create', Post::class)) {
-            return $denied;
-        }
+        return $this->idempotent($request, function () use ($request, $drafts, $workspaceId): array|Response {
+            if ($denied = $this->authorize($request, 'create', Post::class)) {
+                return $denied;
+            }
 
-        $validated = $request->validate([
-            'base_text' => ['present', 'nullable', 'string'],
-            'segments' => ['array'],
-            'segments.*' => ['string'],
-            'mentions' => ['array'],
-            'mentions.*.id' => ['required', 'string'],
-            'mentions.*.label' => ['required', 'string'],
-            'mentions.*.handles' => ['array'],
-            'mentions.*.handles.x' => ['nullable', 'string'],
-            'mentions.*.handles.bluesky' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin_urn' => ['nullable', 'string', 'max:255'],
-            'destination' => ['required', 'array'],
-            'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
-            'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
-        ]);
+            $validated = $request->validate([
+                'base_text' => ['present', 'nullable', 'string'],
+                'segments' => ['array'],
+                'segments.*' => ['string'],
+                'mentions' => ['array'],
+                'mentions.*.id' => ['required', 'string'],
+                'mentions.*.label' => ['required', 'string'],
+                'mentions.*.handles' => ['array'],
+                'mentions.*.handles.x' => ['nullable', 'string'],
+                'mentions.*.handles.bluesky' => ['nullable', 'string'],
+                'mentions.*.handles.linkedin' => ['nullable', 'string'],
+                'mentions.*.handles.linkedin_urn' => ['nullable', 'string', 'max:255'],
+                'destination' => ['required', 'array'],
+                'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
+                'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
+            ]);
 
-        /** @var User $user */
-        $user = $request->user();
+            /** @var User $user */
+            $user = $request->user();
 
-        $segments = isset($validated['segments']) && $validated['segments'] !== []
-            ? array_values($validated['segments'])
-            : [(string) ($validated['base_text'] ?? '')];
+            $segments = isset($validated['segments']) && $validated['segments'] !== []
+                ? array_values($validated['segments'])
+                : [(string) ($validated['base_text'] ?? '')];
 
-        $post = $drafts->createDraft(
-            $workspaceId,
-            $user,
-            $validated['destination'],
-            $segments,
-            $validated['mentions'] ?? [],
-        );
+            $post = $drafts->createDraft(
+                $workspaceId,
+                $user,
+                $validated['destination'],
+                $segments,
+                $validated['mentions'] ?? [],
+            );
 
-        return $this->postResponse($post);
+            return $this->postPayload($post);
+        });
     }
 
     /**
@@ -84,6 +86,7 @@ class CreatePostTool extends WorkspaceTool
                 'kind' => $schema->string()->enum(['all', 'set', 'account'])->required(),
                 'id' => $schema->string()->description('Account set id (kind=set) or connected account id (kind=account).'),
             ])->description('Where to post.')->required(),
+            'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
         ];
     }
 }

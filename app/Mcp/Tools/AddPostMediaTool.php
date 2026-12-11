@@ -12,6 +12,7 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use RuntimeException;
 
@@ -20,7 +21,7 @@ class AddPostMediaTool extends WorkspaceTool
 {
     use WritesWorkspace;
 
-    public function handle(Request $request, MediaStorageService $media): Response
+    public function handle(Request $request, MediaStorageService $media): Response|ResponseFactory
     {
         $workspaceId = $this->bindWorkspace($request);
         if ($workspaceId === null) {
@@ -31,30 +32,32 @@ class AddPostMediaTool extends WorkspaceTool
             return $denied;
         }
 
-        // Media is authored as part of posting; gate on the same member-level
-        // ability as creating a post.
-        if ($denied = $this->authorize($request, 'create', Post::class)) {
-            return $denied;
-        }
+        return $this->idempotent($request, function () use ($request, $media, $workspaceId): array|Response {
+            // Media is authored as part of posting; gate on the same member-level
+            // ability as creating a post.
+            if ($denied = $this->authorize($request, 'create', Post::class)) {
+                return $denied;
+            }
 
-        $validated = $request->validate([
-            'url' => ['required', 'url'],
-            'alt_text' => ['nullable', 'string', 'max:1000'],
-        ]);
+            $validated = $request->validate([
+                'url' => ['required', 'url'],
+                'alt_text' => ['nullable', 'string', 'max:1000'],
+            ]);
 
-        try {
-            $stored = $media->storeFromUrl($workspaceId, $validated['url'], $validated['alt_text'] ?? null);
-        } catch (RuntimeException $e) {
-            return Response::error($e->getMessage());
-        }
+            try {
+                $stored = $media->storeFromUrl($workspaceId, $validated['url'], $validated['alt_text'] ?? null);
+            } catch (RuntimeException $e) {
+                return Response::error($e->getMessage());
+            }
 
-        return Response::text(json_encode([
-            'id' => $stored->id,
-            'mime' => $stored->mime,
-            'width' => $stored->width,
-            'height' => $stored->height,
-            'alt_text' => $stored->alt_text,
-        ], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+            return [
+                'id' => $stored->id,
+                'mime' => $stored->mime,
+                'width' => $stored->width,
+                'height' => $stored->height,
+                'alt_text' => $stored->alt_text,
+            ];
+        });
     }
 
     /**
@@ -65,6 +68,7 @@ class AddPostMediaTool extends WorkspaceTool
         return [
             'url' => $schema->string()->description('Public https URL of the image.')->required(),
             'alt_text' => $schema->string()->description('Accessibility alt text.'),
+            'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
         ];
     }
 }

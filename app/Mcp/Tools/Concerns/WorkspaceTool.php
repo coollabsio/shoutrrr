@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools\Concerns;
 
+use App\Enums\IdempotencyAttemptKind;
 use App\Enums\McpAccess;
+use App\Models\IdempotencyKey;
 use App\Models\McpGrantWorkspace;
 use App\Models\Post;
 use App\Models\User;
+use App\Services\Api\IdempotencyStore;
 use App\Services\Billing\WorkspaceSubscriptionGate;
 use App\Services\Posts\PostNotPublishableException;
 use App\Services\Posts\PostReadiness;
 use App\Support\PostView;
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Gate;
@@ -20,6 +24,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Tool;
 use Laravel\Passport\AccessToken;
+use Throwable;
 
 /**
  * Base for all workspace-scoped MCP tools. Resolves the workspace bound to the
@@ -140,7 +145,99 @@ abstract class WorkspaceTool extends Tool
      */
     protected function postResponse(Post $post): ResponseFactory
     {
-        return Response::structured(PostView::withReadiness($post->fresh(['targets.account', 'media']) ?? $post));
+        return Response::structured($this->postPayload($post));
+    }
+
+    /**
+     * A single post, freshly loaded, with its publish readiness.
+     *
+     * @return array<string, mixed>
+     */
+    protected function postPayload(Post $post): array
+    {
+        return PostView::withReadiness($post->fresh(['targets.account', 'media']) ?? $post);
+    }
+
+    /**
+     * Run a write once per `idempotency_key`. Without a key the closure simply
+     * runs. With one, the first call runs and its result is stored for 24 hours,
+     * scoped to this user, OAuth client, and workspace (so a token refresh keeps
+     * it); a repeat with the same arguments returns the stored result instead of
+     * acting twice. Error results are never stored, so a failed call can be
+     * retried with the same key.
+     *
+     * @param  Closure(): (array<string, mixed>|Response)  $run
+     */
+    protected function idempotent(Request $request, Closure $run): Response|ResponseFactory
+    {
+        $key = $request->get('idempotency_key');
+
+        if ($key === null || $key === '') {
+            return $this->toToolResponse($run());
+        }
+
+        if (! is_string($key) || preg_match('/^[\x21-\x7E]{1,255}$/', $key) !== 1) {
+            return Response::error('idempotency_key must be 1-255 visible ASCII characters.');
+        }
+
+        $grant = $this->grant($request);
+
+        if (! $grant instanceof McpGrantWorkspace) {
+            return $this->toToolResponse($run());
+        }
+
+        $arguments = $request->all();
+        unset($arguments['idempotency_key']);
+
+        $store = app(IdempotencyStore::class);
+        $attempt = $store->begin(
+            "mcp:{$grant->user_id}:{$grant->client_id}:{$grant->workspace_id}",
+            $key,
+            'TOOL',
+            $this->name(),
+            IdempotencyStore::hashRequest('TOOL', $this->name(), $arguments),
+        );
+
+        if ($attempt->kind === IdempotencyAttemptKind::Mismatch) {
+            return Response::error(IdempotencyStore::MISMATCH_MESSAGE);
+        }
+
+        if ($attempt->kind === IdempotencyAttemptKind::InFlight || ! $attempt->record instanceof IdempotencyKey) {
+            return Response::error(IdempotencyStore::IN_FLIGHT_MESSAGE.' Retry in a moment.');
+        }
+
+        if ($attempt->kind === IdempotencyAttemptKind::Replay) {
+            /** @var array<string, mixed> $stored */
+            $stored = json_decode((string) $attempt->record->response_body, true, flags: JSON_THROW_ON_ERROR);
+
+            return Response::structured($stored);
+        }
+
+        try {
+            $result = $run();
+        } catch (Throwable $e) {
+            $store->release($attempt->record);
+
+            throw $e;
+        }
+
+        if ($result instanceof Response) {
+            $store->release($attempt->record);
+
+            return $result;
+        }
+
+        $store->complete($attempt->record, 200, 'application/json', json_encode($result, JSON_THROW_ON_ERROR));
+
+        return Response::structured($result);
+    }
+
+    /**
+     * @param  array<string, mixed>|Response  $result
+     */
+    private function toToolResponse(array|Response $result): Response|ResponseFactory
+    {
+        return $result instanceof Response ? $result : Response::structured($result);
     }
 
     /**

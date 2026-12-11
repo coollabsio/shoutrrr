@@ -33,47 +33,49 @@ class UpdatePostTool extends WorkspaceTool
             return $denied;
         }
 
-        $validated = $request->validate([
-            'post_id' => ['required', 'string'],
-            'base_text' => ['present', 'nullable', 'string'],
-            'segments' => ['array'],
-            'segments.*' => ['string'],
-            'mentions' => ['array'],
-            'mentions.*.id' => ['required', 'string'],
-            'mentions.*.label' => ['required', 'string'],
-            'mentions.*.handles' => ['array'],
-            'mentions.*.handles.x' => ['nullable', 'string'],
-            'mentions.*.handles.bluesky' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin_urn' => ['nullable', 'string', 'max:255'],
-            'destination' => ['required', 'array'],
-            'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
-            'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
-            'targets' => ['array'],
-            'targets.*.connected_account_id' => ['required', 'string'],
-            'targets.*.auto_split' => ['boolean'],
-            'targets.*.content_override' => ['nullable', 'array'],
-            'targets.*.content_override.text' => ['nullable', 'string'],
-            'targets.*.content_override.media_ids' => ['array'],
-            'targets.*.content_override.media_ids.*' => ['string'],
-            'media_ids' => ['array'],
-            'media_ids.*' => ['string'],
-            'auto_repost' => ['sometimes', 'nullable', 'boolean'],
-            'expected_updated_at' => ['nullable', 'string'],
-        ]);
+        return $this->idempotent($request, function () use ($request, $drafts): array|Response {
+            $validated = $request->validate([
+                'post_id' => ['required', 'string'],
+                'base_text' => ['present', 'nullable', 'string'],
+                'segments' => ['array'],
+                'segments.*' => ['string'],
+                'mentions' => ['array'],
+                'mentions.*.id' => ['required', 'string'],
+                'mentions.*.label' => ['required', 'string'],
+                'mentions.*.handles' => ['array'],
+                'mentions.*.handles.x' => ['nullable', 'string'],
+                'mentions.*.handles.bluesky' => ['nullable', 'string'],
+                'mentions.*.handles.linkedin' => ['nullable', 'string'],
+                'mentions.*.handles.linkedin_urn' => ['nullable', 'string', 'max:255'],
+                'destination' => ['required', 'array'],
+                'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
+                'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
+                'targets' => ['array'],
+                'targets.*.connected_account_id' => ['required', 'string'],
+                'targets.*.auto_split' => ['boolean'],
+                'targets.*.content_override' => ['nullable', 'array'],
+                'targets.*.content_override.text' => ['nullable', 'string'],
+                'targets.*.content_override.media_ids' => ['array'],
+                'targets.*.content_override.media_ids.*' => ['string'],
+                'media_ids' => ['array'],
+                'media_ids.*' => ['string'],
+                'auto_repost' => ['sometimes', 'nullable', 'boolean'],
+                'expected_updated_at' => ['nullable', 'string'],
+            ]);
 
-        $post = Post::query()->whereKey($validated['post_id'])->first();
-        if ($post === null) {
-            return Response::error('No post with that id exists in this workspace.');
-        }
+            $post = Post::query()->whereKey($validated['post_id'])->first();
+            if ($post === null) {
+                return Response::error('No post with that id exists in this workspace.');
+            }
 
-        try {
-            $updated = $drafts->updateDraft($post, DraftData::fromArray($validated));
-        } catch (PostStaleWriteException $e) {
-            return Response::error($e->getMessage().' Re-fetch the post with get_post for the current expected_updated_at, then retry.');
-        }
+            try {
+                $updated = $drafts->updateDraft($post, DraftData::fromArray($validated));
+            } catch (PostStaleWriteException $e) {
+                return Response::error($e->getMessage().' Re-fetch the post with get_post for the current expected_updated_at, then retry.');
+            }
 
-        return $this->postResponse($updated);
+            return $this->postPayload($updated);
+        });
     }
 
     /**
@@ -92,6 +94,7 @@ class UpdatePostTool extends WorkspaceTool
             'media_ids' => $schema->array()->description('Ordered media ids to attach (from add_post_media).'),
             'auto_repost' => $schema->boolean()->description('Per-post auto-boost override: true always reshares, false never does, omit to leave the current setting unchanged (null = each account\'s automatic performance gate).'),
             'expected_updated_at' => $schema->string()->description('The post updated_at you last saw, for conflict detection.'),
+            'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
         ];
     }
 }

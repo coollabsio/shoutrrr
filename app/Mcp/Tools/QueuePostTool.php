@@ -33,29 +33,31 @@ class QueuePostTool extends WorkspaceTool
             return $denied;
         }
 
-        $validated = $request->validate(['post_id' => ['required', 'string']]);
+        return $this->idempotent($request, function () use ($request, $resolver, $workspaceId): array|Response {
+            $validated = $request->validate(['post_id' => ['required', 'string']]);
 
-        $post = Post::query()->whereKey($validated['post_id'])->first();
-        if ($post === null) {
-            return Response::error('No post with that id exists in this workspace.');
-        }
+            $post = Post::query()->whereKey($validated['post_id'])->first();
+            if ($post === null) {
+                return Response::error('No post with that id exists in this workspace.');
+            }
 
-        if ($refusal = $this->refuseUnpublishable($post)) {
-            return $refusal;
-        }
+            if ($refusal = $this->refuseUnpublishable($post)) {
+                return $refusal;
+            }
 
-        $workspace = Workspace::query()->whereKey($workspaceId)->firstOrFail();
-        $slot = $resolver->resolve($workspace);
+            $workspace = Workspace::query()->whereKey($workspaceId)->firstOrFail();
+            $slot = $resolver->resolve($workspace);
 
-        if ($slot === null) {
-            return Response::error('No open posting slot available. Add posting-schedule slots first (see get_posting_schedule).');
-        }
+            if ($slot === null) {
+                return Response::error('No open posting slot available. Add posting-schedule slots first (see get_posting_schedule).');
+            }
 
-        $post->scheduled_at = $slot;
-        $post->status = PostStatus::Scheduled;
-        $post->save();
+            $post->scheduled_at = $slot;
+            $post->status = PostStatus::Scheduled;
+            $post->save();
 
-        return $this->postResponse($post);
+            return $this->postPayload($post);
+        });
     }
 
     /**
@@ -63,6 +65,9 @@ class QueuePostTool extends WorkspaceTool
      */
     public function schema(JsonSchema $schema): array
     {
-        return ['post_id' => $schema->string()->description('Id of the post to queue.')->required()];
+        return [
+            'post_id' => $schema->string()->description('Id of the post to queue.')->required(),
+            'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
+        ];
     }
 }
