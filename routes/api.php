@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\V1\PostActionsController;
 use App\Http\Controllers\Api\V1\PostingScheduleController;
 use App\Http\Controllers\Api\V1\PostsController;
 use App\Http\Controllers\Api\V1\SharesController;
+use App\Http\Middleware\IdempotentRequests;
 use App\Http\Middleware\RecordApiUsage;
 use App\Http\Middleware\RequireWriteScope;
 use App\Http\Middleware\ResolveApiWorkspace;
@@ -26,7 +27,7 @@ Route::middleware(['auth:api', ResolveApiWorkspace::class, 'throttle:api', Recor
         Route::get('posting-schedule', [PostingScheduleController::class, 'show']);
         Route::get('posts/{id}/shares', [SharesController::class, 'index']);
 
-        Route::middleware(RequireWriteScope::class)->group(function (): void {
+        Route::middleware([RequireWriteScope::class, IdempotentRequests::class])->group(function (): void {
             Route::post('posts', [PostsController::class, 'store']);
             Route::patch('posts/{id}', [PostsController::class, 'update']);
             Route::delete('posts/{id}', [PostsController::class, 'destroy']);

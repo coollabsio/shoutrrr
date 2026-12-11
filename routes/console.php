@@ -7,6 +7,7 @@ use App\Console\Commands\DispatchDueReplyFetches;
 use App\Console\Commands\DispatchDueReposts;
 use App\Console\Commands\PollNativePosts;
 use App\Console\Commands\PruneAbandonedUploads;
+use App\Console\Commands\PruneIdempotencyKeys;
 use App\Console\Commands\PruneMcpBindings;
 use App\Console\Commands\PruneUsageEvents;
 use App\Console\Commands\ReconcileSyncFanOut;
@@ -24,6 +25,7 @@ Artisan::command('inspire', function () {
 Schedule::command(DispatchDuePosts::class)->everyMinute()->withoutOverlapping();
 Schedule::command(RefreshExpiringTokens::class)->everyFifteenMinutes()->withoutOverlapping();
 Schedule::command(PruneMcpBindings::class)->hourly();
+Schedule::command(PruneIdempotencyKeys::class)->hourly();
 Schedule::command(PruneAbandonedUploads::class)->hourly();
 
 if (config('metrics.enabled')) {
