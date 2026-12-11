@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\ConnectedAccount;
+use App\Support\AccountLimits;
 use App\Support\CursorPage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -30,6 +31,7 @@ class ConnectedAccountsController extends Controller
                 'status' => $account->status->value,
                 'status_label' => $account->status->label(),
                 'token_expires_at' => $account->token_expires_at?->toIso8601String(),
+                'limits' => AccountLimits::for($account),
             ]);
 
         return response()->json(CursorPage::make($paginator));
