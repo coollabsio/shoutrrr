@@ -1330,7 +1330,7 @@ export default function Composer({
                         <div className="px-4 pb-3 sm:px-[26px]">
                             <Input
                                 aria-label="First comment"
-                                placeholder="First comment (LinkedIn and Facebook)"
+                                placeholder="First comment (LinkedIn, Facebook and Instagram)"
                                 maxLength={1250}
                                 value={state.firstComment}
                                 onChange={(e) =>

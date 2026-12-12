@@ -18,7 +18,7 @@ enum Platform: string
 
     public function supportsFirstComment(): bool
     {
-        return $this === self::LinkedIn || $this === self::Facebook;
+        return in_array($this, [self::LinkedIn, self::Facebook, self::Instagram], true);
     }
 
     public function label(): string
