@@ -189,6 +189,23 @@ test('postReply uses the org actor for a page account', function () {
     Http::assertSent(fn ($req) => str_contains($req->url(), '/comments') && $req['actor'] === 'urn:li:organization:2414183');
 });
 
+test('postReply falls back to the v2 API when the versioned one refuses', function () {
+    Http::fake([
+        'api.linkedin.com/rest/socialActions/*' => Http::response(['message' => 'Not enough permissions'], 403),
+        'api.linkedin.com/v2/socialActions/*' => Http::response(['$URN' => 'urn:li:comment:(urn:li:share:123,903)'], 201),
+    ]);
+
+    $parent = PostTargetReply::factory()->create([
+        'remote_reply_id' => 'urn:li:share:123',
+        'parent_remote_id' => 'urn:li:share:123',
+    ]);
+
+    $result = linkedinConnector()->postReply(linkedinAccount(), $parent, 'thanks', ['access_token' => 't']);
+
+    expect($result->isOk())->toBeTrue()
+        ->and($result->remoteReplyId)->toBe('urn:li:comment:(urn:li:share:123,903)');
+});
+
 test('likeReply uses the org actor for a page account', function () {
     Http::fake(['api.linkedin.com/rest/socialActions/*' => Http::response([], 201)]);
 

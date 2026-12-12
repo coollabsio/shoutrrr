@@ -38,6 +38,8 @@ class LinkedInEngagementConnector implements EngagementConnector
 
     private const string SOCIAL_ACTIONS_URL = 'https://api.linkedin.com/rest/socialActions';
 
+    private const string MEMBER_ACTIONS_URL = 'https://api.linkedin.com/v2/socialActions';
+
     public function __construct(private readonly HttpFactory $http) {}
 
     private function apiVersion(): string
@@ -134,17 +136,25 @@ class LinkedInEngagementConnector implements EngagementConnector
             return ReplyPostResult::failed('Could not resolve the LinkedIn post for this comment.');
         }
 
+        $body = [
+            'actor' => $account->linkedInAuthorUrn(),
+            'object' => $object,
+            'message' => ['text' => $text],
+            ...($parent->remote_reply_id === $object ? [] : ['parentComment' => $parent->remote_reply_id]),
+        ];
+        $comment = fn (string $base, array $headers): Response => $this->http
+            ->withToken((string) ($credentials['access_token'] ?? ''))
+            ->withHeaders($headers)
+            ->acceptJson()
+            ->post($base.'/'.rawurlencode($object).'/comments', $body);
+
         try {
-            $response = $this->http
-                ->withToken((string) ($credentials['access_token'] ?? ''))
-                ->withHeaders($this->headers())
-                ->acceptJson()
-                ->post(self::SOCIAL_ACTIONS_URL.'/'.rawurlencode($object).'/comments', [
-                    'actor' => $account->linkedInAuthorUrn(),
-                    'object' => $object,
-                    'message' => ['text' => $text],
-                    ...($parent->remote_reply_id === $object ? [] : ['parentComment' => $parent->remote_reply_id]),
-                ]);
+            $response = $comment(self::SOCIAL_ACTIONS_URL, $this->headers());
+
+            // The versioned API needs a restricted scope; /v2 takes plain w_member_social.
+            if ($response->status() === 403) {
+                $response = $comment(self::MEMBER_ACTIONS_URL, ['X-Restli-Protocol-Version' => '2.0.0']);
+            }
         } catch (ConnectionException $e) {
             return ReplyPostResult::failed(ConnectionFailure::report($e));
         }
@@ -160,7 +170,7 @@ class LinkedInEngagementConnector implements EngagementConnector
             };
         }
 
-        $commentUrn = (string) $response->json('commentUrn', '');
+        $commentUrn = (string) ($response->json('commentUrn') ?? $response->json('$URN'));
 
         return ReplyPostResult::ok($commentUrn !== '' ? $commentUrn : (string) $response->header('x-restli-id'));
     }
