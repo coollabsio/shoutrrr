@@ -1,14 +1,19 @@
 <?php
 
+use App\Enums\PostStatus;
 use App\Mcp\Servers\ShoutrrrServer;
 use App\Mcp\Tools\AddPostMediaTool;
+use App\Mcp\Tools\GetMediaUploadUrlTool;
 use App\Mcp\Tools\RemovePostMediaTool;
+use App\Mcp\Tools\UpdateMediaTool;
+use App\Models\Post;
 use App\Models\PostMedia;
 use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 test('add_post_media downloads a public image into the workspace', function (): void {
     Storage::fake('public');
@@ -62,4 +67,75 @@ test('remove_post_media deletes a media row in the workspace', function (): void
 
     $response->assertOk();
     expect(PostMedia::find($media->id))->toBeNull();
+});
+
+function mediaUser(): array
+{
+    Storage::fake(config('filesystems.default'));
+    $user = User::factory()->create();
+    $workspace = Workspace::factory()->create();
+    $user->forceFill(['current_workspace_id' => $workspace->id])->save();
+    bindTokenToWorkspace($user, $workspace);
+
+    return [$user, $workspace];
+}
+
+test('get_media_upload_url signs a key inside the workspace', function (): void {
+    [$user, $workspace] = mediaUser();
+
+    ShoutrrrServer::actingAs($user)->tool(GetMediaUploadUrlTool::class, ['kind' => 'image'])
+        ->assertOk()->assertSee('tmp/media/'.$workspace->id.'/')->assertSee('.img')->assertSee('"method": "PUT"');
+});
+
+test('add_post_media registers an uploaded image and an uploaded video', function (): void {
+    [$user, $workspace] = mediaUser();
+    $imageKey = 'tmp/media/'.$workspace->id.'/'.Str::uuid().'.img';
+    $videoKey = 'tmp/media/'.$workspace->id.'/'.Str::uuid().'.mp4';
+    Storage::disk()->put($imageKey, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='));
+    Storage::disk()->put($videoKey, "\x00\x00\x00\x20".'ftypisom'.str_repeat("\x00", 64));
+
+    ShoutrrrServer::actingAs($user)->tool(AddPostMediaTool::class, ['upload_key' => $imageKey, 'alt_text' => 'a dot'])->assertOk();
+    ShoutrrrServer::actingAs($user)->tool(AddPostMediaTool::class, [
+        'upload_key' => $videoKey, 'kind' => 'video', 'width' => 1080, 'height' => 1920, 'duration_seconds' => 7,
+    ])->assertOk();
+
+    expect(PostMedia::query()->where('workspace_id', $workspace->id)->orderBy('kind')->pluck('mime')->all())->toBe(['image/png', 'video/mp4'])
+        ->and(Storage::disk()->exists($imageKey))->toBeFalse()
+        ->and(Storage::disk()->exists($videoKey))->toBeFalse();
+});
+
+test('add_post_media rejects an upload key from another workspace, of the wrong kind, or not an image', function (): void {
+    [$user, $workspace] = mediaUser();
+    $foreignKey = 'tmp/media/'.Workspace::factory()->create()->id.'/'.Str::uuid().'.img';
+    $imageKey = 'tmp/media/'.$workspace->id.'/'.Str::uuid().'.img';
+    $textKey = 'tmp/media/'.$workspace->id.'/'.Str::uuid().'.img';
+    Storage::disk()->put($foreignKey, 'x');
+    Storage::disk()->put($imageKey, 'x');
+    Storage::disk()->put($textKey, 'not an image');
+
+    ShoutrrrServer::actingAs($user)->tool(AddPostMediaTool::class, ['upload_key' => $foreignKey])->assertHasErrors(['Invalid upload key.']);
+    ShoutrrrServer::actingAs($user)->tool(AddPostMediaTool::class, [
+        'upload_key' => $imageKey, 'kind' => 'video', 'width' => 1, 'height' => 1, 'duration_seconds' => 1,
+    ])->assertHasErrors(['Invalid upload key.']);
+    ShoutrrrServer::actingAs($user)->tool(AddPostMediaTool::class, ['upload_key' => $textKey])->assertHasErrors();
+
+    expect(PostMedia::query()->withoutGlobalScopes()->count())->toBe(0)
+        ->and(Storage::disk()->exists($foreignKey))->toBeTrue();
+});
+
+test('update_media sets alt text on media of an editable post only', function (): void {
+    [$user, $workspace] = mediaUser();
+    $draft = Post::factory()->for($workspace)->create(['status' => PostStatus::Draft->value]);
+    $published = Post::factory()->for($workspace)->create(['status' => PostStatus::Published->value]);
+    $media = PostMedia::factory()->for($workspace)->create(['post_id' => $draft->id]);
+    $locked = PostMedia::factory()->for($workspace)->create(['post_id' => $published->id, 'alt_text' => 'kept']);
+    $foreign = PostMedia::factory()->for(Workspace::factory())->create(['alt_text' => 'theirs']);
+
+    ShoutrrrServer::actingAs($user)->tool(UpdateMediaTool::class, ['media_id' => $media->id, 'alt_text' => 'A red bike'])->assertOk()->assertSee('A red bike');
+    ShoutrrrServer::actingAs($user)->tool(UpdateMediaTool::class, ['media_id' => $locked->id, 'alt_text' => 'x'])->assertHasErrors();
+    ShoutrrrServer::actingAs($user)->tool(UpdateMediaTool::class, ['media_id' => $foreign->id, 'alt_text' => 'x'])->assertHasErrors();
+
+    expect($media->fresh()->alt_text)->toBe('A red bike')
+        ->and($locked->fresh()->alt_text)->toBe('kept')
+        ->and($foreign->newQueryWithoutScopes()->find($foreign->id)->alt_text)->toBe('theirs');
 });

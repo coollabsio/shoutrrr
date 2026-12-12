@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Posts;
 
+use App\Enums\Platform;
 use App\Models\PostMedia;
 use App\Support\FileStorage;
 use App\Support\SafeImageFetcher;
@@ -11,6 +12,8 @@ use App\Support\SafeVideoFetcher;
 use App\Support\VideoProbe;
 use Illuminate\Http\File;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -57,7 +60,141 @@ class MediaStorageService
     {
         $image = $this->fetcher->fetch($url);
 
-        $extension = match ($image['mime']) {
+        return $this->storeImageBytes($workspaceId, $image['bytes'], $image['mime'], $altText);
+    }
+
+    /**
+     * Presigned direct-to-storage upload target. The key is generated server-side,
+     * never trusted from the client, and its extension fixes which register step
+     * may claim it.
+     *
+     * @return array{key: string, url: string, headers: array<string, string>}
+     */
+    public function uploadTarget(string $workspaceId, string $kind = 'video'): array
+    {
+        $key = 'tmp/media/'.$workspaceId.'/'.Str::uuid().'.'.($kind === 'video' ? 'mp4' : 'img');
+
+        return ['key' => $key, ...FileStorage::temporaryVideoUploadUrl($key, now()->addMinutes(15))];
+    }
+
+    /**
+     * Confirm a presigned video upload: check the key, the size ceiling and the MP4
+     * container, then move it to permanent storage as an orphan PostMedia row.
+     * Direct-to-storage means PHP never saw the bytes, so these checks are the only
+     * server-side guard on what gets stored.
+     *
+     * @param  array<string, mixed>  $validated
+     * @param  array<string, mixed>  $logContext  Identifies the owner in rejection logs.
+     */
+    public function storeUploadedVideo(array $validated, string $workspaceId, array $logContext = []): PostMedia
+    {
+        $key = (string) $validated['key'];
+        $disk = FileStorage::diskName();
+        $size = $this->claimUpload($key, $workspaceId, 'mp4', Platform::maxVideoBytesCeiling(), 'Video exceeds the maximum allowed size.', $logContext);
+
+        if (! $this->looksLikeMp4($disk, $key)) {
+            Storage::disk($disk)->delete($key);
+            Log::warning('Rejected non-MP4 video upload', $logContext);
+            abort(422, 'Uploaded file is not a valid MP4 video.');
+        }
+
+        $final = 'media/'.$workspaceId.'/'.Str::uuid().'.mp4';
+        Storage::disk($disk)->move($key, $final);
+
+        return PostMedia::create([
+            'workspace_id' => $workspaceId,
+            'post_id' => null,
+            'disk' => $disk,
+            'path' => $final,
+            'kind' => 'video',
+            'mime' => 'video/mp4',
+            'size_bytes' => $size,
+            'width' => (int) $validated['width'],
+            'height' => (int) $validated['height'],
+            'duration_seconds' => (int) $validated['duration_seconds'],
+            'alt_text' => $validated['alt_text'] ?? null,
+            'position' => 0,
+        ]);
+    }
+
+    /**
+     * Confirm a presigned image upload with the same checks a URL download gets.
+     *
+     * @param  array<string, mixed>  $logContext
+     */
+    public function storeUploadedImage(string $key, string $workspaceId, ?string $altText = null, array $logContext = []): PostMedia
+    {
+        $disk = FileStorage::diskName();
+        $this->claimUpload($key, $workspaceId, 'img', SafeImageFetcher::MAX_BYTES, 'Image exceeds the 8 MiB limit.', $logContext);
+        $bytes = (string) Storage::disk($disk)->get($key);
+        Storage::disk($disk)->delete($key);
+
+        try {
+            $mime = SafeImageFetcher::imageMime($bytes);
+        } catch (RuntimeException $e) {
+            Log::warning('Rejected non-image upload', $logContext);
+            abort(422, $e->getMessage());
+        }
+
+        return $this->storeImageBytes($workspaceId, $bytes, $mime, $altText);
+    }
+
+    /**
+     * Check a client-supplied key is exactly `tmp/media/{workspaceId}/{uuid}.{extension}`
+     * (no other workspace, no traversal), that the object exists and is within the
+     * size cap. Returns its size; aborts 422 otherwise.
+     *
+     * @param  array<string, mixed>  $logContext
+     */
+    private function claimUpload(string $key, string $workspaceId, string $extension, int $maxBytes, string $tooLarge, array $logContext): int
+    {
+        $prefix = 'tmp/media/'.$workspaceId.'/';
+
+        if (! str_starts_with($key, $prefix)) {
+            Log::warning('Rejected upload key outside workspace prefix', ['workspace_id' => $workspaceId, 'key' => $key]);
+            abort(422, 'Invalid upload key.');
+        }
+
+        if (! preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.'.$extension.'$/i', substr($key, strlen($prefix)))) {
+            Log::warning('Rejected malformed upload key', ['workspace_id' => $workspaceId, 'key' => $key]);
+            abort(422, 'Invalid upload key.');
+        }
+
+        $disk = FileStorage::diskName();
+        abort_unless(Storage::disk($disk)->exists($key), 422, 'Upload not found.');
+
+        $size = (int) Storage::disk($disk)->size($key);
+
+        if ($size > $maxBytes) {
+            Storage::disk($disk)->delete($key);
+            Log::warning('Rejected oversize upload', [...$logContext, 'size' => $size]);
+            abort(422, $tooLarge);
+        }
+
+        return $size;
+    }
+
+    /**
+     * ISO-BMFF `ftyp` box (the MP4/MOV container signature) at offset 4. One ranged
+     * read, no ffprobe.
+     */
+    private function looksLikeMp4(string $disk, string $key): bool
+    {
+        $stream = Storage::disk($disk)->readStream($key);
+
+        if ($stream === null) {
+            return false;
+        }
+
+        $head = (string) fread($stream, 12);
+        fclose($stream);
+
+        return substr($head, 4, 4) === 'ftyp';
+    }
+
+    private function storeImageBytes(string $workspaceId, string $bytes, string $mime, ?string $altText): PostMedia
+    {
+        $extension = match ($mime) {
             'image/jpeg' => 'jpg',
             'image/png' => 'png',
             'image/webp' => 'webp',
@@ -67,9 +204,9 @@ class MediaStorageService
 
         $disk = FileStorage::diskName();
         $path = 'media/'.$workspaceId.'/'.Str::uuid()->toString().'.'.$extension;
-        FileStorage::disk($disk)->put($path, $image['bytes']);
+        FileStorage::disk($disk)->put($path, $bytes);
 
-        $dimensions = @getimagesizefromstring($image['bytes']) ?: [null, null];
+        $dimensions = @getimagesizefromstring($bytes) ?: [null, null];
 
         return PostMedia::create([
             'workspace_id' => $workspaceId,
@@ -77,8 +214,8 @@ class MediaStorageService
             'disk' => $disk,
             'path' => $path,
             'kind' => 'image',
-            'mime' => $image['mime'],
-            'size_bytes' => strlen($image['bytes']),
+            'mime' => $mime,
+            'size_bytes' => strlen($bytes),
             'width' => $dimensions[0] ?? null,
             'height' => $dimensions[1] ?? null,
             'alt_text' => $altText,

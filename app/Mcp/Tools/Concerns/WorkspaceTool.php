@@ -103,6 +103,11 @@ abstract class WorkspaceTool extends Tool
         );
     }
 
+    protected function json(mixed $data): Response
+    {
+        return Response::text(json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
     protected function refuseBlockedLinks(Post $post): ?Response
     {
         $handles = $post->loadMissing('targets.account')->targets

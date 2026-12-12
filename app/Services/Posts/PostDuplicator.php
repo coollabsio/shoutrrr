@@ -17,6 +17,17 @@ use Throwable;
 class PostDuplicator
 {
     /**
+     * Only terminal posts are eligible — mirror the client capability model so
+     * no surface can copy a draft/scheduled post.
+     */
+    public function canDuplicate(Post $post): bool
+    {
+        return in_array($post->status, [
+            PostStatus::Published, PostStatus::Partial, PostStatus::Failed, PostStatus::Missed,
+        ], true);
+    }
+
+    /**
      * Clone a post into a fresh draft: copy text, mentions, media (as new
      * files + rows) and per-account targets, resetting all publish state.
      * New draft targets rely on DB defaults for status/attempts/metrics

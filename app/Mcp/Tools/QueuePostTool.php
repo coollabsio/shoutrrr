@@ -41,7 +41,7 @@ class QueuePostTool extends WorkspaceTool
         $slot = $resolver->resolve($workspace);
 
         if ($slot === null) {
-            return Response::error('No open posting slot available. Add posting-schedule slots first (see get_posting_schedule).');
+            return Response::error('No open posting slot available. Add posting-schedule slots first (see update-posting-schedule-tool).');
         }
 
         $post->scheduled_at = $slot;

@@ -17,7 +17,7 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Create a new draft post in the bound workspace. Destination kind is all (every connected account), set (an account set id), or account (a single connected account id).')]
+#[Description('Create a new draft post in the bound workspace. Destination kind is all (every connected account), set (an account set id), or account (a single connected account id). Add media, different text per account or X photo tags afterwards with update-post-tool.')]
 class CreatePostTool extends WorkspaceTool
 {
     public function handle(Request $request, DraftService $drafts): Response
@@ -75,7 +75,17 @@ class CreatePostTool extends WorkspaceTool
     {
         return [
             'base_text' => $schema->string()->description('The post body text. Use {{mention:id}} tokens for platform-specific mentions.'),
-            'mentions' => $schema->array()->description('Mention placeholders with per-platform handles.'),
+            'segments' => $schema->array()->items($schema->string())->description('The post as ordered thread parts; when given it replaces base_text.'),
+            'mentions' => $schema->array()->items($schema->object([
+                'id' => $schema->string()->required(),
+                'label' => $schema->string()->required(),
+                'handles' => $schema->object([
+                    'x' => $schema->string()->nullable(),
+                    'bluesky' => $schema->string()->nullable(),
+                    'linkedin' => $schema->string()->nullable(),
+                    'linkedin_urn' => $schema->string()->nullable(),
+                ]),
+            ]))->description('Mention placeholders with per-platform handles.'),
             'destination' => $schema->object([
                 'kind' => $schema->string()->enum(['all', 'set', 'account'])->required(),
                 'id' => $schema->string()->description('Account set id (kind=set) or connected account id (kind=account).'),

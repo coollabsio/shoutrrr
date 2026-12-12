@@ -27,7 +27,7 @@ class SafeImageFetcher
 {
     use PinsCurlResolution;
 
-    private const int MAX_BYTES = 8 * 1024 * 1024; // 8 MiB
+    public const int MAX_BYTES = 8 * 1024 * 1024; // 8 MiB
 
     private const array ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
@@ -69,16 +69,27 @@ class SafeImageFetcher
         }
 
         $bytes = $response->body();
+
+        return ['bytes' => $bytes, 'mime' => self::imageMime($bytes)];
+    }
+
+    /**
+     * The mime of a supported image within the size cap.
+     *
+     * @throws RuntimeException if the bytes are too large or not a supported image.
+     */
+    public static function imageMime(string $bytes): string
+    {
         if (strlen($bytes) > self::MAX_BYTES) {
             throw new RuntimeException('Image exceeds the 8 MiB limit.');
         }
 
         $info = @getimagesizefromstring($bytes);
         if ($info === false || ! in_array($info['mime'], self::ALLOWED_MIME, true)) {
-            throw new RuntimeException('URL did not return a supported image (jpeg, png, webp, gif).');
+            throw new RuntimeException('Not a supported image (jpeg, png, webp, gif).');
         }
 
-        return ['bytes' => $bytes, 'mime' => (string) $info['mime']];
+        return (string) $info['mime'];
     }
 
     /**

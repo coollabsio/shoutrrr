@@ -11,7 +11,6 @@ use App\Models\PostingScheduleSlot;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -54,40 +53,7 @@ class PostingScheduleController extends Controller
 
         /** @var array{slots?: list<array{weekday: int, hour: int, minute?: int}>} $data */
         $data = $request->validated();
-        $slots = $data['slots'] ?? [];
-
-        DB::transaction(function () use ($workspace, $slots): void {
-            $schedule = PostingSchedule::query()->firstOrCreate(
-                ['workspace_id' => $workspace->id],
-            );
-
-            $schedule->slots()->delete();
-
-            $seen = [];
-            $position = 0;
-            $rows = [];
-
-            foreach ($slots as $slot) {
-                $minute = $slot['minute'] ?? 0;
-                $key = $slot['weekday'].':'.$slot['hour'].':'.$minute;
-
-                if (isset($seen[$key])) {
-                    continue;
-                }
-
-                $seen[$key] = true;
-                $rows[] = [
-                    'weekday' => $slot['weekday'],
-                    'hour' => $slot['hour'],
-                    'minute' => $minute,
-                    'position' => $position++,
-                ];
-            }
-
-            if ($rows !== []) {
-                $schedule->slots()->createMany($rows);
-            }
-        });
+        PostingSchedule::replaceSlots($workspace->id, $data['slots'] ?? []);
 
         return back()->with('success', 'Queue saved.');
     }

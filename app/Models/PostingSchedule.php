@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 /**
  * @property string $id
@@ -43,5 +44,46 @@ class PostingSchedule extends Model
             ->orderBy('weekday')
             ->orderBy('hour')
             ->orderBy('minute');
+    }
+
+    /**
+     * Replace the workspace's weekly slots, dropping duplicates and keeping order.
+     *
+     * @param  list<array{weekday: int, hour: int, minute?: int|null}>  $slots
+     */
+    public static function replaceSlots(string $workspaceId, array $slots): void
+    {
+        DB::transaction(function () use ($workspaceId, $slots): void {
+            $schedule = self::query()->firstOrCreate(
+                ['workspace_id' => $workspaceId],
+            );
+
+            $schedule->slots()->delete();
+
+            $seen = [];
+            $position = 0;
+            $rows = [];
+
+            foreach ($slots as $slot) {
+                $minute = $slot['minute'] ?? 0;
+                $key = $slot['weekday'].':'.$slot['hour'].':'.$minute;
+
+                if (isset($seen[$key])) {
+                    continue;
+                }
+
+                $seen[$key] = true;
+                $rows[] = [
+                    'weekday' => $slot['weekday'],
+                    'hour' => $slot['hour'],
+                    'minute' => $minute,
+                    'position' => $position++,
+                ];
+            }
+
+            if ($rows !== []) {
+                $schedule->slots()->createMany($rows);
+            }
+        });
     }
 }
