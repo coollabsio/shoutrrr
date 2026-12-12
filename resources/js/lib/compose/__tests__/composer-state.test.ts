@@ -15,6 +15,7 @@ import {
     type ComposerState,
     composerHasContent,
     composerReducer,
+    hasEditsSince,
     firstLineTitle,
     hasMultipleThreads,
     initialComposerState,
@@ -316,6 +317,21 @@ describe('composerReducer', () => {
         });
         expect(state.saveState).toBe('saved');
         expect(state.baselineUpdatedAt).toBe('2026-06-12T11:00:00+00:00');
+    });
+
+    it('counts a first comment edit made after the snapshot as unsaved', () => {
+        const sent = hydrated();
+        const state = composerReducer(sent, {
+            type: 'setFirstComment',
+            value: 'see the site',
+        });
+        expect(hasEditsSince(state, sent)).toBe(true);
+    });
+
+    it('counts a tag edit made after the snapshot as unsaved', () => {
+        const sent = hydrated();
+        const state = { ...sent, taggedByAccount: { acc: ['@someone'] } };
+        expect(hasEditsSince(state, sent)).toBe(true);
     });
 
     it('keeps dirty on save success when edits arrived mid-flight', () => {

@@ -1085,6 +1085,20 @@ export function contentMatchesServer(
         return false;
     }
 
+    const taggable = hasTaggablePhotos(state.media);
+    const tagsDiffer = post.targets.some((target) => {
+        const tagged = state.taggedByAccount[target.connected_account_id];
+
+        return (
+            tagged !== undefined &&
+            JSON.stringify(taggable ? tagged : []) !==
+                JSON.stringify(target.tagged_handles ?? [])
+        );
+    });
+    if (tagsDiffer) {
+        return false;
+    }
+
     const localOverrides = normalizeOverrides(state.overrideByAccount);
     const serverOverrides: Record<string, string> = {};
     for (const target of post.targets) {
@@ -1185,7 +1199,7 @@ export function firstLineTitle(segments: string[]): string {
 }
 
 /** The composer fields an autosave persists (see `buildPutBody`). */
-const PERSISTED_FIELDS = [
+export const PERSISTED_FIELDS = [
     'segments',
     'mentions',
     'destination',
@@ -1198,6 +1212,7 @@ const PERSISTED_FIELDS = [
     'placementsByAccount',
     'autoRepost',
     'skipSync',
+    'taggedByAccount',
 ] as const satisfies readonly (keyof ComposerState)[];
 
 /**
