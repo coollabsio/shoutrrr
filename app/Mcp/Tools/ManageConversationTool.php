@@ -14,7 +14,6 @@ use App\Support\InstanceSettings;
 use App\Support\MessageListItem;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
-use Illuminate\Support\Facades\Validator;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
@@ -53,10 +52,7 @@ class ManageConversationTool extends WorkspaceTool
             return $this->json(['done' => $validated['action']]);
         }
 
-        Validator::make(
-            array_filter(['text' => $validated['text'] ?? null, 'media' => $validated['media_ids'] ?? null], fn (mixed $v): bool => $v !== null),
-            RespondToMessageRequest::rulesFor($conversation),
-        )->validate();
+        $this->validateMessage($request, RespondToMessageRequest::rulesFor($conversation));
 
         if ($unconfirmed = $this->requireConfirmation($request, 'This will send a private message to '.($conversation->counterpart_handle ?? 'the other person').'.')) {
             return $unconfirmed;

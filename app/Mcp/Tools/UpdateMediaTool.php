@@ -28,16 +28,16 @@ class UpdateMediaTool extends WorkspaceTool
         ]);
 
         $media = PostMedia::query()->with('post')->whereKey($validated['media_id'])->first();
-        if ($media === null || $media->direct_message_id !== null) {
-            return Response::error('No editable media with that id exists in this workspace.');
+        if ($media === null) {
+            return Response::error('No media with that id exists in this workspace.');
         }
 
         if ($denied = $this->authorize($request, $media->post === null ? 'create' : 'update', $media->post ?? Post::class)) {
             return $denied;
         }
 
-        if ($media->post !== null && ! $media->post->status->isEditable()) {
-            return Response::error('This post can no longer be edited.');
+        if ($media->isLocked()) {
+            return Response::error('This media has been sent or its post can no longer be edited.');
         }
 
         $media->update(['alt_text' => $validated['alt_text']]);

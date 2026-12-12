@@ -16,10 +16,6 @@ use Throwable;
 
 class PostDuplicator
 {
-    /**
-     * Only terminal posts are eligible — mirror the client capability model so
-     * no surface can copy a draft/scheduled post.
-     */
     public function canDuplicate(Post $post): bool
     {
         return in_array($post->status, [

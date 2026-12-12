@@ -13,7 +13,6 @@ use App\Support\InstanceSettings;
 use App\Support\ReplyListItem;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
-use Illuminate\Support\Facades\Validator;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
@@ -56,10 +55,7 @@ class ManageReplyTool extends WorkspaceTool
         }
 
         if ($action === 'reply') {
-            Validator::make(
-                array_filter(['text' => $validated['text'] ?? null, 'media' => $validated['media_ids'] ?? null], fn (mixed $v): bool => $v !== null),
-                RespondToReplyRequest::rulesFor($reply),
-            )->validate();
+            $this->validateMessage($request, RespondToReplyRequest::rulesFor($reply));
         }
 
         if (isset(self::CONSEQUENCES[$action]) && $unconfirmed = $this->requireConfirmation($request, self::CONSEQUENCES[$action])) {

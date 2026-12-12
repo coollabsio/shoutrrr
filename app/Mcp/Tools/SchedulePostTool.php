@@ -36,7 +36,7 @@ class SchedulePostTool extends WorkspaceTool
         }
 
         if (($validated['scheduled_at'] ?? null) !== null) {
-            if ($blocked = $this->refuseBlockedLinks($post)) {
+            if ($blocked = $this->refuseUnsubscribed($post) ?? $this->refuseBlockedLinks($post)) {
                 return $blocked;
             }
 

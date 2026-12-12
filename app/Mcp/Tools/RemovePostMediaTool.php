@@ -12,7 +12,7 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Remove an image or video from the workspace media library by id.')]
+#[Description('Permanently delete an image or video from the workspace media library by id. Media attached to a post requires confirm=true; sent media cannot be deleted.')]
 class RemovePostMediaTool extends WorkspaceTool
 {
     public function handle(Request $request): Response
@@ -28,6 +28,14 @@ class RemovePostMediaTool extends WorkspaceTool
             return Response::error('No media with that id exists in this workspace.');
         }
 
+        if ($media->isLocked()) {
+            return Response::error('This media has been sent or its post can no longer be edited.');
+        }
+
+        if ($media->post_id !== null && $unconfirmed = $this->requireConfirmation($request, 'This will permanently delete the media from a post.')) {
+            return $unconfirmed;
+        }
+
         $media->delete();
 
         return Response::text(json_encode(['deleted' => true, 'id' => $validated['media_id']], JSON_THROW_ON_ERROR));
@@ -38,6 +46,9 @@ class RemovePostMediaTool extends WorkspaceTool
      */
     public function schema(JsonSchema $schema): array
     {
-        return ['media_id' => $schema->string()->description('Id of the media to remove.')->required()];
+        return [
+            'media_id' => $schema->string()->description('Id of the media to remove.')->required(),
+            'confirm' => $schema->boolean()->description('Must be true to delete media attached to a post.'),
+        ];
     }
 }

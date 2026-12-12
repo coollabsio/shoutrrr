@@ -81,16 +81,7 @@ class UpdatePostTool extends WorkspaceTool
             'post_id' => $schema->string()->description('Id of the draft to update.')->required(),
             'base_text' => $schema->string()->description('New post body text. Use {{mention:id}} tokens for platform-specific mentions.'),
             'segments' => $schema->array()->items($schema->string())->description('The post as ordered thread parts; when given it replaces base_text.'),
-            'mentions' => $schema->array()->items($schema->object([
-                'id' => $schema->string()->required(),
-                'label' => $schema->string()->required(),
-                'handles' => $schema->object([
-                    'x' => $schema->string()->nullable(),
-                    'bluesky' => $schema->string()->nullable(),
-                    'linkedin' => $schema->string()->nullable(),
-                    'linkedin_urn' => $schema->string()->nullable(),
-                ]),
-            ]))->description('Mention placeholders with per-platform handles.'),
+            'mentions' => $this->mentionsSchema($schema),
             'destination' => $schema->object([
                 'kind' => $schema->string()->enum(['all', 'set', 'account'])->required(),
                 'id' => $schema->string(),

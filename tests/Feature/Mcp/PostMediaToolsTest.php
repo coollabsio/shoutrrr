@@ -1,5 +1,6 @@
 <?php
 
+use App\Mcp\Tools\UpdatePostTool;
 use App\Enums\PostStatus;
 use App\Mcp\Servers\ShoutrrrServer;
 use App\Mcp\Tools\AddPostMediaTool;
@@ -138,4 +139,39 @@ test('update_media sets alt text on media of an editable post only', function ()
     expect($media->fresh()->alt_text)->toBe('A red bike')
         ->and($locked->fresh()->alt_text)->toBe('kept')
         ->and($foreign->newQueryWithoutScopes()->find($foreign->id)->alt_text)->toBe('theirs');
+});
+
+test('media on a post needs confirm to delete, and published media is locked', function (): void {
+    $user = User::factory()->create();
+    $workspace = Workspace::factory()->create();
+    $user->forceFill(['current_workspace_id' => $workspace->id])->save();
+    bindTokenToWorkspace($user, $workspace);
+    $post = Post::factory()->for($workspace)->create(['status' => PostStatus::Scheduled]);
+    $media = PostMedia::factory()->for($workspace)->create(['post_id' => $post->id]);
+    $remove = fn (array $extra = []) => ShoutrrrServer::actingAs($user)->tool(RemovePostMediaTool::class, ['media_id' => $media->id, ...$extra]);
+
+    $remove()->assertHasErrors();
+    $post->forceFill(['status' => PostStatus::Published])->save();
+    $remove(['confirm' => true])->assertHasErrors();
+    expect(PostMedia::find($media->id))->not->toBeNull();
+
+    $post->forceFill(['status' => PostStatus::Scheduled])->save();
+    $remove(['confirm' => true])->assertOk();
+    expect(PostMedia::find($media->id))->toBeNull();
+});
+
+test('a post cannot take media from another post', function (): void {
+    $user = User::factory()->create();
+    $workspace = Workspace::factory()->create();
+    $user->forceFill(['current_workspace_id' => $workspace->id])->save();
+    bindTokenToWorkspace($user, $workspace);
+    $other = Post::factory()->for($workspace)->create();
+    $media = PostMedia::factory()->for($workspace)->create(['post_id' => $other->id]);
+    $post = Post::factory()->for($workspace)->create(['status' => PostStatus::Draft]);
+
+    ShoutrrrServer::actingAs($user)->tool(UpdatePostTool::class, [
+        'post_id' => $post->id, 'base_text' => 'x', 'destination' => ['kind' => 'all'], 'media_ids' => [$media->id],
+    ]);
+
+    expect($media->refresh()->post_id)->toBe($other->id);
 });

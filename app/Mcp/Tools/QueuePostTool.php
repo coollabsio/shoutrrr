@@ -33,7 +33,7 @@ class QueuePostTool extends WorkspaceTool
             return Response::error('No post with that id exists in this workspace.');
         }
 
-        if ($blocked = $this->refuseBlockedLinks($post)) {
+        if ($blocked = $this->refuseUnsubscribed($post) ?? $this->refuseBlockedLinks($post)) {
             return $blocked;
         }
 

@@ -7,10 +7,6 @@ namespace App\Http\Controllers\Concerns;
 use App\Services\Posts\MediaStorageService;
 use Illuminate\Http\JsonResponse;
 
-/**
- * The web response shape of the presigned video upload handshake (a post draft,
- * an engagement reply, a DM). The checks themselves live in MediaStorageService.
- */
 trait StoresPresignedVideo
 {
     private function signVideoUpload(string $workspaceId): JsonResponse

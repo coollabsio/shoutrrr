@@ -594,6 +594,8 @@ class DraftService
             PostMedia::withoutGlobalScopes()
                 ->where('workspace_id', $post->workspace_id)
                 ->whereKey($mediaId)
+                ->whereNull('direct_message_id')
+                ->where(fn ($query) => $query->whereNull('post_id')->orWhere('post_id', $post->id))
                 ->update(['post_id' => $post->id, 'position' => $position]);
         }
     }

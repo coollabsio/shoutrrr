@@ -118,8 +118,6 @@ class MediaStorageService
     }
 
     /**
-     * Confirm a presigned image upload with the same checks a URL download gets.
-     *
      * @param  array<string, mixed>  $logContext
      */
     public function storeUploadedImage(string $key, string $workspaceId, ?string $altText = null, array $logContext = []): PostMedia
