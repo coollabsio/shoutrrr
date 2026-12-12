@@ -143,7 +143,7 @@ class LinkedInEngagementConnector implements EngagementConnector
                     'actor' => $account->linkedInAuthorUrn(),
                     'object' => $object,
                     'message' => ['text' => $text],
-                    'parentComment' => $parent->remote_reply_id,
+                    ...($parent->remote_reply_id === $object ? [] : ['parentComment' => $parent->remote_reply_id]),
                 ]);
         } catch (ConnectionException $e) {
             return ReplyPostResult::failed(ConnectionFailure::report($e));

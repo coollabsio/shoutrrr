@@ -52,6 +52,7 @@ class UpdatePostTool extends WorkspaceTool
             'media_ids' => ['array'],
             'media_ids.*' => ['string'],
             'auto_repost' => ['sometimes', 'nullable', 'boolean'],
+            'first_comment' => ['sometimes', 'nullable', 'string', 'max:1250'],
             'expected_updated_at' => ['nullable', 'string'],
         ]);
 
@@ -84,6 +85,7 @@ class UpdatePostTool extends WorkspaceTool
             ])->description('Where to post.')->required(),
             'media_ids' => $schema->array()->description('Ordered media ids to attach (from add_post_media).'),
             'auto_repost' => $schema->boolean()->description('Per-post auto-boost override: true always reshares, false never does, omit to leave the current setting unchanged (null = each account\'s automatic performance gate).'),
+            'first_comment' => $schema->string()->description('Comment posted under the post once published (LinkedIn and Facebook only). Omit to leave unchanged, send null to remove.'),
             'expected_updated_at' => $schema->string()->description('The post updated_at you last saw, for conflict detection.'),
         ];
     }

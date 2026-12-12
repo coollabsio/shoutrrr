@@ -6,6 +6,7 @@ import PostGifController from '@/actions/App/Http/Controllers/Gifs/PostGifContro
 import WorkspaceMentionController from '@/actions/App/Http/Controllers/WorkspaceMentionController';
 import { useConfirm } from '@/components/common/confirm-dialog';
 import { AtSign, Eye, Pin, Plug, TriangleAlert } from '@/components/ui/icons';
+import { Input } from '@/components/ui/input';
 import { useAutosave } from '@/hooks/compose/use-autosave';
 import { useEmojiPreferences } from '@/hooks/compose/use-emoji-preferences';
 import { useImageEditor } from '@/hooks/compose/use-image-editor';
@@ -1319,6 +1320,28 @@ export default function Composer({
                         ))}
                     </div>
                 )}
+
+                {!readOnly &&
+                    tabAccounts.some(
+                        (a) =>
+                            a.platform === 'linkedin' ||
+                            a.platform === 'facebook',
+                    ) && (
+                        <div className="px-4 pb-3 sm:px-[26px]">
+                            <Input
+                                aria-label="First comment"
+                                placeholder="First comment (LinkedIn and Facebook)"
+                                maxLength={1250}
+                                value={state.firstComment}
+                                onChange={(e) =>
+                                    dispatch({
+                                        type: 'setFirstComment',
+                                        value: e.target.value,
+                                    })
+                                }
+                            />
+                        </div>
+                    )}
 
                 {/* Toolbar — editing controls when editable; just the attached
                 media when read-only (skipped entirely if there's none). */}

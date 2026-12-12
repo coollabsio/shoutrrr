@@ -16,6 +16,11 @@ enum Platform: string
     case Threads = 'threads';
     case Discord = 'discord';
 
+    public function supportsFirstComment(): bool
+    {
+        return $this === self::LinkedIn || $this === self::Facebook;
+    }
+
     public function label(): string
     {
         return match ($this) {

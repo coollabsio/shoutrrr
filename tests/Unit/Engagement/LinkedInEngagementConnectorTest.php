@@ -223,3 +223,16 @@ test('deleteReply uses the org actor for a page account', function () {
 
     Http::assertSent(fn ($req) => str_contains($req->url(), '/comments/') && $req['actor'] === 'urn:li:organization:2414183');
 });
+
+test('postReply comments directly on a post without a parentComment', function () {
+    Http::fake(['api.linkedin.com/rest/socialActions/*' => Http::response(['commentUrn' => 'urn:li:comment:(urn:li:share:123,999)'], 201)]);
+
+    $parent = (new PostTargetReply)->forceFill([
+        'remote_reply_id' => 'urn:li:share:123',
+        'parent_remote_id' => 'urn:li:share:123',
+    ]);
+
+    expect(linkedinConnector()->postReply(linkedinAccount(), $parent, 'link', ['access_token' => 't'])->isOk())->toBeTrue();
+
+    Http::assertSent(fn ($req) => $req['object'] === 'urn:li:share:123' && ! isset($req['parentComment']));
+});

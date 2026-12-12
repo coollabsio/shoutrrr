@@ -36,6 +36,7 @@ final class PostView
             'scheduled_at' => $post->scheduled_at?->toIso8601String(),
             'auto_repost' => $post->auto_repost,
             'skip_sync' => $post->skip_sync,
+            'first_comment' => $post->first_comment,
             'published_at' => $post->published_at?->toIso8601String(),
             'updated_at' => $post->updated_at->toIso8601String(),
             'destination' => self::destination($post),
