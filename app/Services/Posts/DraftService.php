@@ -405,7 +405,6 @@ class DraftService
             $attributes = [
                 'segments' => $data->segments,
                 'base_text' => implode("\n", $data->segments),
-                'mentions' => $this->normalizeMentions($data->mentions),
                 'account_set_id' => $this->scopedAccountSetId($post->workspace_id, $destination),
             ];
             // Only overwrite the per-post boost override when the caller sent it;
@@ -415,6 +414,9 @@ class DraftService
             }
             if ($data->skipSyncProvided) {
                 $attributes['skip_sync'] = $data->skipSync;
+            }
+            if ($data->mentionsProvided) {
+                $attributes['mentions'] = $this->normalizeMentions($data->mentions);
             }
             if ($data->firstCommentProvided) {
                 $attributes['first_comment'] = $data->firstComment;

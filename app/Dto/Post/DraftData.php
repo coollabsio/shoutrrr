@@ -70,6 +70,7 @@ final class DraftData
         public readonly bool $mediaIdsProvided = false,
         public readonly ?string $firstComment = null,
         public readonly bool $firstCommentProvided = false,
+        public readonly bool $mentionsProvided = false,
     ) {}
 
     /**
@@ -125,6 +126,7 @@ final class DraftData
             mediaIdsProvided: array_key_exists('media_ids', $payload),
             firstComment: $payload['first_comment'] ?? null,
             firstCommentProvided: array_key_exists('first_comment', $payload),
+            mentionsProvided: array_key_exists('mentions', $payload),
         );
     }
 
