@@ -12,9 +12,11 @@ use App\Models\ConnectedAccount;
 use App\Models\Conversation;
 use App\Models\PostMedia;
 use App\Services\Media\ImageConversionFailed;
+use App\Support\ConnectionFailure;
 use App\Support\RetryAfter;
 use App\Support\UsageOperation;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
 
@@ -82,17 +84,21 @@ trait InteractsWithMetaGraph
         $delivered = 0;
 
         foreach ($messages as $message) {
-            $response = $this->http->acceptJson()->post($this->metaGraphBase()."/{$account->remote_account_id}/messages", [
-                ...$basePayload,
-                'recipient' => ['id' => $conversation->counterpart_remote_id],
-                'message' => $message,
-                'access_token' => $token,
-            ]);
+            try {
+                $response = $this->http->acceptJson()->post($this->metaGraphBase()."/{$account->remote_account_id}/messages", [
+                    ...$basePayload,
+                    'recipient' => ['id' => $conversation->counterpart_remote_id],
+                    'message' => $message,
+                    'access_token' => $token,
+                ]);
+            } catch (ConnectionException $e) {
+                return $this->partialSendFailure(MessageSendResult::failed(ConnectionFailure::report($e)), $delivered, $remoteMessageId);
+            }
 
             $this->meter(UsageCategory::ExternalApi, UsageOperation::DM_SEND, $account, $response);
 
             if ($response->failed() || $response->json('error')) {
-                return $this->partialSendFailure($response, $delivered, $remoteMessageId);
+                return $this->partialSendFailure($this->mapMetaSendFailure($response), $delivered, $remoteMessageId);
             }
 
             $delivered++;
@@ -109,10 +115,8 @@ trait InteractsWithMetaGraph
      * the caller persist that part and claim its media instead of leaving it
      * orphaned for `media:prune-uploads`.
      */
-    private function partialSendFailure(Response $response, int $delivered, string $remoteMessageId): MessageSendResult
+    private function partialSendFailure(MessageSendResult $result, int $delivered, string $remoteMessageId): MessageSendResult
     {
-        $result = $this->mapMetaSendFailure($response);
-
         if ($delivered === 0) {
             return $result;
         }

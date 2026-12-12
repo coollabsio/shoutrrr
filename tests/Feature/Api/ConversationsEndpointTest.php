@@ -238,6 +238,44 @@ test('a message the platform accepted but we could not save is stored and replay
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'database blip');
 });
 
+test('a message whose attachment landed before a definite failure is stored and replayed, not re-sent', function (MessageSendResult $failure, int $status): void {
+    [, $workspace, $token] = issuedKey('write');
+    $seed = conversationsApiSeed($workspace);
+    $media = PostMedia::factory()->create(['workspace_id' => $workspace->id]);
+    conversationsApiConnector()->shouldReceive('sendMessage')->once()->andReturn($failure->withRemoteMessageId('dm-attachment'));
+    $url = "/api/v1/conversations/{$seed['conversation']->id}/messages";
+    $body = ['text' => 'hi', 'media_ids' => [$media->id]];
+
+    $first = $this->withToken($token)->withHeader('Idempotency-Key', 'partial-1')->postJson($url, $body)->assertStatus($status);
+
+    expect($first->json('message'))->toContain('check the conversation')
+        ->and($media->refresh()->direct_message_id)->not->toBeNull();
+
+    $this->withToken($token)->withHeader('Idempotency-Key', 'partial-1')->postJson($url, $body)
+        ->assertStatus($status)->assertHeader('Idempotent-Replayed', 'true');
+})->with([
+    'rate limited' => fn (): array => [MessageSendResult::rateLimited('slow down', 60), 429],
+    'login expired' => fn (): array => [MessageSendResult::authExpired('expired'), 403],
+]);
+
+test('a delivered attachment we could not save is stored and replayed, not re-sent', function (): void {
+    Exceptions::fake();
+    [, $workspace, $token] = issuedKey('write');
+    $seed = conversationsApiSeed($workspace);
+    $media = PostMedia::factory()->create(['workspace_id' => $workspace->id]);
+    conversationsApiConnector()->shouldReceive('sendMessage')->once()
+        ->andReturn(MessageSendResult::rateLimited('slow down', 60)->withRemoteMessageId('dm-attachment'));
+    DirectMessage::creating(fn (): never => throw new RuntimeException('database blip'));
+    $url = "/api/v1/conversations/{$seed['conversation']->id}/messages";
+    $body = ['text' => 'hi', 'media_ids' => [$media->id]];
+
+    $this->withToken($token)->withHeader('Idempotency-Key', 'partial-2')->postJson($url, $body)->assertStatus(429);
+    $this->withToken($token)->withHeader('Idempotency-Key', 'partial-2')->postJson($url, $body)
+        ->assertStatus(429)->assertHeader('Idempotent-Replayed', 'true');
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'database blip');
+});
+
 test('send rejects media from another workspace or already attached with 422', function (): void {
     [, $workspace, $token] = issuedKey('write');
     $seed = conversationsApiSeed($workspace);

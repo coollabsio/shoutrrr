@@ -101,11 +101,16 @@ final readonly class MessageActions
         if (! $result->isOk()) {
             $this->logFailure($conversation, $result->status, $result->excerpt);
 
-            $partial = $result->remoteMessageId !== null
-                ? $this->persistPartialSend($conversation, $account, $media, $result)
-                : null;
+            if ($result->remoteMessageId !== null) {
+                return MessageActionResult::partiallySent(
+                    $result->status,
+                    $result->excerpt,
+                    $result->retryAfterSeconds,
+                    $this->persistPartialSend($conversation, $account, $media, $result),
+                );
+            }
 
-            return MessageActionResult::afterRequest($result->status, $result->excerpt, $result->retryAfterSeconds, $partial);
+            return MessageActionResult::afterRequest($result->status, $result->excerpt, $result->retryAfterSeconds);
         }
 
         // The platform has the message now: if recording it fails, the outcome
@@ -189,25 +194,35 @@ final readonly class MessageActions
      * `media:prune-uploads` from deleting an attachment the recipient can
      * already see, or the user from re-sending it as a duplicate.
      *
+     * Returns null when recording it fails: the attachment is delivered either
+     * way, so the caller must still report a partial send.
+     *
      * @param  list<PostMedia>  $media
      */
-    private function persistPartialSend(Conversation $conversation, ConnectedAccount $account, array $media, MessageSendResult $result): DirectMessage
+    private function persistPartialSend(Conversation $conversation, ConnectedAccount $account, array $media, MessageSendResult $result): ?DirectMessage
     {
-        $row = DirectMessage::create([
-            'workspace_id' => $conversation->workspace_id,
-            'conversation_id' => $conversation->id,
-            'remote_message_id' => $result->remoteMessageId,
-            'direction' => MessageDirection::Outbound,
-            'author_remote_id' => $account->remote_account_id,
-            'text' => '',
-            'attachments' => [],
-            'remote_created_at' => now(),
-            'is_ours' => true,
-            'send_status' => SendStatus::Sent,
-            'our_remote_id' => $result->remoteMessageId,
-        ]);
+        try {
+            $row = DirectMessage::create([
+                'workspace_id' => $conversation->workspace_id,
+                'conversation_id' => $conversation->id,
+                'remote_message_id' => $result->remoteMessageId,
+                'direction' => MessageDirection::Outbound,
+                'author_remote_id' => $account->remote_account_id,
+                'text' => '',
+                'attachments' => [],
+                'remote_created_at' => now(),
+                'is_ours' => true,
+                'send_status' => SendStatus::Sent,
+                'our_remote_id' => $result->remoteMessageId,
+            ]);
 
-        $this->claimMedia($row, $media);
+            $this->claimMedia($row, $media);
+        } catch (Throwable $e) {
+            report($e);
+            $this->logFailure($conversation, $result->status, 'Attachment delivered but not recorded.');
+
+            return null;
+        }
 
         return $row;
     }

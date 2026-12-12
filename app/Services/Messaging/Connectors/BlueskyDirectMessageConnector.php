@@ -15,9 +15,11 @@ use App\Models\Conversation;
 use App\Models\PostMedia;
 use App\Services\Messaging\Contracts\DirectMessageConnector;
 use App\Services\Usage\Concerns\TracksUsage;
+use App\Support\ConnectionFailure;
 use App\Support\RetryAfter;
 use App\Support\UsageOperation;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -111,10 +113,15 @@ class BlueskyDirectMessageConnector implements DirectMessageConnector
             return MessageSendResult::unsupported('Bluesky DMs require an app-password session with DM scope.');
         }
 
-        $response = $this->client($session)->post('/xrpc/chat.bsky.convo.sendMessage', [
-            'convoId' => $conversation->remote_conversation_id,
-            'message' => ['text' => $text],
-        ]);
+        try {
+            $response = $this->client($session)->post('/xrpc/chat.bsky.convo.sendMessage', [
+                'convoId' => $conversation->remote_conversation_id,
+                'message' => ['text' => $text],
+            ]);
+        } catch (ConnectionException $e) {
+            return MessageSendResult::failed(ConnectionFailure::report($e));
+        }
+
         $this->meter(UsageCategory::ExternalApi, UsageOperation::DM_SEND, $account, $response);
 
         if ($response->failed()) {

@@ -12,9 +12,10 @@ use App\Models\DirectMessage;
  *
  * - `row` is our outgoing message on success, or the row recording an
  *   attachment that landed before the send failed (Meta text-after-media).
- * - `possiblySent` is true only for a `Failed` outcome after the platform
- *   request went out, so a retry could deliver twice. Guards that stop before
- *   the request leave it false.
+ * - `possiblySent` is true when a retry could deliver something twice: a
+ *   `Failed` outcome after the platform request went out, or any failure after
+ *   an attachment already landed. Guards that stop before the request leave it
+ *   false.
  * - `windowClosed` marks the platform's reply window having expired; REST maps
  *   it to 409, the web keeps its `unsupported` response.
  * - `retryAfter` is the platform's rate-limit hint in seconds.
@@ -52,9 +53,18 @@ final readonly class MessageActionResult
      * A failure the platform reported after the request went out. Only a
      * generic `Failed` leaves the outcome uncertain.
      */
-    public static function afterRequest(EngagementStatus $status, ?string $message, ?int $retryAfter = null, ?DirectMessage $row = null): self
+    public static function afterRequest(EngagementStatus $status, ?string $message, ?int $retryAfter = null): self
     {
-        return new self($status, $message, $row, $retryAfter, $status === EngagementStatus::Failed);
+        return new self($status, $message, retryAfter: $retryAfter, possiblySent: $status === EngagementStatus::Failed);
+    }
+
+    /**
+     * The attachment landed, then the text failed. Whatever the status, even a
+     * definite one like rate limited, a retry would deliver the attachment again.
+     */
+    public static function partiallySent(EngagementStatus $status, ?string $message, ?int $retryAfter, ?DirectMessage $row): self
+    {
+        return new self($status, $message, $row, $retryAfter, possiblySent: true);
     }
 
     public function isOk(): bool

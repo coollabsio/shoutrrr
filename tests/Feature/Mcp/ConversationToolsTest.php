@@ -158,6 +158,21 @@ test('a message the platform accepted but we could not save is replayed as an er
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'database blip');
 });
 
+test('a delivered attachment we could not save is replayed as an error, not re-sent', function (): void {
+    Exceptions::fake();
+    [$user, $workspace, $conversation] = conversationToolsActor();
+    $media = PostMedia::factory()->create(['workspace_id' => $workspace->id]);
+    conversationToolsConnector()->shouldReceive('sendMessage')->once()
+        ->andReturn(MessageSendResult::rateLimited('slow down', 60)->withRemoteMessageId('dm-attachment'));
+    DirectMessage::creating(fn (): never => throw new RuntimeException('database blip'));
+    $args = ['conversation_id' => $conversation->id, 'text' => 'hi', 'media_ids' => [$media->id], 'confirm' => true, 'idempotency_key' => 'dm-partial'];
+
+    ShoutrrrServer::actingAs($user)->tool(SendDirectMessageTool::class, $args)->assertHasErrors(['It may have gone through anyway']);
+    ShoutrrrServer::actingAs($user)->tool(SendDirectMessageTool::class, $args)->assertHasErrors(['It may have gone through anyway']);
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'database blip');
+});
+
 test('a rate limit releases the key and reports when to retry', function (): void {
     [$user, , $conversation] = conversationToolsActor();
     conversationToolsConnector()->shouldReceive('sendMessage')->twice()
