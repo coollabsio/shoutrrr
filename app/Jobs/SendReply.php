@@ -101,9 +101,7 @@ class SendReply implements ShouldQueue
         }
 
         try {
-            $credentials = in_array($account->platform, [Platform::X, Platform::Bluesky, Platform::LinkedIn, Platform::Threads], true)
-                ? $tokens->fresh($account)
-                : [];
+            $credentials = $tokens->fresh($account);
         } catch (TokenRefreshException) {
             $this->failRow($ourRow);
 
