@@ -35,7 +35,6 @@ class RespondToMessageRequest extends FormRequest
             'media' => ['sometimes', 'array', 'max:'.$maxMedia],
             'media.*' => ['string', Rule::exists('post_media', 'id')
                 ->where('workspace_id', $conversation->workspace_id)
-                ->whereNull('post_id')
                 ->whereNull('direct_message_id')],
         ];
     }
