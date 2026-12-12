@@ -21,6 +21,7 @@ export type Account = {
     disabled: boolean;
     pds_url: string | null;
     auto_repost_enabled: boolean;
+    block_links: boolean;
 };
 
 export type Capability = {

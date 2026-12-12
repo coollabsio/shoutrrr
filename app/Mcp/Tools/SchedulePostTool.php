@@ -36,6 +36,10 @@ class SchedulePostTool extends WorkspaceTool
         }
 
         if (($validated['scheduled_at'] ?? null) !== null) {
+            if ($blocked = $this->refuseBlockedLinks($post)) {
+                return $blocked;
+            }
+
             $post->scheduled_at = $validated['scheduled_at'];
             $post->status = PostStatus::Scheduled;
         } else {

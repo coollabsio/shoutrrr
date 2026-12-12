@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Mcp\Tools\Concerns;
 
 use App\Models\McpGrantWorkspace;
+use App\Models\Post;
+use App\Models\PostTarget;
 use App\Models\User;
+use App\Support\Links;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Gate;
@@ -98,5 +101,16 @@ abstract class WorkspaceTool extends Tool
         return Response::error(
             $consequence.' This action cannot be undone. Confirm with the human, then call again with confirm set to true.'
         );
+    }
+
+    protected function refuseBlockedLinks(Post $post): ?Response
+    {
+        $handles = $post->loadMissing('targets.account')->targets
+            ->filter(fn (PostTarget $target): bool => $target->hasBlockedLink())
+            ->map(fn (PostTarget $target): string => (string) $target->account?->handle);
+
+        return $handles->isEmpty()
+            ? null
+            : Response::error($handles->implode(', ').': '.Links::BLOCKED_MESSAGE);
     }
 }

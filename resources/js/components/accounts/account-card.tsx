@@ -232,6 +232,7 @@ export function AccountCard({
     onDisconnect,
     onToggle,
     onAutoRepost,
+    onBlockLinks,
     onRefreshXAccountTier,
     refreshingXAccountTier = false,
 }: {
@@ -242,6 +243,7 @@ export function AccountCard({
     onDisconnect: (account: Account) => void;
     onToggle: (account: Account, enabled: boolean) => void;
     onAutoRepost: (account: Account, enabled: boolean) => void;
+    onBlockLinks: (account: Account, enabled: boolean) => void;
     onRefreshXAccountTier: (account: Account) => void;
     refreshingXAccountTier?: boolean;
 }) {
@@ -427,6 +429,28 @@ export function AccountCard({
                                 ? 'Refreshing…'
                                 : 'Refresh tier'}
                         </Button>
+                    )}
+                </div>
+            )}
+            {account.platform === 'x' && (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
+                    <span className="min-w-0">
+                        <span className="block text-[12.5px] font-medium">
+                            Block links
+                        </span>
+                        <span className="block text-[11.5px] text-muted-foreground">
+                            Stop posts and replies with a link. X charges more
+                            for them.
+                        </span>
+                    </span>
+                    {canManage && (
+                        <Switch
+                            checked={account.block_links}
+                            onCheckedChange={(checked) =>
+                                onBlockLinks(account, checked)
+                            }
+                            aria-label={`Block links for ${account.handle}`}
+                        />
                     )}
                 </div>
             )}

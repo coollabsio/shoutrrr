@@ -18,6 +18,10 @@ type LinkCandidate = {
 const URL_PATTERN =
     /(?<![@A-Za-z0-9._-])((?:https?:\/\/)?(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}(?:\/[^\s<]*)?)(?![A-Za-z0-9_-])/gi;
 
+export function hasLink(text: string): boolean {
+    return text.search(URL_PATTERN) !== -1;
+}
+
 const X_MENTION_PATTERN =
     /(?<![A-Za-z0-9_])@[A-Za-z0-9_]{1,15}(?![A-Za-z0-9_])/g;
 

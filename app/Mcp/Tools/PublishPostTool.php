@@ -39,6 +39,10 @@ class PublishPostTool extends WorkspaceTool
             return $denied;
         }
 
+        if ($blocked = $this->refuseBlockedLinks($post)) {
+            return $blocked;
+        }
+
         if ($unconfirmed = $this->requireConfirmation($request, 'This will publicly publish the post to its connected accounts now.')) {
             return $unconfirmed;
         }

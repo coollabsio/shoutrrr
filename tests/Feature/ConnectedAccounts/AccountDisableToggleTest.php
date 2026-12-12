@@ -1,10 +1,13 @@
 <?php
 
+use App\Dto\ConnectedAccount\ConnectedAccountData;
+use App\Enums\Platform;
 use App\Enums\WorkspaceRole;
 use App\Models\ConnectedAccount;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
+use App\Services\ConnectedAccounts\AccountConnectionService;
 use Inertia\Testing\AssertableInertia as Assert;
 
 function toggleOwner(): array
@@ -85,4 +88,40 @@ test('the accounts page exposes the disabled flag', function () {
             ->where('accounts.0.handle', '@off')
             ->where('accounts.0.disabled', true),
         );
+});
+
+test('block links switches on and survives a reconnect', function () {
+    [$user, $workspace] = toggleOwner();
+    $account = ConnectedAccount::factory()->create([
+        'workspace_id' => $workspace->id,
+        'connected_by_user_id' => $user->id,
+        'platform' => Platform::X,
+    ]);
+
+    test()->actingAs($user)->patch("/accounts/{$account->id}/block-links", ['enabled' => true])
+        ->assertRedirect(route('accounts.index'));
+    expect($account->fresh()->block_links)->toBeTrue();
+
+    app(AccountConnectionService::class)->reconnect($account->fresh(), new ConnectedAccountData(
+        platform: Platform::X,
+        remoteAccountId: $account->remote_account_id,
+        handle: $account->handle,
+        displayName: null,
+        avatarUrl: null,
+        authMethod: $account->auth_method,
+        accessToken: 'new',
+    ), $user);
+
+    expect($account->fresh()->block_links)->toBeTrue();
+});
+
+test('block links refuses other platforms and other workspaces', function () {
+    [$user, $workspace] = toggleOwner();
+    $bluesky = ConnectedAccount::factory()->create(['workspace_id' => $workspace->id, 'platform' => Platform::Bluesky]);
+    $foreign = ConnectedAccount::factory()->create(['platform' => Platform::X]);
+
+    test()->actingAs($user)->patch("/accounts/{$bluesky->id}/block-links", ['enabled' => true])->assertNotFound();
+    test()->actingAs($user)->patch("/accounts/{$foreign->id}/block-links", ['enabled' => true])->assertNotFound();
+
+    expect($foreign->fresh()->block_links)->toBeFalsy();
 });

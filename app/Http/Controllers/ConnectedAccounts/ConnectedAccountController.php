@@ -68,6 +68,7 @@ class ConnectedAccountController extends Controller
                 'disabled' => $account->isDisabled(),
                 'pds_url' => $this->customPdsUrl($account),
                 'auto_repost_enabled' => $account->autoRepostEnabled(),
+                'block_links' => (bool) $account->block_links,
             ])
             ->values()
             ->all();
@@ -271,6 +272,17 @@ class ConnectedAccountController extends Controller
         });
 
         return redirect()->route('accounts.index')->with('success', 'Auto-repost updated.');
+    }
+
+    public function blockLinks(Request $request, ConnectedAccount $account): RedirectResponse
+    {
+        $request->user()->can('update', $account) ?: abort(403);
+        abort_unless($account->platform === Platform::X, 404);
+
+        $enabled = (bool) $request->validate(['enabled' => ['required', 'boolean']])['enabled'];
+        $account->forceFill(['block_links' => $enabled])->save();
+
+        return redirect()->route('accounts.index')->with('success', $enabled ? 'Links are now blocked.' : 'Links are now allowed.');
     }
 
     public function refreshXAccountTier(Request $request, ConnectedAccount $account): RedirectResponse
