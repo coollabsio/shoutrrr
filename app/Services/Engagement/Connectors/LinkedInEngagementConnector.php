@@ -142,19 +142,8 @@ class LinkedInEngagementConnector implements EngagementConnector
             'message' => ['text' => $text],
             ...($parent->remote_reply_id === $object ? [] : ['parentComment' => $parent->remote_reply_id]),
         ];
-        $comment = fn (string $base, array $headers): Response => $this->http
-            ->withToken((string) ($credentials['access_token'] ?? ''))
-            ->withHeaders($headers)
-            ->acceptJson()
-            ->post($base.'/'.rawurlencode($object).'/comments', $body);
-
         try {
-            $response = $comment(self::SOCIAL_ACTIONS_URL, $this->headers());
-
-            // The versioned API needs a restricted scope; /v2 takes plain w_member_social.
-            if ($response->status() === 403) {
-                $response = $comment(self::MEMBER_ACTIONS_URL, ['X-Restli-Protocol-Version' => '2.0.0']);
-            }
+            $response = $this->socialAction('post', '/'.rawurlencode($object).'/comments', $body, $credentials);
         } catch (ConnectionException $e) {
             return ReplyPostResult::failed(ConnectionFailure::report($e));
         }
@@ -180,14 +169,10 @@ class LinkedInEngagementConnector implements EngagementConnector
         $actor = $account->linkedInAuthorUrn();
 
         try {
-            $response = $this->http
-                ->withToken((string) ($credentials['access_token'] ?? ''))
-                ->withHeaders($this->headers())
-                ->acceptJson()
-                ->post(self::SOCIAL_ACTIONS_URL.'/'.rawurlencode($reply->remote_reply_id).'/likes', [
-                    'actor' => $actor,
-                    'object' => $reply->remote_reply_id,
-                ]);
+            $response = $this->socialAction('post', '/'.rawurlencode($reply->remote_reply_id).'/likes', [
+                'actor' => $actor,
+                'object' => $reply->remote_reply_id,
+            ], $credentials);
         } catch (ConnectionException $e) {
             return ReplyActionResult::failed(ConnectionFailure::report($e));
         }
@@ -202,11 +187,7 @@ class LinkedInEngagementConnector implements EngagementConnector
         $actor = $account->linkedInAuthorUrn();
 
         try {
-            $response = $this->http
-                ->withToken((string) ($credentials['access_token'] ?? ''))
-                ->withHeaders($this->headers())
-                ->acceptJson()
-                ->delete(self::SOCIAL_ACTIONS_URL.'/'.rawurlencode($reply->remote_reply_id).'/likes/'.rawurlencode($actor));
+            $response = $this->socialAction('delete', '/'.rawurlencode($reply->remote_reply_id).'/likes/'.rawurlencode($actor), [], $credentials);
         } catch (ConnectionException $e) {
             return ReplyActionResult::failed(ConnectionFailure::report($e));
         }
@@ -226,13 +207,9 @@ class LinkedInEngagementConnector implements EngagementConnector
         }
 
         try {
-            $response = $this->http
-                ->withToken((string) ($credentials['access_token'] ?? ''))
-                ->withHeaders($this->headers())
-                ->acceptJson()
-                ->delete(self::SOCIAL_ACTIONS_URL.'/'.rawurlencode($object).'/comments/'.rawurlencode($commentId), [
-                    'actor' => $account->linkedInAuthorUrn(),
-                ]);
+            $response = $this->socialAction('delete', '/'.rawurlencode($object).'/comments/'.rawurlencode($commentId).'?actor='.rawurlencode($account->linkedInAuthorUrn()), [
+                'actor' => $account->linkedInAuthorUrn(),
+            ], $credentials);
         } catch (ConnectionException $e) {
             return ReplyActionResult::failed(ConnectionFailure::report($e));
         }
@@ -240,6 +217,26 @@ class LinkedInEngagementConnector implements EngagementConnector
         $this->meter(UsageCategory::ExternalApi, UsageOperation::REPLY_DELETE, $account, $response);
 
         return $response->failed() ? $this->mapActionFailure($response) : ReplyActionResult::ok();
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     * @param  array<string, mixed>  $credentials
+     */
+    private function socialAction(string $method, string $path, array $body, array $credentials): Response
+    {
+        $send = fn (string $base, array $headers): Response => $this->http
+            ->withToken((string) ($credentials['access_token'] ?? ''))
+            ->withHeaders($headers)
+            ->acceptJson()
+            ->{$method}($base.$path, $body);
+
+        $response = $send(self::SOCIAL_ACTIONS_URL, $this->headers());
+
+        // The versioned API needs a restricted scope; /v2 takes plain w_member_social.
+        return $response->status() === 403
+            ? $send(self::MEMBER_ACTIONS_URL, ['X-Restli-Protocol-Version' => '2.0.0'])
+            : $response;
     }
 
     /** The numeric id segment of a comment URN `urn:li:comment:(OBJECT,ID)`. */

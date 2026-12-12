@@ -206,6 +206,21 @@ test('postReply falls back to the v2 API when the versioned one refuses', functi
         ->and($result->remoteReplyId)->toBe('urn:li:comment:(urn:li:share:123,903)');
 });
 
+test('deleteReply falls back to the v2 API when the versioned one refuses', function () {
+    Http::fake([
+        'api.linkedin.com/rest/socialActions/*' => Http::response([], 403),
+        'api.linkedin.com/v2/socialActions/*' => Http::response([], 204),
+    ]);
+
+    $reply = PostTargetReply::factory()->create([
+        'remote_reply_id' => 'urn:li:comment:(urn:li:share:123,900)',
+        'parent_remote_id' => 'urn:li:share:123',
+    ]);
+
+    expect(linkedinConnector()->deleteReply(linkedinAccount(), $reply, ['access_token' => 't'])->isOk())->toBeTrue();
+    Http::assertSent(fn ($req) => str_contains($req->url(), '/v2/socialActions/') && str_contains($req->url(), '?actor='));
+});
+
 test('likeReply uses the org actor for a page account', function () {
     Http::fake(['api.linkedin.com/rest/socialActions/*' => Http::response([], 201)]);
 
