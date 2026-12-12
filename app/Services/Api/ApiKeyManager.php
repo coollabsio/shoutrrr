@@ -74,14 +74,14 @@ class ApiKeyManager
      * those keys live in storage (oauth-private.key / oauth-public.key) and are
      * gitignored, so a fresh deployment has none until `passport:keys` is run.
      * Rather than make that a mandatory bootstrap step, we generate the pair
-     * lazily the first time a key is issued — the same self-provisioning
+     * lazily the first time Passport needs it — the same self-provisioning
      * approach as the personal access client below. Skipped when the keys are
      * supplied out of band via env (PASSPORT_PRIVATE_KEY / PASSPORT_PUBLIC_KEY).
      * Idempotent, and lock-guarded so concurrent first-time issues don't race.
      * Disable via PASSPORT_AUTO_GENERATE_KEYS=false to require the keys be
-     * provisioned out of band; issuing then fails loudly if none are present.
+     * provisioned out of band; Passport use then fails loudly if none are present.
      */
-    private function ensureEncryptionKeysExist(): void
+    public function ensureEncryptionKeysExist(): void
     {
         if (config('passport.private_key') && config('passport.public_key')) {
             return;

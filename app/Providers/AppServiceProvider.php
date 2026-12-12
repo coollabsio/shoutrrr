@@ -6,6 +6,7 @@ use App\Enums\Platform;
 use App\Models\PostMedia;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Api\ApiKeyManager;
 use App\Services\Auth\Socialite\ThreadsProvider;
 use App\Services\Media\ImageCompressor;
 use App\Services\Media\ImageToJpegConverter;
@@ -26,6 +27,8 @@ use Inertia\Inertia;
 use Laravel\Cashier\Cashier;
 use Laravel\Passport\Passport;
 use Laravel\Socialite\Facades\Socialite;
+use League\OAuth2\Server\AuthorizationServer;
+use League\OAuth2\Server\ResourceServer;
 use Override;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
@@ -81,6 +84,10 @@ class AppServiceProvider extends ServiceProvider
         // the honest expiry (or ~100 years for a non-expiring key); every key is
         // also user-revocable from workspace settings.
         Passport::personalAccessTokensExpireIn(now()->addYears(100));
+
+        foreach ([AuthorizationServer::class, ResourceServer::class] as $server) {
+            $this->app->beforeResolving($server, fn () => app(ApiKeyManager::class)->ensureEncryptionKeysExist());
+        }
 
         Passport::tokensCan([
             'read' => 'Read workspace data',

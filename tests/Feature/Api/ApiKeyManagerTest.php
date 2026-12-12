@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\File;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
+use League\OAuth2\Server\AuthorizationServer;
+use League\OAuth2\Server\ResourceServer;
 
 beforeEach(function () {
     if (! file_exists(storage_path('oauth-private.key'))) {
@@ -145,6 +147,25 @@ test('issue generates keys without invoking the passport console command (octane
         File::deleteDirectory($emptyDir);
     }
 });
+
+test('the OAuth and resource servers generate the keypair when none exists', function (string $server) {
+    $emptyDir = storage_path('framework/testing/passport-keys-'.uniqid());
+    File::ensureDirectoryExists($emptyDir);
+    $originalPath = Passport::$keyPath;
+    Passport::loadKeysFrom($emptyDir);
+    config(['passport.auto_generate_keys' => true, 'passport.private_key' => null, 'passport.public_key' => null]);
+
+    try {
+        app()->forgetInstance($server);
+
+        expect(app($server))->toBeInstanceOf($server)
+            ->and(file_exists($emptyDir.'/oauth-private.key'))->toBeTrue()
+            ->and(file_exists($emptyDir.'/oauth-public.key'))->toBeTrue();
+    } finally {
+        Passport::$keyPath = $originalPath;
+        File::deleteDirectory($emptyDir);
+    }
+})->with([AuthorizationServer::class, ResourceServer::class]);
 
 test('issue does not generate keys and fails loudly when auto-generation is disabled', function () {
     $emptyDir = storage_path('framework/testing/passport-keys-'.uniqid());
