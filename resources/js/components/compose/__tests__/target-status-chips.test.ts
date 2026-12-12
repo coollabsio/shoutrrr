@@ -111,6 +111,19 @@ describe('target status chips', () => {
         expect(trigger?.textContent).not.toContain('Attempt');
     });
 
+    it('shows a warning on a published target, without an attempt prefix', () => {
+        const container = renderChips([
+            failedTarget({
+                status: 'published',
+                error_message: 'first comment failed',
+            }),
+        ]);
+
+        expect(container.querySelector('button')?.textContent).toBe(
+            'first comment failed',
+        );
+    });
+
     it('renders no failure tooltip trigger for non-failed targets', () => {
         const container = renderChips([
             failedTarget({ status: 'published', error_message: null }),

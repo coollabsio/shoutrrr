@@ -29,6 +29,7 @@ use Override;
  * @property list<array{id: string, label: string, handles: array<string, string>}>|null $mentions
  * @property PostStatus $status
  * @property bool|null $auto_repost
+ * @property string|null $first_comment
  * @property CarbonImmutable|null $scheduled_at
  * @property CarbonImmutable|null $published_at
  * @property CarbonImmutable|null $deleted_at
@@ -48,6 +49,7 @@ use Override;
     'skip_sync',
     'external_media',
     'auto_repost',
+    'first_comment',
     'scheduled_at',
     'published_at',
     'deleted_at',

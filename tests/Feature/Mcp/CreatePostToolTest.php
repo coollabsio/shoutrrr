@@ -20,3 +20,18 @@ test('create_post creates a draft in the bound workspace', function (): void {
     $response->assertOk()->assertSee('my first draft');
     expect(Post::query()->where('workspace_id', $workspace->id)->where('base_text', 'my first draft')->exists())->toBeTrue();
 });
+
+test('create_post keeps the first comment', function (): void {
+    $user = User::factory()->create();
+    $workspace = Workspace::factory()->create();
+    $user->forceFill(['current_workspace_id' => $workspace->id])->save();
+    bindTokenToWorkspace($user, $workspace);
+
+    ShoutrrrServer::actingAs($user)->tool(CreatePostTool::class, [
+        'base_text' => 'with a comment',
+        'destination' => ['kind' => 'all'],
+        'first_comment' => 'the link',
+    ])->assertOk();
+
+    expect(Post::query()->where('workspace_id', $workspace->id)->value('first_comment'))->toBe('the link');
+});

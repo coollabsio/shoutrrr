@@ -81,7 +81,8 @@ class InstagramEngagementConnector implements EngagementConnector
         foreach ((array) $response->json('data', []) as $comment) {
             $id = (string) ($comment['id'] ?? '');
 
-            if ($id === '') {
+            // Our own first comment is not an incoming reply.
+            if ($id === '' || (string) ($comment['username'] ?? '') === ltrim((string) $account->handle, '@')) {
                 continue;
             }
 
@@ -113,10 +114,13 @@ class InstagramEngagementConnector implements EngagementConnector
             return ReplyPostResult::unsupported('Instagram does not support media on comments');
         }
 
+        // A comment on the post itself takes a different edge from a reply to a comment.
+        $edge = $parent->remote_reply_id === $parent->parent_remote_id ? '/comments' : '/replies';
+
         try {
             $response = $this->http
                 ->asForm()
-                ->post($this->baseUrl().'/'.$parent->remote_reply_id.'/replies', [
+                ->post($this->baseUrl().'/'.$parent->remote_reply_id.$edge, [
                     'message' => $text,
                     'access_token' => (string) ($credentials['access_token'] ?? ''),
                 ]);

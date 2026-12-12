@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Dto\Post\DraftData;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
 use App\Models\User;
@@ -45,6 +46,7 @@ class CreatePostTool extends WorkspaceTool
             'destination' => ['required', 'array'],
             'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
             'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
+            'first_comment' => ['sometimes', 'nullable', 'string', 'max:1250'],
         ]);
 
         /** @var User $user */
@@ -60,6 +62,7 @@ class CreatePostTool extends WorkspaceTool
             $validated['destination'],
             $segments,
             $validated['mentions'] ?? [],
+            data: DraftData::fromArray($validated),
         );
 
         return Response::text(json_encode(PostView::make($post->fresh(['targets.account', 'media'])), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
@@ -77,6 +80,7 @@ class CreatePostTool extends WorkspaceTool
                 'kind' => $schema->string()->enum(['all', 'set', 'account'])->required(),
                 'id' => $schema->string()->description('Account set id (kind=set) or connected account id (kind=account).'),
             ])->description('Where to post.')->required(),
+            'first_comment' => $schema->string()->description('Comment posted under the post once published (LinkedIn, Facebook and Instagram only; links are not clickable on Instagram).'),
         ];
     }
 }

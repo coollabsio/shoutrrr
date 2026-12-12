@@ -173,6 +173,7 @@ export type PostView = {
     scheduled_at: string | null;
     auto_repost: boolean | null;
     skip_sync?: boolean;
+    first_comment?: string | null;
     destination: { kind: string; id: string | null; ids?: string[] };
     targets: TargetView[];
     media: MediaView[];
