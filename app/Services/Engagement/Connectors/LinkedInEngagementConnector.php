@@ -187,7 +187,7 @@ class LinkedInEngagementConnector implements EngagementConnector
         $actor = $account->linkedInAuthorUrn();
 
         try {
-            $response = $this->socialAction('delete', '/'.rawurlencode($reply->remote_reply_id).'/likes/'.rawurlencode($actor), [], $credentials);
+            $response = $this->socialAction('delete', '/'.rawurlencode($reply->remote_reply_id).'/likes/'.rawurlencode($actor).'?actor='.rawurlencode($actor), [], $credentials);
         } catch (ConnectionException $e) {
             return ReplyActionResult::failed(ConnectionFailure::report($e));
         }
