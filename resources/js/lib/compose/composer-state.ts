@@ -1211,6 +1211,7 @@ export const PERSISTED_FIELDS = [
     'placements',
     'placementsByAccount',
     'autoRepost',
+    'firstComment',
     'skipSync',
     'taggedByAccount',
 ] as const satisfies readonly (keyof ComposerState)[];
