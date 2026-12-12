@@ -135,6 +135,12 @@ class PostMedia extends Model
         return FileStorage::url($path, $disk);
     }
 
+    public function isLocked(): bool
+    {
+        return $this->direct_message_id !== null
+            || ($this->post !== null && ! $this->post->status->isEditable());
+    }
+
     /**
      * `edit_url` / `source_edit_url` are same-origin proxy URLs the canvas
      * editors fetch instead of the display URLs, whose storage origin may omit
@@ -142,12 +148,6 @@ class PostMedia extends Model
      *
      * @return array{id: string, url: string, mime: string, kind: string, duration_seconds: int|null, alt_text: string|null, position: int, edit_settings: array<string, mixed>|null, source_url: string|null, edit_url: string, source_edit_url: string|null}
      */
-    public function isLocked(): bool
-    {
-        return $this->direct_message_id !== null
-            || ($this->post !== null && ! $this->post->status->isEditable());
-    }
-
     public function toView(): array
     {
         return [

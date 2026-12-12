@@ -1,12 +1,12 @@
 <?php
 
-use App\Mcp\Tools\UpdatePostTool;
 use App\Enums\PostStatus;
 use App\Mcp\Servers\ShoutrrrServer;
 use App\Mcp\Tools\AddPostMediaTool;
 use App\Mcp\Tools\GetMediaUploadUrlTool;
 use App\Mcp\Tools\RemovePostMediaTool;
 use App\Mcp\Tools\UpdateMediaTool;
+use App\Mcp\Tools\UpdatePostTool;
 use App\Models\Post;
 use App\Models\PostMedia;
 use App\Models\User;
