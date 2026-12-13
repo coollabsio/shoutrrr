@@ -81,6 +81,19 @@ test('fetchPost reads a video without the shares field it does not have', functi
     'ordinary video, never shared' => [['total_video_views' => 12], 12, 0],
 ]);
 
+test('fetchPost keeps a video share count when its insights call fails', function () {
+    Http::fake([
+        'graph.facebook.com/*/video_insights*' => Http::response([], 500),
+        'graph.facebook.com/*shares*' => Http::response(['error' => ['message' => '(#100) Tried accessing nonexisting field (shares)']], 400),
+        'graph.facebook.com/*' => Http::response(['likes' => ['summary' => ['total_count' => 4]]]),
+    ]);
+
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Facebook]);
+    $target = PostTarget::factory()->create(['platform' => Platform::Facebook, 'remote_id' => '999', 'reposts' => 5]);
+
+    expect($this->connector->fetchPost($account, $target, ['access_token' => 't'])->reposts)->toBe(5);
+});
+
 test('another 400 on counts is still a failure', function () {
     Http::fake(['graph.facebook.com/*' => Http::response(['error' => ['message' => '(#100) Invalid parameter']], 400)]);
 
