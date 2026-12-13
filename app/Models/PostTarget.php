@@ -103,11 +103,6 @@ class PostTarget extends Model
 
     public const array COUNTS = ['likes', 'comments', 'reposts', 'shares', 'saves'];
 
-    public function takesFirstComment(): bool
-    {
-        return $this->format !== PostFormat::Story && $this->platform->supportsFirstComment();
-    }
-
     public function engagement(): int
     {
         return array_sum(array_map(fn (string $count): int => (int) $this->getAttribute($count), self::COUNTS));
