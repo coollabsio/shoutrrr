@@ -486,4 +486,3 @@ describe('first comment length', () => {
         expect(check(false)).toEqual([]);
     });
 });
-
