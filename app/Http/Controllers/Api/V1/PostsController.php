@@ -81,6 +81,7 @@ class PostsController extends Controller
             'targets.*.format' => ['nullable', Rule::enum(PostFormat::class)],
             ...XTaggedUsers::rules(),
             'auto_repost' => ['sometimes', 'nullable', 'boolean'],
+            'first_comment' => ['sometimes', 'nullable', 'string', 'max:1250'],
         ]);
 
         $this->ensureTargetOptionsSupported($validated['targets'] ?? []);
@@ -137,6 +138,7 @@ class PostsController extends Controller
             'media_ids' => ['array'],
             'media_ids.*' => ['string'],
             'auto_repost' => ['sometimes', 'nullable', 'boolean'],
+            'first_comment' => ['sometimes', 'nullable', 'string', 'max:1250'],
             'expected_updated_at' => ['nullable', 'string'],
         ]);
 

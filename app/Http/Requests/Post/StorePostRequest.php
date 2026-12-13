@@ -45,6 +45,7 @@ class StorePostRequest extends FormRequest
             'targets.*.format' => ['nullable', Rule::enum(PostFormat::class)],
             'auto_repost' => ['sometimes', 'nullable', 'boolean'],
             'skip_sync' => ['sometimes', 'boolean'],
+            'first_comment' => ['sometimes', 'nullable', 'string', 'max:1250'],
             'segment_breaks' => ['array'],
             'segment_breaks.*' => ['string'],
             'placements' => ['array'],

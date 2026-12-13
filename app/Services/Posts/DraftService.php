@@ -50,6 +50,7 @@ class DraftService
                 'mentions' => $this->normalizeMentions($mentions),
                 'status' => PostStatus::Draft->value,
                 'auto_repost' => $autoRepost,
+                'first_comment' => $data?->firstComment,
                 'skip_sync' => $data instanceof DraftData ? $data->skipSync : false,
             ]);
 
@@ -414,6 +415,9 @@ class DraftService
             }
             if ($data->skipSyncProvided) {
                 $attributes['skip_sync'] = $data->skipSync;
+            }
+            if ($data->firstCommentProvided) {
+                $attributes['first_comment'] = $data->firstComment;
             }
 
             $post->forceFill($attributes)->save();

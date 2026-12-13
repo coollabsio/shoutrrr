@@ -9,6 +9,7 @@ import {
     composerHasContent,
     type ComposerState,
     flattenPlacements,
+    PERSISTED_FIELDS,
 } from '@/lib/compose/composer-state';
 import type { PostView } from '@/types/compose';
 
@@ -75,6 +76,7 @@ export function useAutosave({
             mentions: sent.mentions,
             destination: sent.destination,
             auto_repost: sent.autoRepost,
+            first_comment: sent.firstComment,
             // Persist the thread structure and per-segment placements on the
             // very first save too, so a reload before the next autosave PUT
             // sees a consistent post (stale break ids would otherwise degrade
@@ -263,20 +265,7 @@ export function useAutosave({
             }
         };
         // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [
-        state.saveState,
-        state.segments,
-        state.mentions,
-        state.destination,
-        state.overrideByAccount,
-        state.autoSplitByAccount,
-        state.formatByAccount,
-        state.media,
-        state.autoRepost,
-        state.placements,
-        state.placementsByAccount,
-        state.segmentBreaks,
-    ]);
+    }, [state.saveState, ...PERSISTED_FIELDS.map((field) => state[field])]);
 
     // Keep the version ref in step with externally-driven baseline changes
     // (initial hydrate, conflict resolution) that don't flow through a save here.
