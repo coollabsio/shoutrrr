@@ -46,6 +46,7 @@ const LAYOUT: Record<PlatformName, Slot[]> = {
         { key: 'likes', label: 'likes' },
         { key: 'comments', label: 'comments' },
         { key: 'reposts', label: 'shares' },
+        { key: 'views', label: 'views' },
     ],
     instagram: [
         { key: 'likes', label: 'likes' },

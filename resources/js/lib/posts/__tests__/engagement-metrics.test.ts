@@ -34,6 +34,14 @@ describe('engagementItems', () => {
         ]);
     });
 
+    it('shows the views of a Facebook video', () => {
+        expect(engagementItems('facebook', stat).at(-1)).toEqual({
+            key: 'views',
+            label: 'views',
+            value: 12_400,
+        });
+    });
+
     it('labels LinkedIn impressions and leads with likes', () => {
         const items = engagementItems('linkedin', stat);
 

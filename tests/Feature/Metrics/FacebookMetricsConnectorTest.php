@@ -57,6 +57,53 @@ test('fetchPost returns ok with null impressions when insights call fails', func
     expect($r->impressions)->toBeNull();
 });
 
+test('fetchPost reads a video without the shares field it does not have', function (array $insights, int $views, int $shares) {
+    Http::fake([
+        'graph.facebook.com/*/video_insights*' => Http::response(['data' => collect($insights)
+            ->map(fn (mixed $value, string $name): array => ['name' => $name, 'values' => [['value' => $value]]])
+            ->values()->all()]),
+        'graph.facebook.com/*shares*' => Http::response(['error' => ['message' => '(#100) Tried accessing nonexisting field (shares)']], 400),
+        'graph.facebook.com/*' => Http::response([
+            'likes' => ['summary' => ['total_count' => 4]],
+            'comments' => ['summary' => ['total_count' => 1]],
+        ]),
+    ]);
+
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Facebook]);
+    $target = PostTarget::factory()->create(['platform' => Platform::Facebook, 'remote_id' => '999']);
+
+    $r = $this->connector->fetchPost($account, $target, ['access_token' => 't']);
+
+    expect($r->isOk())->toBeTrue();
+    expect([$r->likes, $r->comments, $r->reposts, $r->impressions])->toBe([4, 1, $shares, $views]);
+})->with([
+    'reel' => [['fb_reels_total_plays' => 30, 'post_video_social_actions' => ['SHARE' => 2]], 30, 2],
+    'ordinary video, never shared' => [['total_video_views' => 12], 12, 0],
+]);
+
+test('fetchPost keeps a video share count when its insights call fails', function () {
+    Http::fake([
+        'graph.facebook.com/*/video_insights*' => Http::response([], 500),
+        'graph.facebook.com/*shares*' => Http::response(['error' => ['message' => '(#100) Tried accessing nonexisting field (shares)']], 400),
+        'graph.facebook.com/*' => Http::response(['likes' => ['summary' => ['total_count' => 4]]]),
+    ]);
+
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Facebook]);
+    $target = PostTarget::factory()->create(['platform' => Platform::Facebook, 'remote_id' => '999', 'reposts' => 5]);
+
+    expect($this->connector->fetchPost($account, $target, ['access_token' => 't'])->reposts)->toBe(5);
+});
+
+test('another 400 on counts is still a failure', function () {
+    Http::fake(['graph.facebook.com/*' => Http::response(['error' => ['message' => '(#100) Invalid parameter']], 400)]);
+
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Facebook]);
+    $target = PostTarget::factory()->create(['platform' => Platform::Facebook, 'remote_id' => '123_456']);
+
+    expect($this->connector->fetchPost($account, $target, ['access_token' => 't'])->status)
+        ->toBe(MetricsStatus::Failed);
+});
+
 test('429 on counts maps to rate limited', function () {
     Http::fake(['graph.facebook.com/*' => Http::response([], 429)]);
 
