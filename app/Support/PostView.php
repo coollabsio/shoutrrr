@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use App\Enums\PostFormat;
 use App\Models\ConnectedAccount;
 use App\Models\Post;
 use App\Models\PostMedia;
@@ -64,6 +65,9 @@ final class PostView
                     'error_message' => $target->error_message,
                     'attempts' => $target->attempts,
                     'remote_id' => $target->remote_id,
+                    'first_comment' => $target->format !== PostFormat::Story && $target->platform->supportsFirstComment()
+                        ? $post->first_comment
+                        : null,
                     'issues' => $splitter->validateSections(
                         $target->sections,
                         $target->platform,

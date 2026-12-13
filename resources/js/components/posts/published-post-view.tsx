@@ -335,6 +335,21 @@ function PublishedCard({
                     );
                 })}
 
+                {target.first_comment && (
+                    <div className="mt-3 rounded-lg bg-muted/30 px-3 py-2">
+                        <p className="text-[12px] font-medium text-muted-foreground">
+                            First comment
+                        </p>
+                        <p className="text-[13px] leading-5 wrap-anywhere whitespace-pre-wrap text-foreground">
+                            <LinkedText
+                                text={target.first_comment}
+                                platform={target.platform}
+                                discordLabels={discordLabels}
+                            />
+                        </p>
+                    </div>
+                )}
+
                 {metricsBar(target, stat, showMetrics, loading)}
             </div>
         </article>
