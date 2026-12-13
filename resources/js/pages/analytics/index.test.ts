@@ -82,3 +82,18 @@ describe('analytics range switching', () => {
         expect(source).toContain('only={RANGE_RELOAD_PROPS}');
     });
 });
+
+describe('accounts without follower counts', () => {
+    it('says so instead of promising a later sync', () => {
+        expect(source).toContain("a.status === 'unsupported'");
+        expect(
+            readFileSync(
+                resolve(
+                    import.meta.dirname,
+                    '../../components/analytics/follower-chart.tsx',
+                ),
+                'utf8',
+            ),
+        ).toContain('Follower counts aren’t available for this account.');
+    });
+});
