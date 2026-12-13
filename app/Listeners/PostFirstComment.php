@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Listeners;
 
-use App\Enums\PostFormat;
 use App\Enums\PostTargetStatus;
 use App\Events\PostTargetPublished;
 use App\Models\PostTargetReply;
@@ -37,8 +36,7 @@ class PostFirstComment implements ShouldQueue
         if ($comment === ''
             || $target->status !== PostTargetStatus::Published
             || $target->remote_id === null
-            || $target->format === PostFormat::Story
-            || ! $target->platform->supportsFirstComment()) {
+            || ! $target->takesFirstComment()) {
             return;
         }
 
