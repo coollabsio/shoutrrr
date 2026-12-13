@@ -66,6 +66,7 @@ final class DraftData
          * {@see $segmentBreaksProvided}.
          */
         public readonly bool $mediaIdsProvided = false,
+        public readonly bool $mentionsProvided = false,
     ) {}
 
     /**
@@ -116,6 +117,7 @@ final class DraftData
             segmentBreaksProvided: array_key_exists('segment_breaks', $payload),
             placementsProvided: array_key_exists('placements', $payload),
             mediaIdsProvided: array_key_exists('media_ids', $payload),
+            mentionsProvided: array_key_exists('mentions', $payload),
         );
     }
 
