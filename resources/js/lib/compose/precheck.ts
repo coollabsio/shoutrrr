@@ -15,6 +15,7 @@ export type BlockReason =
     | 'empty'
     | 'media_required'
     | 'link_blocked'
+    | 'first_comment_too_long'
     | 'section_too_long'
     | 'too_many_sections'
     | 'too_many_media'
@@ -41,6 +42,7 @@ type PrecheckAccountInput = {
     hasVideo: boolean;
     format: PostFormat;
     limits: PlatformLimits;
+    firstComment?: string;
 };
 
 function byteLength(text: string): number {
@@ -70,6 +72,7 @@ export function precheckAccount({
     hasVideo,
     format,
     limits,
+    firstComment = '',
 }: PrecheckAccountInput): BlockReason[] {
     const reasons: BlockReason[] = [];
     const clean = segments
@@ -100,6 +103,15 @@ export function precheckAccount({
     });
     if (overLength) {
         reasons.push('section_too_long');
+    }
+
+    if (
+        limits.supportsFirstComment &&
+        format !== 'story' &&
+        limit > 0 &&
+        measure(firstComment.trim(), account.platform) > limit
+    ) {
+        reasons.push('first_comment_too_long');
     }
 
     if (account.block_links && clean.some(hasLink)) {
@@ -137,6 +149,7 @@ type PrecheckDestinationsInput = {
     media: MediaView[];
     limits: PlatformLimits[];
     formatByAccount: Record<string, PostFormat>;
+    firstComment?: string;
 };
 
 /**
@@ -159,6 +172,7 @@ export function precheckDestinations({
     media,
     limits,
     formatByAccount,
+    firstComment,
 }: PrecheckDestinationsInput): AccountBlock[] {
     const blocks: AccountBlock[] = [];
     const mediaCount = media.length;
@@ -181,6 +195,7 @@ export function precheckDestinations({
             hasVideo,
             format: formatByAccount[account.id] ?? 'feed',
             limits: platformLimits,
+            firstComment,
         });
         if (reasons.length > 0) {
             blocks.push({
@@ -208,6 +223,8 @@ export function describeReason(
             return 'links are blocked for this account — remove the link';
         case 'media_required':
             return `${label} needs at least one image or video`;
+        case 'first_comment_too_long':
+            return `the first comment is over ${label}'s ${limits.maxLength.toLocaleString()}-character limit`;
         case 'section_too_long': {
             const base = `over ${label}'s ${limits.maxLength.toLocaleString()}-character limit`;
 

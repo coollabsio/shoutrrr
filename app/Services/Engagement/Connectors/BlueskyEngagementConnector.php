@@ -14,6 +14,7 @@ use App\Models\ConnectedAccount;
 use App\Models\PostMedia;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
+use App\Services\Atproto\BuildsRichTextFacets;
 use App\Services\Atproto\DPoP;
 use App\Services\Engagement\Contracts\EngagementConnector;
 use App\Services\Usage\Concerns\TracksUsage;
@@ -31,7 +32,7 @@ use Illuminate\Support\Facades\Storage;
 
 class BlueskyEngagementConnector implements EngagementConnector
 {
-    use TracksUsage;
+    use BuildsRichTextFacets, TracksUsage;
 
     private const string APPVIEW = 'https://public.api.bsky.app';
 
@@ -204,6 +205,11 @@ class BlueskyEngagementConnector implements EngagementConnector
                 'reply' => ['root' => $root, 'parent' => $parentRef],
                 'langs' => ['en'],
             ];
+
+            $facets = $this->richTextFacets($text);
+            if ($facets !== []) {
+                $record['facets'] = $facets;
+            }
 
             if ($embed !== null) {
                 $record['embed'] = $embed;
@@ -403,12 +409,13 @@ class BlueskyEngagementConnector implements EngagementConnector
     /**
      * The thread root strong-ref: read the parent record's stored `reply.root`;
      * if the parent is itself the original post (no reply field), it IS the root.
+     * A parent we published ourselves arrives without a CID, so it is taken here.
      *
      * @param  array{uri: string, cid: string}  $parentRef
      * @param  array{dpop_private_jwk?: array{kty: string, crv: string, x: string, y: string, d: string}, dpop_nonce?: string|null}  $session
      * @return array{uri: string, cid: string}
      */
-    private function resolveRoot(string $pds, string $jwt, string $did, PostTargetReply $parent, array $parentRef, array $session): array
+    private function resolveRoot(string $pds, string $jwt, string $did, PostTargetReply $parent, array &$parentRef, array $session): array
     {
         // The parent reply lives in the parent author's repo, whose DID is embedded in
         // the at-uri (at://<did>/<collection>/<rkey>), not the posting user's repo.
@@ -421,6 +428,10 @@ class BlueskyEngagementConnector implements EngagementConnector
             'collection' => 'app.bsky.feed.post',
             'rkey' => $rkey,
         ]);
+
+        if ($parentRef['cid'] === '') {
+            $parentRef['cid'] = (string) $response->json('cid');
+        }
 
         $root = $response->json('value.reply.root');
 

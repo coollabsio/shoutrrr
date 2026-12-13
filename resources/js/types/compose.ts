@@ -76,6 +76,7 @@ export type PlatformLimits = {
     maxMediaBytes: number;
     allowedMime: string[];
     threadMax: number | null;
+    supportsFirstComment: boolean;
     maxImageDimensions: { width: number; height: number };
     allowedVideoMime: string[];
     maxVideoBytes: number;

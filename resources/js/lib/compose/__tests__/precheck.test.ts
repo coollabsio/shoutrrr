@@ -18,6 +18,7 @@ function limitsFor(
         maxMediaBytes: 1_000_000,
         allowedMime: [],
         threadMax: null,
+        supportsFirstComment: false,
         maxImageDimensions: { width: 1, height: 1 },
         allowedVideoMime: [],
         maxVideoBytes: 1,
@@ -465,3 +466,24 @@ describe('block links', () => {
         ).toEqual([]);
     });
 });
+
+describe('first comment length', () => {
+    const check = (supportsFirstComment: boolean) =>
+        precheckAccount({
+            account: accountFor({ platform: 'bluesky' }),
+            segments: ['hello'],
+            autoSplit: true,
+            mentions: [],
+            mediaCount: 0,
+            hasVideo: false,
+            format: 'feed',
+            limits: limitsFor({ platform: 'bluesky', supportsFirstComment }),
+            firstComment: 'a'.repeat(301),
+        });
+
+    it('blocks only where a first comment is posted', () => {
+        expect(check(true)).toEqual(['first_comment_too_long']);
+        expect(check(false)).toEqual([]);
+    });
+});
+

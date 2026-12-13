@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Enums\Platform;
 use App\Dto\Post\DraftData;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
@@ -81,7 +82,7 @@ class CreatePostTool extends WorkspaceTool
                 'kind' => $schema->string()->enum(['all', 'set', 'account'])->required(),
                 'id' => $schema->string()->description('Account set id (kind=set) or connected account id (kind=account).'),
             ])->description('Where to post.')->required(),
-            'first_comment' => $schema->string()->description('Comment posted under the post once published (LinkedIn, Facebook and Instagram only; links are not clickable on Instagram).'),
+            'first_comment' => $schema->string()->description('Comment posted under the post once published ('.Platform::firstCommentLabels().' only; links are not clickable on Instagram; Bluesky takes 300 characters, Threads 500).'),
         ];
     }
 }

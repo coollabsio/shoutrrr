@@ -55,6 +55,19 @@ test('the first comment is posted under the published post', function () {
     expect($target->fresh()->error_message)->toBeNull();
 });
 
+test('the first comment is a reply on the text networks', function (Platform $platform, string $endpoint) {
+    Http::fake(['*' => Http::response(['id' => 'comment-1', 'uri' => 'at://reply', 'cid' => 'cid-reply', 'value' => []])]);
+    $target = publishedTarget($platform, 'see example.com');
+
+    app(PostFirstComment::class)->handle(new PostTargetPublished($target));
+
+    Http::assertSent(fn ($req) => str_contains($req->url(), $endpoint));
+    expect($target->fresh()->error_message)->toBeNull();
+})->with([
+    'Bluesky' => [Platform::Bluesky, 'com.atproto.repo.createRecord'],
+    'Threads' => [Platform::Threads, 'threads_publish'],
+]);
+
 test('a failed first comment warns and leaves the target published', function () {
     Http::fake(['*' => Http::response(['error' => ['message' => 'nope']], 403)]);
     $target = publishedTarget(Platform::Facebook, 'see example.com');

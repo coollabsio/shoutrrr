@@ -21,6 +21,7 @@ function limits(
         maxMediaBytes: 0,
         allowedMime: [],
         threadMax: null,
+        supportsFirstComment: false,
         maxImageDimensions: { width: 0, height: 0 },
         allowedVideoMime: ['video/mp4'],
         maxVideoBytes: 100_000_000,

@@ -553,3 +553,20 @@ test('blockingTargets flags tagged people on an X target without a photo', funct
 
     expect(app(PublishPrecheck::class)->blockingTargets($post->fresh(['targets.account', 'media'])))->toBe([]);
 });
+
+test('blockingTargets flags a first comment over the network limit', function (Platform $platform, array $expected) {
+    $post = Post::factory()->create(['first_comment' => str_repeat('a', 301)]);
+    PostTarget::factory()->for($post)->create([
+        'connected_account_id' => ConnectedAccount::factory()->create(['platform' => $platform])->id,
+        'platform' => $platform->value,
+        'sections' => ['hello'],
+    ]);
+
+    $blocked = app(PublishPrecheck::class)->blockingTargets($post->fresh(['targets.account', 'media']));
+
+    expect($blocked[0]['issues'] ?? [])->toBe($expected);
+})->with([
+    'over Bluesky 300' => [Platform::Bluesky, ['first_comment_too_long']],
+    'under Threads 500' => [Platform::Threads, []],
+    'X takes no first comment' => [Platform::X, []],
+]);

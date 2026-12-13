@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Enums;
 
+use Illuminate\Support\Arr;
 use App\Support\InstanceSettings;
 
 enum Platform: string
@@ -18,7 +19,16 @@ enum Platform: string
 
     public function supportsFirstComment(): bool
     {
-        return in_array($this, [self::LinkedIn, self::Facebook, self::Instagram], true);
+        return in_array($this, [self::Bluesky, self::LinkedIn, self::Facebook, self::Instagram, self::Threads], true);
+    }
+
+    /** The networks that take a first comment, as a phrase for help text. */
+    public static function firstCommentLabels(): string
+    {
+        return Arr::join(array_map(
+            fn (self $platform): string => $platform->label(),
+            array_values(array_filter(self::cases(), fn (self $platform): bool => $platform->supportsFirstComment())),
+        ), ', ', ' and ');
     }
 
     public function label(): string
@@ -559,6 +569,7 @@ enum Platform: string
         return [
             'platform' => $this->value,
             'maxLength' => $this->maxLength(),
+            'supportsFirstComment' => $this->supportsFirstComment(),
             'maxBytes' => $this->maxBytes(),
             'maxMedia' => $this->maxMedia(),
             'requiresMedia' => $this->requiresMedia(),

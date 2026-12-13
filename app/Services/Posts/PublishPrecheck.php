@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Posts;
 
 use App\Enums\Platform;
+use App\Enums\PostFormat;
 use App\Models\Post;
 use App\Models\PostMedia;
 use App\Models\PostMediaPlacement;
@@ -46,7 +47,7 @@ class PublishPrecheck
         foreach ($post->targets as $target) {
             /** @var PostTarget $target */
             $issues = $this->hasContent($target, $mediaCount)
-                ? $this->targetIssues($target, $media)
+                ? $this->targetIssues($target, $media, trim((string) $post->first_comment))
                 : ['empty'];
 
             if ($issues === []) {
@@ -78,6 +79,7 @@ class PublishPrecheck
         $messages = array_map(static fn (string $issue): string => match ($issue) {
             'empty' => 'Add text or media before publishing.',
             'link_blocked' => Links::BLOCKED_MESSAGE,
+            'first_comment_too_long' => "The first comment is over {$label}'s length limit.",
             'media_required' => "{$label} needs at least one image or video.",
             'section_too_long' => "A section is over {$label}'s length limit.",
             'too_many_sections' => "Too many thread sections for {$label}.",
@@ -111,7 +113,7 @@ class PublishPrecheck
      * @param  Collection<int, PostMedia>  $media
      * @return list<string>
      */
-    private function targetIssues(PostTarget $target, Collection $media): array
+    private function targetIssues(PostTarget $target, Collection $media, string $firstComment): array
     {
         $platform = $target->platform;
 
@@ -121,6 +123,13 @@ class PublishPrecheck
             0,
             $target->account?->maxTextLength(),
         );
+
+        if ($firstComment !== ''
+            && $platform->supportsFirstComment()
+            && $target->format !== PostFormat::Story
+            && in_array('section_too_long', $this->splitter->validateSections([$firstComment], $platform, 0, $target->account?->maxTextLength()), true)) {
+            $issues[] = 'first_comment_too_long';
+        }
 
         if ($target->hasBlockedLink()) {
             $issues[] = 'link_blocked';
