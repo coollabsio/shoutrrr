@@ -423,7 +423,6 @@ function SummaryStrip({
               ? 'bg-amber-500'
               : 'bg-muted-foreground';
 
-    // Only the counts that at least one of this post's networks provides.
     const slots = post.targets
         .filter((target) => target.status === 'published')
         .flatMap((target) => {

@@ -30,7 +30,9 @@ export type PostStatTarget = {
 export type PostStatsPayload = {
     supported: boolean;
     captured_at: string | null;
-    totals: { likes: number; comments: number;
+    totals: {
+        likes: number;
+        comments: number;
         reposts: number;
         shares: number;
         saves: number;

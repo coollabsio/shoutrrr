@@ -30,6 +30,9 @@ return new class extends Migration
         }
     }
 
+    /**
+     * @param  literal-string  $from
+     */
     private function moveFacebook(string $from, string $to): void
     {
         $facebook = DB::table('post_targets')->where('platform', 'facebook');

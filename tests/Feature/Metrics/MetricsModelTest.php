@@ -1,7 +1,7 @@
 <?php
 
-use App\Enums\Platform;
 use App\Enums\MetricsStatus;
+use App\Enums\Platform;
 use App\Models\AccountMetric;
 use App\Models\ConnectedAccount;
 use App\Models\PostTarget;

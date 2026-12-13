@@ -50,14 +50,14 @@ final class MetricsPresenter
                 'display_name' => $target->account?->display_name,
                 'avatar_url' => $target->account?->avatar_url,
                 'status' => $target->metrics_status?->value,
-                ...$this->counts($target),
+                ...self::counts($target),
                 'impressions' => $target->impressions,
                 'captured_at' => $target->metrics_captured_at?->toIso8601String(),
                 'series' => $target->metrics
                     ->sortBy('captured_at')
                     ->map(fn (PostTargetMetric $m): array => [
                         'at' => $m->captured_at->toIso8601String(),
-                        ...$this->counts($m),
+                        ...self::counts($m),
                         'impressions' => $m->impressions,
                     ])->values()->all(),
             ];
@@ -71,15 +71,15 @@ final class MetricsPresenter
         ];
     }
 
-    /** @return array<string, int> */
-    private function counts(PostTarget|PostTargetMetric $row): array
+    /** @return array{likes: int, comments: int, reposts: int, shares: int, saves: int} */
+    private static function counts(PostTarget|PostTargetMetric $row): array
     {
-        $counts = [];
-
-        foreach (PostTarget::COUNTS as $count) {
-            $counts[$count] = (int) $row->{$count};
-        }
-
-        return $counts;
+        return [
+            'likes' => (int) $row->likes,
+            'comments' => (int) $row->comments,
+            'reposts' => (int) $row->reposts,
+            'shares' => (int) $row->shares,
+            'saves' => (int) $row->saves,
+        ];
     }
 }

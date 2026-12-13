@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Services\Posts;
 
 use App\Enums\Platform;
-use App\Enums\PostFormat;
 use App\Models\Post;
 use App\Models\PostMedia;
 use App\Models\PostMediaPlacement;
@@ -125,8 +124,7 @@ class PublishPrecheck
         );
 
         if ($firstComment !== ''
-            && $platform->supportsFirstComment()
-            && $target->format !== PostFormat::Story
+            && $target->takesFirstComment()
             && in_array('section_too_long', $this->splitter->validateSections([$firstComment], $platform, 0, $target->account?->maxTextLength()), true)) {
             $issues[] = 'first_comment_too_long';
         }

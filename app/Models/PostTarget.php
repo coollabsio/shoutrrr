@@ -96,6 +96,11 @@ class PostTarget extends Model
     /** @use HasFactory<PostTargetFactory> */
     use HasFactory, HasUuids;
 
+    public function takesFirstComment(): bool
+    {
+        return $this->format !== PostFormat::Story && $this->platform->supportsFirstComment();
+    }
+
     public const array COUNTS = ['likes', 'comments', 'reposts', 'shares', 'saves'];
 
     public function takesFirstComment(): bool
