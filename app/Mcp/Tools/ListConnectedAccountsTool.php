@@ -32,6 +32,7 @@ class ListConnectedAccountsTool extends WorkspaceTool
                 'display_name' => $account->display_name,
                 'status' => $account->status->value,
                 'status_label' => $account->status->label(),
+                'block_links' => (bool) $account->block_links,
                 'token_expires_at' => $account->token_expires_at?->toIso8601String(),
             ]);
 

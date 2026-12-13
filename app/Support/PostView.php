@@ -64,6 +64,7 @@ final class PostView
                     'error_message' => $target->error_message,
                     'attempts' => $target->attempts,
                     'remote_id' => $target->remote_id,
+                    'warning' => $target->hasBlockedLink() ? Links::BLOCKED_MESSAGE : null,
                     'issues' => $splitter->validateSections(
                         $target->sections,
                         $target->platform,

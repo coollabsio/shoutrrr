@@ -522,3 +522,18 @@ test('blockingTargets allows a GIF mixed with an image on LinkedIn', function ()
 
     expect($blocked)->toBe([]);
 });
+
+test('blockingTargets flags a link only when the account blocks links', function (bool $blocks) {
+    $post = Post::factory()->create();
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::X]);
+    $account->forceFill(['block_links' => $blocks])->save();
+    PostTarget::factory()->for($post)->create([
+        'connected_account_id' => $account->id,
+        'platform' => Platform::X->value,
+        'sections' => ['read example.com'],
+    ]);
+
+    $blocked = app(PublishPrecheck::class)->blockingTargets($post->fresh(['targets.account', 'media']));
+
+    expect($blocked[0]['issues'] ?? [])->toBe($blocks ? ['link_blocked'] : []);
+})->with([true, false]);

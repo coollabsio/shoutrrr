@@ -33,6 +33,10 @@ class QueuePostTool extends WorkspaceTool
             return Response::error('No post with that id exists in this workspace.');
         }
 
+        if ($blocked = $this->refuseBlockedLinks($post)) {
+            return $blocked;
+        }
+
         $workspace = Workspace::query()->whereKey($workspaceId)->firstOrFail();
         $slot = $resolver->resolve($workspace);
 

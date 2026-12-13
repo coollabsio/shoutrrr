@@ -57,6 +57,7 @@ export type Account = {
     x_premium: boolean;
     /** Account-level Auto-boost opt-in; per-post boost is a no-op without it. */
     auto_repost_enabled?: boolean;
+    block_links?: boolean;
 };
 
 export type AccountSet = {
