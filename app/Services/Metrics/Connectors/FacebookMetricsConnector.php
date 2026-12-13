@@ -38,14 +38,15 @@ class FacebookMetricsConnector implements MetricsConnector
         $token = (string) ($credentials['access_token'] ?? '');
 
         try {
-            $response = $this->http
-                ->timeout(10)
-                ->connectTimeout(5)
-                ->acceptJson()
-                ->get($this->baseUrl().'/'.$postId, [
-                    'fields' => 'likes.summary(true),comments.summary(true),shares',
-                    'access_token' => $token,
-                ]);
+            $response = $this->fetchCounts($postId, 'likes.summary(true),comments.summary(true),shares', $token);
+
+            // Videos and reels have no `shares` field, and asking for it fails the whole request.
+            $isVideo = $response->status() === 400
+                && str_contains((string) $response->json('error.message'), 'nonexisting field (shares)');
+
+            if ($isVideo) {
+                $response = $this->fetchCounts($postId, 'likes.summary(true),comments.summary(true)', $token);
+            }
         } catch (ConnectionException $e) {
             return PostMetricsResult::failed($e->getMessage());
         }
@@ -63,35 +64,54 @@ class FacebookMetricsConnector implements MetricsConnector
         $comments = (int) $response->json('comments.summary.total_count', 0);
         $shares = (int) $response->json('shares.count', 0);
 
-        $impressions = $this->fetchImpressions($account, $postId, $token);
+        if ($isVideo) {
+            $insights = $this->fetchInsights($account, $postId.'/video_insights', [], $token);
+            $shares = (int) ($insights['post_video_social_actions']['SHARE'] ?? 0);
+            $impressions = $insights['fb_reels_total_plays'] ?? $insights['total_video_views'] ?? null;
+        } else {
+            $insights = $this->fetchInsights($account, $postId.'/insights', ['metric' => 'post_impressions'], $token);
+            $impressions = $insights['post_impressions'] ?? null;
+        }
+
+        $impressions = is_numeric($impressions) ? (int) $impressions : null;
 
         return PostMetricsResult::ok($likes, $comments, $shares, $impressions, $response->json());
     }
 
-    private function fetchImpressions(ConnectedAccount $account, string $postId, string $token): ?int
+    private function fetchCounts(string $postId, string $fields, string $token): Response
+    {
+        return $this->http
+            ->timeout(10)
+            ->connectTimeout(5)
+            ->acceptJson()
+            ->get($this->baseUrl().'/'.$postId, ['fields' => $fields, 'access_token' => $token]);
+    }
+
+    /**
+     * @param  array<string, string>  $query
+     * @return array<string, mixed> first value of each metric, by name; empty when unavailable
+     */
+    private function fetchInsights(ConnectedAccount $account, string $path, array $query, string $token): array
     {
         try {
             $response = $this->http
                 ->timeout(10)
                 ->connectTimeout(5)
                 ->acceptJson()
-                ->get($this->baseUrl().'/'.$postId.'/insights', [
-                    'metric' => 'post_impressions',
-                    'access_token' => $token,
-                ]);
+                ->get($this->baseUrl().'/'.$path, [...$query, 'access_token' => $token]);
         } catch (ConnectionException) {
-            return null;
+            return [];
         }
 
         $this->meter(UsageCategory::ExternalApi, UsageOperation::METRICS_FETCH_POST, $account, $response);
 
         if ($response->failed()) {
-            return null;
+            return [];
         }
 
-        $value = $response->json('data.0.values.0.value');
-
-        return is_numeric($value) ? (int) $value : null;
+        return collect((array) $response->json('data', []))
+            ->mapWithKeys(fn (array $metric): array => [(string) ($metric['name'] ?? '') => $metric['values'][0]['value'] ?? null])
+            ->all();
     }
 
     public function fetchAccount(ConnectedAccount $account, array $credentials): AccountMetricsResult
