@@ -97,7 +97,7 @@ class SecurityHeaders
             "frame-ancestors 'none'",
             "base-uri 'self'",
             // Chrome applies form-action to Passport's post-consent redirect.
-            "form-action 'self' https: http://localhost:8787",
+            "form-action 'self' https: http://localhost:* http://127.0.0.1:*",
             "object-src 'none'",
         ];
 
