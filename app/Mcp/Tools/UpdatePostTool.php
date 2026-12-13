@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
-use App\Enums\Platform;
 use App\Dto\Post\DraftData;
+use App\Enums\Platform;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
 use App\Services\Posts\DraftService;
@@ -98,7 +98,7 @@ class UpdatePostTool extends WorkspaceTool
             ]))->description('Per-account settings. Accounts you leave out keep their current settings.'),
             'media_ids' => $schema->array()->items($schema->string())->description('Ordered media ids to attach (from add-post-media-tool).'),
             'auto_repost' => $schema->boolean()->description('Per-post auto-boost override: true always reshares, false never does, omit to leave the current setting unchanged (null = each account\'s automatic performance gate).'),
-            'first_comment' => $schema->string()->description('Comment posted under the post once published ('.Platform::firstCommentLabels().' only; links are not clickable on Instagram; Bluesky takes 300 characters, Threads 500). Omit to leave unchanged, send null to remove.'),
+            'first_comment' => $schema->string()->description('Comment posted under the post once published ('.Platform::firstCommentLabels().' only; links are not clickable on Instagram; Bluesky takes '.Platform::Bluesky->maxLength().' characters, Threads '.Platform::Threads->maxLength().'). Omit to leave unchanged, send null to remove.'),
             'expected_updated_at' => $schema->string()->description('The post updated_at you last saw, for conflict detection.'),
         ];
     }

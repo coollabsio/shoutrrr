@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Atproto;
 
+use App\Support\ConnectionFailure;
 use App\Support\Links;
+use Illuminate\Http\Client\ConnectionException;
 
 /** Needs `$this->http` and `self::DEFAULT_PDS`. */
 trait BuildsRichTextFacets
@@ -87,9 +89,16 @@ trait BuildsRichTextFacets
 
     private function resolveHandle(string $handle): ?string
     {
-        $response = $this->http
-            ->acceptJson()
-            ->get(self::DEFAULT_PDS.'/xrpc/com.atproto.identity.resolveHandle', ['handle' => $handle]);
+        try {
+            $response = $this->http
+                ->acceptJson()
+                ->get(self::DEFAULT_PDS.'/xrpc/com.atproto.identity.resolveHandle', ['handle' => $handle]);
+        } catch (ConnectionException $e) {
+            // The text still sends, with this mention left unlinked.
+            ConnectionFailure::report($e);
+
+            return null;
+        }
 
         if ($response->failed()) {
             return null;

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Enums;
 
-use Illuminate\Support\Arr;
 use App\Support\InstanceSettings;
+use Illuminate\Support\Arr;
 
 enum Platform: string
 {
@@ -22,7 +22,6 @@ enum Platform: string
         return in_array($this, [self::Bluesky, self::LinkedIn, self::Facebook, self::Instagram, self::Threads], true);
     }
 
-    /** The networks that take a first comment, as a phrase for help text. */
     public static function firstCommentLabels(): string
     {
         return Arr::join(array_map(

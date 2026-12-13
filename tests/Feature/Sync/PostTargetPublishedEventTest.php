@@ -56,7 +56,7 @@ test('the first comment is posted under the published post', function () {
 });
 
 test('the first comment is a reply on the text networks', function (Platform $platform, string $endpoint) {
-    Http::fake(['*' => Http::response(['id' => 'comment-1', 'uri' => 'at://reply', 'cid' => 'cid-reply', 'value' => []])]);
+    Http::fake(['*' => Http::response(['id' => 'comment-1', 'uri' => 'at://reply', 'cid' => 'cid-reply', 'value' => [], 'status' => 'FINISHED'])]);
     $target = publishedTarget($platform, 'see example.com');
 
     app(PostFirstComment::class)->handle(new PostTargetPublished($target));
@@ -67,6 +67,21 @@ test('the first comment is a reply on the text networks', function (Platform $pl
     'Bluesky' => [Platform::Bluesky, 'com.atproto.repo.createRecord'],
     'Threads' => [Platform::Threads, 'threads_publish'],
 ]);
+
+test('a processing first comment is published on a later attempt, not created twice', function () {
+    Http::fake([
+        '*threads_publish*' => Http::response(['id' => 'comment-1']),
+        '*/threads' => Http::response(['id' => 'container-1']),
+        '*container-1*' => Http::sequence()->push(['status' => 'IN_PROGRESS'])->push(['status' => 'FINISHED']),
+    ]);
+    $target = publishedTarget(Platform::Threads, 'see example.com');
+
+    app(PostFirstComment::class)->handle(new PostTargetPublished($target));
+    app(PostFirstComment::class)->handle(new PostTargetPublished($target));
+
+    Http::assertSentCount(4);
+    expect($target->fresh()->error_message)->toBeNull();
+});
 
 test('a failed first comment warns and leaves the target published', function () {
     Http::fake(['*' => Http::response(['error' => ['message' => 'nope']], 403)]);
