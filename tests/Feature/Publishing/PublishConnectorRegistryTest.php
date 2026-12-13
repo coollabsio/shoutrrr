@@ -1,6 +1,5 @@
 <?php
 
-use Illuminate\Support\Facades\Http;
 use App\Enums\Platform;
 use App\Services\Publishing\Connectors\BlueskyPublishConnector;
 use App\Services\Publishing\Connectors\FacebookConnector;
@@ -9,6 +8,7 @@ use App\Services\Publishing\Connectors\LinkedInConnector;
 use App\Services\Publishing\Connectors\ThreadsConnector;
 use App\Services\Publishing\Connectors\XConnector;
 use App\Services\Publishing\PublishConnectorRegistry;
+use Illuminate\Support\Facades\Http;
 
 test('registry resolves each platform to its connector', function () {
     $registry = app(PublishConnectorRegistry::class);
