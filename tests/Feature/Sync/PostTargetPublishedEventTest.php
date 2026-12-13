@@ -31,7 +31,7 @@ test('the event is registered to the sync listener', function () {
 
 function publishedTarget(Platform $platform, ?string $comment, PostFormat $format = PostFormat::Feed): PostTarget
 {
-    $account = ConnectedAccount::factory()->create(['platform' => $platform]);
+    $account = ConnectedAccount::factory()->create(['platform' => $platform, 'token_expires_at' => now()->addDay()]);
     ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id]);
     $post = Post::factory()->create(['workspace_id' => $account->workspace_id, 'first_comment' => $comment]);
 
