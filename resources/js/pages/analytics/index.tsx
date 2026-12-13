@@ -203,7 +203,6 @@ export default function AnalyticsIndex({
     polling,
     rangeDays,
 }: AnalyticsPageProps) {
-    // An account that will never report numbers still gets its card, which says why.
     const hasSeries = accounts.some(
         (a) => a.series.length > 0 || a.status === 'unsupported',
     );
