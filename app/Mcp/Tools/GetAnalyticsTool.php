@@ -16,7 +16,7 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Post performance. Without post_id: the analytics page for the last `days` (followers per account, published posts, top and bottom posts by engagement, totals with change against the previous window). With post_id: that post\'s likes, comments, reposts and impressions per account; refresh=true fetches fresh numbers from the platforms first (at most 10 refreshes a minute).')]
+#[Description('Post performance. Without post_id: the analytics page for the last `days` (followers per account, published posts, top and bottom posts by engagement, totals with change against the previous window). With post_id: that post\'s likes, comments, reposts, shares, saves and impressions per account; refresh=true fetches fresh numbers from the platforms first (at most 10 refreshes a minute).')]
 class GetAnalyticsTool extends WorkspaceTool
 {
     public function shouldRegister(InstanceSettings $settings): bool

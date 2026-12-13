@@ -20,9 +20,11 @@ use Override;
  * @property int $likes
  * @property int $comments
  * @property int $reposts
+ * @property int $shares
+ * @property int $saves
  * @property int|null $impressions
  */
-#[Fillable(['post_target_id', 'captured_at', 'likes', 'comments', 'reposts', 'impressions'])]
+#[Fillable(['post_target_id', 'captured_at', 'likes', 'comments', 'reposts', 'shares', 'saves', 'impressions'])]
 class PostTargetMetric extends Model
 {
     /** @use HasFactory<PostTargetMetricFactory> */
@@ -37,6 +39,8 @@ class PostTargetMetric extends Model
             'likes' => 'integer',
             'comments' => 'integer',
             'reposts' => 'integer',
+            'shares' => 'integer',
+            'saves' => 'integer',
             'impressions' => 'integer',
         ];
     }

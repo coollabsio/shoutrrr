@@ -47,6 +47,8 @@ use Override;
  * @property int $likes
  * @property int $comments
  * @property int $reposts
+ * @property int $shares
+ * @property int $saves
  * @property int|null $impressions
  * @property CarbonImmutable|null $metrics_captured_at
  * @property MetricsStatus|null $metrics_status
@@ -80,6 +82,8 @@ use Override;
     'likes',
     'comments',
     'reposts',
+    'shares',
+    'saves',
     'impressions',
     'metrics_captured_at',
     'metrics_status',
@@ -92,9 +96,16 @@ class PostTarget extends Model
     /** @use HasFactory<PostTargetFactory> */
     use HasFactory, HasUuids;
 
+    public const array COUNTS = ['likes', 'comments', 'reposts', 'shares', 'saves'];
+
     public function takesFirstComment(): bool
     {
         return $this->format !== PostFormat::Story && $this->platform->supportsFirstComment();
+    }
+
+    public function engagement(): int
+    {
+        return array_sum(array_map(fn (string $count): int => (int) $this->getAttribute($count), self::COUNTS));
     }
 
     /**
@@ -123,6 +134,8 @@ class PostTarget extends Model
             'likes' => 'integer',
             'comments' => 'integer',
             'reposts' => 'integer',
+            'shares' => 'integer',
+            'saves' => 'integer',
             'impressions' => 'integer',
             'metrics_captured_at' => 'immutable_datetime',
             'metrics_status' => MetricsStatus::class,

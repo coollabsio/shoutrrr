@@ -10,11 +10,13 @@ import { Button } from '@/components/ui/button';
 import {
     CheckCircle2,
     ExternalLink,
+    Bookmark,
     Eye,
     Heart,
     MessageCircle,
     RefreshCw,
     Repeat2,
+    Send,
 } from '@/components/ui/icons';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -56,6 +58,8 @@ const METRIC_ICON: Record<EngagementKey, typeof Heart> = {
     likes: Heart,
     comments: MessageCircle,
     reposts: Repeat2,
+    shares: Send,
+    saves: Bookmark,
     views: Eye,
 };
 
@@ -356,6 +360,15 @@ function PublishedCard({
     );
 }
 
+const TOTALS: { key: EngagementKey; label: string; accent: string }[] = [
+    { key: 'likes', label: 'Likes', accent: 'text-rose-500' },
+    { key: 'comments', label: 'Comments', accent: 'text-sky-500' },
+    { key: 'reposts', label: 'Reposts', accent: 'text-emerald-500' },
+    { key: 'shares', label: 'Shares', accent: 'text-amber-500' },
+    { key: 'saves', label: 'Saves', accent: 'text-indigo-500' },
+    { key: 'views', label: 'Views', accent: 'text-violet-500' },
+];
+
 function TotalCell({
     icon: Icon,
     value,
@@ -410,11 +423,29 @@ function SummaryStrip({
               ? 'bg-amber-500'
               : 'bg-muted-foreground';
 
-    const viewsTotal = (stats?.targets ?? []).reduce(
-        (sum, t) => sum + (t.impressions ?? 0),
-        0,
-    );
-    const hasViews = (stats?.targets ?? []).some((t) => t.impressions !== null);
+    // Only the counts that at least one of this post's networks provides.
+    const slots = post.targets
+        .filter((target) => target.status === 'published')
+        .flatMap((target) => {
+            const stat = stats?.targets.find((t) => t.id === target.id);
+
+            return engagementItems(target.platform, {
+                likes: 0,
+                comments: 0,
+                reposts: 0,
+                shares: 0,
+                saves: 0,
+                impressions: loading ? 0 : null,
+                ...stat,
+            });
+        });
+    const totals = {
+        ...stats?.totals,
+        views: (stats?.targets ?? []).reduce(
+            (sum, t) => sum + (t.impressions ?? 0),
+            0,
+        ),
+    };
     const synced = stats?.captured_at
         ? dayjs(stats.captured_at).fromNow()
         : null;
@@ -486,36 +517,18 @@ function SummaryStrip({
 
             {showMetrics && (
                 <div className="mt-4 flex flex-wrap gap-x-10 gap-y-4">
-                    <TotalCell
-                        icon={Heart}
-                        accent="text-rose-500"
-                        value={stats?.totals.likes ?? 0}
-                        label="Likes"
-                        loading={loading}
-                    />
-                    <TotalCell
-                        icon={MessageCircle}
-                        accent="text-sky-500"
-                        value={stats?.totals.comments ?? 0}
-                        label="Comments"
-                        loading={loading}
-                    />
-                    <TotalCell
-                        icon={Repeat2}
-                        accent="text-emerald-500"
-                        value={stats?.totals.reposts ?? 0}
-                        label="Reposts"
-                        loading={loading}
-                    />
-                    {(loading || hasViews) && (
+                    {TOTALS.filter((cell) =>
+                        slots.some((slot) => slot.key === cell.key),
+                    ).map((cell) => (
                         <TotalCell
-                            icon={Eye}
-                            accent="text-violet-500"
-                            value={viewsTotal}
-                            label="Views"
+                            key={cell.key}
+                            icon={METRIC_ICON[cell.key]}
+                            accent={cell.accent}
+                            value={totals[cell.key] ?? 0}
+                            label={cell.label}
                             loading={loading}
                         />
-                    )}
+                    ))}
                 </div>
             )}
         </div>

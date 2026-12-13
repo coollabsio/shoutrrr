@@ -12,7 +12,7 @@ beforeEach(function () {
 
 test('fetchPost sums engagement across thread segments and discounts continuations', function () {
     Http::fake(['public.api.bsky.app/*' => Http::response(['posts' => [
-        ['likeCount' => 10, 'repostCount' => 2, 'quoteCount' => 1, 'replyCount' => 5],
+        ['likeCount' => 10, 'repostCount' => 2, 'quoteCount' => 1, 'replyCount' => 5, 'bookmarkCount' => 3],
         ['likeCount' => 4, 'repostCount' => 1, 'quoteCount' => 0, 'replyCount' => 2],
     ]])]);
 
@@ -27,6 +27,7 @@ test('fetchPost sums engagement across thread segments and discounts continuatio
     expect($r->isOk())->toBeTrue();
     expect($r->likes)->toBe(14);
     expect($r->reposts)->toBe(4);   // (2+1)+(1+0)
+    expect($r->saves)->toBe(3);
     expect($r->comments)->toBe(6);  // (5+2) - (2-1)
     expect($r->impressions)->toBeNull();
 });

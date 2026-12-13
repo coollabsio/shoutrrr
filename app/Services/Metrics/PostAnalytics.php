@@ -73,7 +73,7 @@ class PostAnalytics
             ])->all();
 
         $posts = Post::query()
-            ->with('targets:id,post_id,platform,likes,comments,reposts,metrics_status')
+            ->with('targets:id,post_id,platform,metrics_status,'.implode(',', PostTarget::COUNTS))
             ->whereIn('status', [PostStatus::Published->value, PostStatus::Partial->value])
             ->whereNotNull('published_at')
             ->where('published_at', '>=', $from)
@@ -96,7 +96,7 @@ class PostAnalytics
                 'title' => $this->resolveTitle($post),
                 'published_at' => $post->published_at?->toIso8601String(),
                 'platforms' => $post->targets->pluck('platform')->map(fn ($p): string => $p->value)->unique()->values()->all(),
-                'engagement' => (int) $post->targets->sum(fn (PostTarget $t): int => $t->likes + $t->comments + $t->reposts),
+                'engagement' => (int) $post->targets->sum(fn (PostTarget $t): int => $t->engagement()),
             ])
             ->sortByDesc('engagement')
             ->values();
@@ -150,7 +150,7 @@ class PostAnalytics
 
         // Previous window — only used as a baseline for the delta chips.
         $previousPosts = Post::query()
-            ->with('targets:id,post_id,platform,likes,comments,reposts,metrics_status')
+            ->with('targets:id,post_id,platform,metrics_status,'.implode(',', PostTarget::COUNTS))
             ->whereIn('status', [PostStatus::Published->value, PostStatus::Partial->value])
             ->whereNotNull('published_at')
             ->where('published_at', '>=', $previousFrom)
@@ -165,7 +165,7 @@ class PostAnalytics
         ));
         $hasEngagementBaseline = $previousMeasuredPosts->isNotEmpty();
         $previousEngagement = (int) $previousMeasuredPosts->sum(
-            fn (Post $post): int => (int) $post->targets->sum(fn (PostTarget $t): int => $t->likes + $t->comments + $t->reposts),
+            fn (Post $post): int => (int) $post->targets->sum(fn (PostTarget $t): int => $t->engagement()),
         );
 
         $hasPostBaseline = $previousPosts->isNotEmpty();

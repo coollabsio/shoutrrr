@@ -1,6 +1,12 @@
 import type { PlatformName } from '@/types/compose';
 
-export type EngagementKey = 'likes' | 'comments' | 'reposts' | 'views';
+export type EngagementKey =
+    | 'likes'
+    | 'comments'
+    | 'reposts'
+    | 'shares'
+    | 'saves'
+    | 'views';
 
 export type EngagementItem = {
     key: EngagementKey;
@@ -14,6 +20,8 @@ export type EngagementSource = {
     likes: number;
     comments: number;
     reposts: number;
+    shares: number;
+    saves: number;
     impressions: number | null;
 };
 
@@ -30,11 +38,13 @@ const LAYOUT: Record<PlatformName, Slot[]> = {
         { key: 'reposts', label: 'reposts' },
         { key: 'likes', label: 'likes' },
         { key: 'views', label: 'views' },
+        { key: 'saves', label: 'bookmarks' },
     ],
     bluesky: [
         { key: 'comments', label: 'replies' },
         { key: 'reposts', label: 'reposts' },
         { key: 'likes', label: 'likes' },
+        { key: 'saves', label: 'saves' },
     ],
     linkedin: [
         { key: 'likes', label: 'likes' },
@@ -45,17 +55,23 @@ const LAYOUT: Record<PlatformName, Slot[]> = {
     facebook: [
         { key: 'likes', label: 'likes' },
         { key: 'comments', label: 'comments' },
-        { key: 'reposts', label: 'shares' },
+        { key: 'shares', label: 'shares' },
         { key: 'views', label: 'views' },
     ],
     instagram: [
         { key: 'likes', label: 'likes' },
         { key: 'comments', label: 'comments' },
+        { key: 'reposts', label: 'reposts' },
+        { key: 'shares', label: 'shares' },
+        { key: 'saves', label: 'saves' },
+        { key: 'views', label: 'views' },
     ],
     threads: [
         { key: 'likes', label: 'likes' },
         { key: 'comments', label: 'replies' },
         { key: 'reposts', label: 'reposts' },
+        { key: 'shares', label: 'shares' },
+        { key: 'views', label: 'views' },
     ],
     // Discord webhooks only carry a summed message-reaction count; there's no
     // comment/repost data to show alongside it.

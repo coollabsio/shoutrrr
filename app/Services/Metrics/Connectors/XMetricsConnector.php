@@ -67,6 +67,7 @@ class XMetricsConnector implements MetricsConnector
 
         $likes = 0;
         $reposts = 0;
+        $saves = 0;
         $replies = 0;
         $impressions = 0;
 
@@ -75,12 +76,13 @@ class XMetricsConnector implements MetricsConnector
             $likes += (int) ($m['like_count'] ?? 0);
             $reposts += (int) ($m['retweet_count'] ?? 0) + (int) ($m['quote_count'] ?? 0);
             $replies += (int) ($m['reply_count'] ?? 0);
+            $saves += (int) ($m['bookmark_count'] ?? 0);
             $impressions += (int) ($m['impression_count'] ?? 0);
         }
 
         $comments = max(0, $replies - max(0, count($tweets) - 1));
 
-        return PostMetricsResult::ok($likes, $comments, $reposts, $impressions, ['tweets' => $tweets]);
+        return PostMetricsResult::ok($likes, $comments, $reposts, $impressions, ['tweets' => $tweets], saves: $saves);
     }
 
     public function fetchAccount(ConnectedAccount $account, array $credentials): AccountMetricsResult

@@ -56,17 +56,19 @@ class BlueskyMetricsConnector implements MetricsConnector
 
         $likes = 0;
         $reposts = 0;
+        $saves = 0;
         $replies = 0;
 
         foreach ($posts as $post) {
             $likes += (int) ($post['likeCount'] ?? 0);
             $reposts += (int) ($post['repostCount'] ?? 0) + (int) ($post['quoteCount'] ?? 0);
             $replies += (int) ($post['replyCount'] ?? 0);
+            $saves += (int) ($post['bookmarkCount'] ?? 0);
         }
 
         $comments = max(0, $replies - max(0, count($posts) - 1));
 
-        return PostMetricsResult::ok($likes, $comments, $reposts, raw: ['posts' => $posts]);
+        return PostMetricsResult::ok($likes, $comments, $reposts, raw: ['posts' => $posts], saves: $saves);
     }
 
     public function fetchAccount(ConnectedAccount $account, array $credentials): AccountMetricsResult

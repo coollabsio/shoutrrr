@@ -295,7 +295,7 @@ export default function AnalyticsIndex({
                                 <StatTile
                                     label="Engagement"
                                     metric={summary.engagement}
-                                    caption="likes, comments & reposts this period"
+                                    caption="likes, comments, reposts, shares & saves this period"
                                     deltaLabel="vs previous period"
                                 />
                                 <StatTile

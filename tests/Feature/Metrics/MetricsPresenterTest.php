@@ -22,7 +22,7 @@ test('forPost sums ok targets and flags support', function () {
     $payload = MetricsPresenter::forPost($post);
 
     expect($payload['supported'])->toBeTrue();
-    expect($payload['totals'])->toBe(['likes' => 10, 'comments' => 2, 'reposts' => 1]);
+    expect($payload['totals'])->toBe(['likes' => 10, 'comments' => 2, 'reposts' => 1, 'shares' => 0, 'saves' => 0]);
     expect($payload['targets'])->toHaveCount(2);
 });
 
@@ -40,7 +40,7 @@ test('all unsupported targets yields supported false and zero totals', function 
     $payload = MetricsPresenter::forPost($post);
 
     expect($payload['supported'])->toBeFalse();
-    expect($payload['totals'])->toBe(['likes' => 0, 'comments' => 0, 'reposts' => 0]);
+    expect($payload['totals'])->toBe(['likes' => 0, 'comments' => 0, 'reposts' => 0, 'shares' => 0, 'saves' => 0]);
     expect($payload['targets'])->toHaveCount(2);
 });
 
@@ -62,7 +62,7 @@ test('non-published targets are excluded from targets list and totals', function
     $payload = MetricsPresenter::forPost($post);
 
     expect($payload['targets'])->toHaveCount(1);
-    expect($payload['totals'])->toBe(['likes' => 5, 'comments' => 1, 'reposts' => 2]);
+    expect($payload['totals'])->toBe(['likes' => 5, 'comments' => 1, 'reposts' => 2, 'shares' => 0, 'saves' => 0]);
 });
 
 test('captured_at is the max metrics_captured_at among ok targets', function () {

@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import { engagementItems } from '../engagement-metrics';
 
-const stat = { likes: 820, comments: 210, reposts: 54, impressions: 12_400 };
+const stat = {
+    likes: 820,
+    comments: 210,
+    reposts: 54,
+    shares: 7,
+    saves: 3,
+    impressions: 12_400,
+};
 
 describe('engagementItems', () => {
     it('orders X as replies, reposts, likes, views', () => {
@@ -11,6 +18,7 @@ describe('engagementItems', () => {
             { key: 'reposts', label: 'reposts', value: 54 },
             { key: 'likes', label: 'likes', value: 820 },
             { key: 'views', label: 'views', value: 12_400 },
+            { key: 'saves', label: 'bookmarks', value: 3 },
         ]);
     });
 
@@ -21,6 +29,7 @@ describe('engagementItems', () => {
             'comments',
             'reposts',
             'likes',
+            'saves',
         ]);
     });
 
@@ -31,6 +40,7 @@ describe('engagementItems', () => {
             'comments',
             'reposts',
             'likes',
+            'saves',
         ]);
     });
 
@@ -40,6 +50,17 @@ describe('engagementItems', () => {
             label: 'views',
             value: 12_400,
         });
+    });
+
+    it('shows every count Instagram provides', () => {
+        expect(engagementItems('instagram', stat).map((i) => i.key)).toEqual([
+            'likes',
+            'comments',
+            'reposts',
+            'shares',
+            'saves',
+            'views',
+        ]);
     });
 
     it('labels LinkedIn impressions and leads with likes', () => {

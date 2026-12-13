@@ -32,7 +32,7 @@ test('fetchPost maps counts and insights impressions to ok', function () {
     expect($r->isOk())->toBeTrue();
     expect($r->likes)->toBe(9);
     expect($r->comments)->toBe(3);
-    expect($r->reposts)->toBe(2);
+    expect($r->shares)->toBe(2);
     expect($r->impressions)->toBe(250);
 });
 
@@ -75,7 +75,7 @@ test('fetchPost reads a video without the shares field it does not have', functi
     $r = $this->connector->fetchPost($account, $target, ['access_token' => 't']);
 
     expect($r->isOk())->toBeTrue();
-    expect([$r->likes, $r->comments, $r->reposts, $r->impressions])->toBe([4, 1, $shares, $views]);
+    expect([$r->likes, $r->comments, $r->shares, $r->impressions])->toBe([4, 1, $shares, $views]);
 })->with([
     'reel' => [['fb_reels_total_plays' => 30, 'post_video_social_actions' => ['SHARE' => 2]], 30, 2],
     'ordinary video, never shared' => [['total_video_views' => 12], 12, 0],
@@ -89,9 +89,9 @@ test('fetchPost keeps a video share count when its insights call fails', functio
     ]);
 
     $account = ConnectedAccount::factory()->create(['platform' => Platform::Facebook]);
-    $target = PostTarget::factory()->create(['platform' => Platform::Facebook, 'remote_id' => '999', 'reposts' => 5]);
+    $target = PostTarget::factory()->create(['platform' => Platform::Facebook, 'remote_id' => '999', 'shares' => 5]);
 
-    expect($this->connector->fetchPost($account, $target, ['access_token' => 't'])->reposts)->toBe(5);
+    expect($this->connector->fetchPost($account, $target, ['access_token' => 't'])->shares)->toBe(5);
 });
 
 test('another 400 on counts is still a failure', function () {

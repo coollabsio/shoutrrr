@@ -70,12 +70,12 @@ class ThreadsMetricsConnector implements MetricsConnector
 
         $likes = (int) ($metrics['likes'] ?? 0);
         $comments = (int) ($metrics['replies'] ?? 0);
-        $reposts = (int) ($metrics['reposts'] ?? 0);
+        $reposts = (int) ($metrics['reposts'] ?? 0) + (int) ($metrics['quotes'] ?? 0);
 
         $impressions = $metrics['views'] ?? null;
         $impressions = is_numeric($impressions) ? (int) $impressions : null;
 
-        return PostMetricsResult::ok($likes, $comments, $reposts, $impressions, $response->json());
+        return PostMetricsResult::ok($likes, $comments, $reposts, $impressions, $response->json(), shares: (int) ($metrics['shares'] ?? 0));
     }
 
     public function fetchAccount(ConnectedAccount $account, array $credentials): AccountMetricsResult

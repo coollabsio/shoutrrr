@@ -67,7 +67,7 @@ class FacebookMetricsConnector implements MetricsConnector
         if ($isVideo) {
             $insights = $this->fetchInsights($account, $postId.'/video_insights', [], $token);
             // Video shares only come from insights, so keep the last count when that call gives nothing.
-            $shares = $insights === [] ? (int) $target->reposts : (int) ($insights['post_video_social_actions']['SHARE'] ?? 0);
+            $shares = $insights === [] ? (int) $target->shares : (int) ($insights['post_video_social_actions']['SHARE'] ?? 0);
             $impressions = $insights['fb_reels_total_plays'] ?? $insights['total_video_views'] ?? null;
         } else {
             $insights = $this->fetchInsights($account, $postId.'/insights', ['metric' => 'post_impressions'], $token);
@@ -76,7 +76,7 @@ class FacebookMetricsConnector implements MetricsConnector
 
         $impressions = is_numeric($impressions) ? (int) $impressions : null;
 
-        return PostMetricsResult::ok($likes, $comments, $shares, $impressions, $response->json());
+        return PostMetricsResult::ok($likes, $comments, 0, $impressions, $response->json(), shares: $shares);
     }
 
     private function fetchCounts(string $postId, string $fields, string $token): Response

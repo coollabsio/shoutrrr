@@ -13,7 +13,7 @@ use App\Models\PostTargetMetric;
 final class MetricsPresenter
 {
     /**
-     * @return array{supported: bool, captured_at: string|null, totals: array{likes: int, comments: int, reposts: int}, targets: list<array{id: string, platform: string, handle: string|null, display_name: string|null, avatar_url: string|null, status: string|null, likes: int, comments: int, reposts: int, impressions: int|null, captured_at: string|null, series: array<int, array{at: string, likes: int, comments: int, reposts: int, impressions: int|null}>}>}
+     * @return array{supported: bool, captured_at: string|null, totals: array{likes: int, comments: int, reposts: int, shares: int, saves: int}, targets: list<array{id: string, platform: string, handle: string|null, display_name: string|null, avatar_url: string|null, status: string|null, likes: int, comments: int, reposts: int, shares: int, saves: int, impressions: int|null, captured_at: string|null, series: array<int, array{at: string, likes: int, comments: int, reposts: int, shares: int, saves: int, impressions: int|null}>}>}
      */
     public static function forPost(Post $post): array
     {
@@ -23,7 +23,7 @@ final class MetricsPresenter
             ->filter(fn (PostTarget $t): bool => $t->status === PostTargetStatus::Published)
             ->values();
 
-        $totals = ['likes' => 0, 'comments' => 0, 'reposts' => 0];
+        $totals = array_fill_keys(PostTarget::COUNTS, 0);
         $capturedAt = null;
         $supported = false;
         $rows = [];
@@ -33,9 +33,9 @@ final class MetricsPresenter
             $supported = $supported || $target->metrics_status !== MetricsStatus::Unsupported;
 
             if ($isOk) {
-                $totals['likes'] += $target->likes;
-                $totals['comments'] += $target->comments;
-                $totals['reposts'] += $target->reposts;
+                foreach (PostTarget::COUNTS as $count) {
+                    $totals[$count] += (int) $target->{$count};
+                }
 
                 $at = $target->metrics_captured_at?->toIso8601String();
                 if ($at !== null && ($capturedAt === null || $at > $capturedAt)) {
@@ -50,18 +50,14 @@ final class MetricsPresenter
                 'display_name' => $target->account?->display_name,
                 'avatar_url' => $target->account?->avatar_url,
                 'status' => $target->metrics_status?->value,
-                'likes' => $target->likes,
-                'comments' => $target->comments,
-                'reposts' => $target->reposts,
+                ...$this->counts($target),
                 'impressions' => $target->impressions,
                 'captured_at' => $target->metrics_captured_at?->toIso8601String(),
                 'series' => $target->metrics
                     ->sortBy('captured_at')
                     ->map(fn (PostTargetMetric $m): array => [
                         'at' => $m->captured_at->toIso8601String(),
-                        'likes' => $m->likes,
-                        'comments' => $m->comments,
-                        'reposts' => $m->reposts,
+                        ...$this->counts($m),
                         'impressions' => $m->impressions,
                     ])->values()->all(),
             ];
@@ -73,5 +69,17 @@ final class MetricsPresenter
             'totals' => $totals,
             'targets' => $rows,
         ];
+    }
+
+    /** @return array<string, int> */
+    private function counts(PostTarget|PostTargetMetric $row): array
+    {
+        $counts = [];
+
+        foreach (PostTarget::COUNTS as $count) {
+            $counts[$count] = (int) $row->{$count};
+        }
+
+        return $counts;
     }
 }

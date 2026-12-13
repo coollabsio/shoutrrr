@@ -14,7 +14,7 @@ beforeEach(function () {
 test('fetchPost parses public_metrics including impressions', function () {
     Http::fake(['api.twitter.com/2/tweets*' => Http::response(['data' => [[
         'id' => '1', 'public_metrics' => [
-            'like_count' => 9, 'reply_count' => 3, 'retweet_count' => 2, 'quote_count' => 1, 'impression_count' => 500,
+            'like_count' => 9, 'reply_count' => 3, 'retweet_count' => 2, 'quote_count' => 1, 'impression_count' => 500, 'bookmark_count' => 4,
         ],
     ]]])]);
 
@@ -26,6 +26,7 @@ test('fetchPost parses public_metrics including impressions', function () {
     expect($r->isOk())->toBeTrue();
     expect($r->likes)->toBe(9);
     expect($r->reposts)->toBe(3);   // 2 + 1
+    expect($r->saves)->toBe(4);
     expect($r->comments)->toBe(3);
     expect($r->impressions)->toBe(500);
 });

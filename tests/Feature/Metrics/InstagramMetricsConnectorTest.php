@@ -35,6 +35,8 @@ test('fetchPost maps insights metrics to ok', function () {
     expect($r->likes)->toBe(9);
     expect($r->comments)->toBe(3);
     expect($r->reposts)->toBe(2);
+    expect($r->shares)->toBe(7);
+    expect($r->saves)->toBe(1);
     expect($r->impressions)->toBe(250);
 });
 
