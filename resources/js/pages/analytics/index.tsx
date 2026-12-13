@@ -203,7 +203,9 @@ export default function AnalyticsIndex({
     polling,
     rangeDays,
 }: AnalyticsPageProps) {
-    const hasSeries = accounts.some((a) => a.series.length > 0);
+    const hasSeries = accounts.some(
+        (a) => a.series.length > 0 || a.status === 'unsupported',
+    );
     const disabledAccountMetricPlatforms = disabledPlatformLabels(
         polling.account_metrics_enabled,
     );

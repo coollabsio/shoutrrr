@@ -167,6 +167,10 @@ function AccountTrendCard({
                 <p className="flex h-[120px] items-center justify-center rounded-lg bg-muted/30 text-center text-xs text-muted-foreground">
                     Account metrics are paused for this platform.
                 </p>
+            ) : account.status === 'unsupported' && points.length < 2 ? (
+                <p className="flex h-[120px] items-center justify-center rounded-lg bg-muted/30 px-4 text-center text-xs text-muted-foreground">
+                    Follower counts aren’t available for this account.
+                </p>
             ) : points.length < 2 ? (
                 <p className="flex h-[120px] items-center justify-center rounded-lg bg-muted/30 text-center text-xs text-muted-foreground">
                     Not enough history yet — check back after the next sync.
