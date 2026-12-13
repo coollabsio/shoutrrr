@@ -537,3 +537,19 @@ test('blockingTargets flags a link only when the account blocks links', function
 
     expect($blocked[0]['issues'] ?? [])->toBe($blocks ? ['link_blocked'] : []);
 })->with([true, false]);
+
+test('blockingTargets flags tagged people on an X target without a photo', function () {
+    $post = Post::factory()->create();
+    PostTarget::factory()->for($post)->create([
+        'platform' => Platform::X->value,
+        'tagged_users' => [['handle' => 'ada', 'id' => null]],
+    ]);
+
+    $blocked = app(PublishPrecheck::class)->blockingTargets($post->fresh(['targets.account', 'media']));
+
+    expect($blocked[0]['issues'])->toBe(['tags_need_photos']);
+
+    PostMedia::factory()->for($post)->create(['mime' => 'image/jpeg']);
+
+    expect(app(PublishPrecheck::class)->blockingTargets($post->fresh(['targets.account', 'media'])))->toBe([]);
+});
