@@ -43,7 +43,7 @@ class InstagramMetricsConnector implements MetricsConnector
                 ->connectTimeout(5)
                 ->acceptJson()
                 ->get($this->baseUrl().'/'.$mediaId.'/insights', [
-                    'metric' => 'likes,comments,saved,shares,reach,views',
+                    'metric' => 'likes,comments,saved,reposts,reach,views',
                     'access_token' => $token,
                 ]);
         } catch (ConnectionException $e) {
@@ -81,7 +81,7 @@ class InstagramMetricsConnector implements MetricsConnector
 
         $likes = (int) ($metrics['likes'] ?? 0);
         $comments = (int) ($metrics['comments'] ?? 0);
-        $reposts = (int) ($metrics['shares'] ?? 0);
+        $reposts = (int) ($metrics['reposts'] ?? 0);
 
         $impressions = $metrics['views'] ?? $metrics['reach'] ?? null;
         $impressions = is_numeric($impressions) ? (int) $impressions : null;
