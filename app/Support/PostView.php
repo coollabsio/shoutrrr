@@ -66,6 +66,9 @@ final class PostView
                     'attempts' => $target->attempts,
                     'remote_id' => $target->remote_id,
                     'warning' => $target->hasBlockedLink() ? Links::BLOCKED_MESSAGE : null,
+                    'first_comment' => $target->takesFirstComment()
+                        ? $post->first_comment
+                        : null,
                     'issues' => $splitter->validateSections(
                         $target->sections,
                         $target->platform,

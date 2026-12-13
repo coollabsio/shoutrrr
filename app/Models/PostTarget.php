@@ -92,6 +92,11 @@ class PostTarget extends Model
     /** @use HasFactory<PostTargetFactory> */
     use HasFactory, HasUuids;
 
+    public function takesFirstComment(): bool
+    {
+        return $this->format !== PostFormat::Story && $this->platform->supportsFirstComment();
+    }
+
     /**
      * @return array<string, string>
      */

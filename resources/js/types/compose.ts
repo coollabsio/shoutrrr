@@ -161,6 +161,7 @@ export type TargetView = {
     error_message: string | null;
     attempts: number;
     remote_id: string | null;
+    first_comment?: string | null;
     segment_breaks?: string[];
     placements?: Placement[];
 };
