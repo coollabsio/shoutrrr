@@ -21,6 +21,26 @@ describe('workspaceSettingsNavItems', () => {
         expect(keys).toEqual(['overview', 'members', 'agents']);
     });
 
+    it('puts Webhooks after API keys, with the same permission', () => {
+        const items = workspaceSettingsNavItems({
+            permissions: [
+                'workspace.settings.manage',
+                'workspace.billing.manage',
+            ],
+            billingEnabled: true,
+        });
+
+        expect(items.map((item) => item.title)).toEqual([
+            'Overview',
+            'Members',
+            'Connected agents',
+            'API keys',
+            'Webhooks',
+            'Subscription',
+        ]);
+        expect(items.map((item) => item.key)).toContain('webhooks');
+    });
+
     it('adds API keys only with the settings-manage permission', () => {
         const keys = workspaceSettingsNavItems({
             permissions: ['workspace.settings.manage'],

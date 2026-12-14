@@ -24,6 +24,7 @@ import {
     Share2,
     Shield,
     Users,
+    Webhook,
     Wrench,
 } from '@/components/ui/icons';
 import { Kbd } from '@/components/ui/kbd';
@@ -82,6 +83,7 @@ const workspaceSettingsIcons: Record<WorkspaceSettingsNavKey, IconComponent> = {
     members: Users,
     agents: Bot,
     apiKeys: KeyRound,
+    webhooks: Webhook,
     subscription: CreditCard,
 };
 

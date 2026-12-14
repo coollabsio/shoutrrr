@@ -26,6 +26,12 @@ describe('redactInertiaProps', () => {
         expect(out.password).toBe('[redacted]');
     });
 
+    it('redacts a flashed webhook secret', () => {
+        expect(
+            redactInertiaProps({ flash: { webhookSecret: 'whsec_x' } }),
+        ).toEqual({ flash: { webhookSecret: '[redacted]' } });
+    });
+
     it('caps long strings and large arrays', () => {
         const out = redactInertiaProps({
             long: 'x'.repeat(1000),

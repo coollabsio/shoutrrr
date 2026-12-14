@@ -64,6 +64,6 @@ class WebhookDisabledNotification extends Notification implements ShouldQueue
 
     private function href(): string
     {
-        return url('/settings/workspace/webhooks');
+        return route('settings.workspace.webhooks');
     }
 }

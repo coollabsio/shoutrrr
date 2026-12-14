@@ -1,11 +1,10 @@
-import { Head, router, usePage } from '@inertiajs/react';
-import { useState } from 'react';
-import { toast } from 'sonner';
+import { Head, router } from '@inertiajs/react';
 
 import ApiKeysController from '@/actions/App/Http/Controllers/Settings/ApiKeysController';
 import WorkspaceSettingsController from '@/actions/App/Http/Controllers/Settings/WorkspaceSettingsController';
 import { useConfirm } from '@/components/common/confirm-dialog';
 import CreateApiKeyDialog from '@/components/settings/create-api-key-dialog';
+import { SecretReveal } from '@/components/settings/secret-reveal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -30,8 +29,7 @@ import {
     EmptyMedia,
     EmptyTitle,
 } from '@/components/ui/empty';
-import { Check, Copy, KeyRound, MoreHorizontal } from '@/components/ui/icons';
-import { Input } from '@/components/ui/input';
+import { KeyRound, MoreHorizontal } from '@/components/ui/icons';
 import {
     Table,
     TableBody,
@@ -40,6 +38,7 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table';
+import { useFlashedSecret } from '@/hooks/use-flashed-secret';
 import { dayjs } from '@/lib/datetime/dayjs';
 
 type ApiKey = {
@@ -68,66 +67,8 @@ function expiryMeta(iso: string | null): { text: string; expired: boolean } {
     };
 }
 
-function NewKeyReveal({ token }: { token: string }) {
-    const [copied, setCopied] = useState(false);
-
-    async function copy() {
-        if (!navigator.clipboard) {
-            toast.error(
-                'Copy is unavailable here — select the key and copy it manually.',
-            );
-            return;
-        }
-        try {
-            await navigator.clipboard.writeText(token);
-            setCopied(true);
-            toast.success('Copied to clipboard');
-            setTimeout(() => setCopied(false), 2000);
-        } catch {
-            toast.error('Copy failed — select the key and copy it manually.');
-        }
-    }
-
-    return (
-        <Card className="border-primary/40 bg-primary/5">
-            <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                    <KeyRound className="size-4 text-primary" />
-                    API key created
-                </CardTitle>
-                <CardDescription>
-                    Copy it now and store it somewhere safe — this is the only
-                    time you&apos;ll see the full key.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="flex items-center gap-2">
-                <Input
-                    readOnly
-                    value={token}
-                    aria-label="New API key"
-                    onFocus={(event) => event.target.select()}
-                    className="font-mono text-xs"
-                />
-                <Button
-                    type="button"
-                    variant="outline"
-                    className="shrink-0"
-                    onClick={copy}
-                >
-                    {copied ? (
-                        <Check className="size-4" />
-                    ) : (
-                        <Copy className="size-4" />
-                    )}
-                    {copied ? 'Copied' : 'Copy'}
-                </Button>
-            </CardContent>
-        </Card>
-    );
-}
-
 export default function ApiKeys({ apiKeys }: Props) {
-    const { flash } = usePage().props;
+    const newKey = useFlashedSecret('plainTextApiKey');
     const confirm = useConfirm();
 
     async function revokeKey(key: ApiKey) {
@@ -151,8 +92,13 @@ export default function ApiKeys({ apiKeys }: Props) {
             <Head title="API keys" />
 
             <div className="space-y-6">
-                {flash?.plainTextApiKey && (
-                    <NewKeyReveal token={flash.plainTextApiKey as string} />
+                {newKey && (
+                    <SecretReveal
+                        title="API key created"
+                        description="Copy it now and store it somewhere safe — this is the only time you'll see the full key."
+                        value={newKey}
+                        label="New API key"
+                    />
                 )}
 
                 <Card>

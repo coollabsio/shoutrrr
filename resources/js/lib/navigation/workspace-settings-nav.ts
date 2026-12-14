@@ -3,6 +3,7 @@ import type { Link } from '@inertiajs/react';
 import BillingController from '@/actions/App/Http/Controllers/BillingController';
 import ApiKeysController from '@/actions/App/Http/Controllers/Settings/ApiKeysController';
 import ConnectedAgentsController from '@/actions/App/Http/Controllers/Settings/ConnectedAgentsController';
+import WebhooksController from '@/actions/App/Http/Controllers/Settings/WebhooksController';
 import WorkspaceSettingsController from '@/actions/App/Http/Controllers/Settings/WorkspaceSettingsController';
 
 export type WorkspaceSettingsNavKey =
@@ -10,6 +11,7 @@ export type WorkspaceSettingsNavKey =
     | 'members'
     | 'agents'
     | 'apiKeys'
+    | 'webhooks'
     | 'subscription';
 
 export type WorkspaceSettingsNavItem = {
@@ -47,11 +49,18 @@ export function workspaceSettingsNavItems({
     ];
 
     if (canManageSettings) {
-        items.push({
-            key: 'apiKeys',
-            title: 'API keys',
-            href: ApiKeysController.index(),
-        });
+        items.push(
+            {
+                key: 'apiKeys',
+                title: 'API keys',
+                href: ApiKeysController.index(),
+            },
+            {
+                key: 'webhooks',
+                title: 'Webhooks',
+                href: WebhooksController.index(),
+            },
+        );
     }
 
     if (billingEnabled && canManageBilling) {
