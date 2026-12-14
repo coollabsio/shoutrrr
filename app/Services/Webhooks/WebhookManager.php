@@ -133,6 +133,8 @@ final readonly class WebhookManager
      */
     public function create(string $workspaceId, User $creator, array $input): array
     {
+        // Checked here too, so a full workspace can't make us look up hosts.
+        $this->assertBelowLimit($workspaceId);
         $this->assertAllowedUrl($input['url']);
 
         $secret = WebhookSigner::newSecret();
@@ -141,11 +143,7 @@ final readonly class WebhookManager
             // Two people adding at once wait for each other here, so neither counts the same rows.
             $this->lock(Workspace::query()->whereKey($workspaceId));
 
-            $max = (int) config('webhooks.max_per_workspace');
-
-            if (Webhook::withoutGlobalScopes()->where('workspace_id', $workspaceId)->count() >= $max) {
-                throw ValidationException::withMessages(['name' => "A workspace can have up to {$max} webhooks."]);
-            }
+            $this->assertBelowLimit($workspaceId);
 
             return Webhook::create([
                 'workspace_id' => $workspaceId,
@@ -235,39 +233,67 @@ final readonly class WebhookManager
     }
 
     /**
-     * Queue a `webhook.test` delivery, whatever the webhook subscribes to.
+     * Queue a `webhook.test` delivery, whatever the webhook subscribes to. One at
+     * a time: a second test says nothing the first won't.
      *
-     * @throws WebhookActionRefused while the webhook is off
+     * @throws WebhookActionRefused while the webhook is off or its last test is still waiting
      */
     public function sendTest(Webhook $webhook): WebhookDelivery
     {
-        if (! $this->isOn($webhook->id)) {
-            throw WebhookActionRefused::turnedOff();
-        }
+        $delivery = DB::transaction(function () use ($webhook): WebhookDelivery {
+            $this->lockSwitchedOn($webhook->id);
 
-        return $this->dispatcher->queue($webhook, WebhookEvent::Test, ['message' => 'This is a test from Shoutrrr.'], manual: true);
+            $isWaiting = WebhookDelivery::withoutGlobalScopes()
+                ->where('webhook_id', $webhook->id)
+                ->where('event', WebhookEvent::Test)
+                ->where('status', WebhookDeliveryStatus::Pending)
+                ->exists();
+
+            if ($isWaiting) {
+                throw WebhookActionRefused::testAlreadyWaiting();
+            }
+
+            return $this->dispatcher->store($webhook, WebhookEvent::Test, ['message' => 'This is a test from Shoutrrr.']);
+        });
+
+        $this->dispatcher->push($delivery, manual: true);
+
+        return $delivery;
     }
 
     /**
-     * Send a finished delivery again: same id, same body, same row.
+     * Send a finished delivery again: same id, same body, same row. The result of
+     * its last attempt is cleared, but `attempts` keeps counting.
      *
      * @throws WebhookActionRefused while the webhook is off or the delivery is still waiting
      */
     public function resend(WebhookDelivery $delivery): WebhookDelivery
     {
-        // The new run_id retires every job queued for this delivery before.
-        $claim = ['status' => WebhookDeliveryStatus::Pending, 'run_id' => (string) Str::uuid(), 'next_attempt_at' => null];
+        $claim = [
+            'status' => WebhookDeliveryStatus::Pending,
+            // A new run retires every job queued for this delivery before.
+            'run_id' => (string) Str::uuid(),
+            'next_attempt_at' => null,
+            'delivered_at' => null,
+            'response_code' => null,
+            'response_excerpt' => null,
+            'error' => null,
+            'duration_ms' => null,
+        ];
 
-        // One statement claims the row, so of two clicks only one queues a job.
-        $claimed = WebhookDelivery::withoutGlobalScopes()
-            ->whereKey($delivery->id)
-            ->where('status', '!=', WebhookDeliveryStatus::Pending)
-            ->whereHas('webhook', fn (Builder $webhook) => $webhook->withoutGlobalScopes()->whereNull('disabled_at'))
-            ->update($claim);
+        DB::transaction(function () use ($delivery, $claim): void {
+            $this->lockSwitchedOn($delivery->webhook_id);
 
-        if ($claimed === 0) {
-            throw $this->isOn($delivery->webhook_id) ? WebhookActionRefused::alreadyWaiting() : WebhookActionRefused::turnedOff();
-        }
+            // One statement claims the row, so of two clicks only one queues a job.
+            $claimed = WebhookDelivery::withoutGlobalScopes()
+                ->whereKey($delivery->id)
+                ->where('status', '!=', WebhookDeliveryStatus::Pending)
+                ->update($claim);
+
+            if ($claimed === 0) {
+                throw WebhookActionRefused::alreadyWaiting();
+            }
+        });
 
         $delivery->forceFill($claim)->syncOriginalAttributes(array_keys($claim));
         $this->dispatcher->push($delivery, manual: true);
@@ -313,6 +339,18 @@ final readonly class WebhookManager
     /**
      * @throws ValidationException
      */
+    private function assertBelowLimit(string $workspaceId): void
+    {
+        $max = (int) config('webhooks.max_per_workspace');
+
+        if (Webhook::withoutGlobalScopes()->where('workspace_id', $workspaceId)->count() >= $max) {
+            throw ValidationException::withMessages(['name' => "A workspace can have up to {$max} webhooks."]);
+        }
+    }
+
+    /**
+     * @throws ValidationException
+     */
     private function assertAllowedUrl(string $url): void
     {
         try {
@@ -329,9 +367,22 @@ final readonly class WebhookManager
         return is_string($workspaceId) && $workspaceId !== '' ? $workspaceId : null;
     }
 
-    private function isOn(string $webhookId): bool
+    /**
+     * Keep a webhook switched on for the rest of the open transaction, as its first
+     * statement. Whatever changes a webhook and its deliveries together locks the
+     * webhook first, as switching off does: MySQL deadlocks when two orders meet.
+     *
+     * @throws WebhookActionRefused when it is off
+     */
+    private function lockSwitchedOn(string $webhookId): void
     {
-        return Webhook::withoutGlobalScopes()->whereKey($webhookId)->whereNull('disabled_at')->exists();
+        $webhook = Webhook::withoutGlobalScopes()->whereKey($webhookId);
+
+        $this->lock($webhook);
+
+        if (! $webhook->whereNull('disabled_at')->exists()) {
+            throw WebhookActionRefused::turnedOff();
+        }
     }
 
     /**

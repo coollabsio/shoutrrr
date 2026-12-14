@@ -56,8 +56,9 @@ class WebhookDeliveriesController extends Controller
      * Resend a delivery.
      *
      * Queues the same body with the same `webhook-id` and returns 202; read
-     * the delivery to see the result. It is tried once. Returns 409 while the
-     * webhook is off or the delivery is already waiting to be sent.
+     * the delivery to see the result. The previous result is cleared. It is
+     * tried once. Returns 409 while the webhook is off or the delivery is
+     * already waiting to be sent.
      */
     public function resend(Request $request, string $id, string $deliveryId): JsonResponse
     {
@@ -72,6 +73,9 @@ class WebhookDeliveriesController extends Controller
 
     private function findWebhookOrFail(string $id): Webhook
     {
+        // Before the lookup, so without the permission a wrong id looks the same as a right one.
+        $this->authorize('viewAny', Webhook::class);
+
         return $this->webhooks->find($id) ?? abort(404, 'No webhook with that id exists in this workspace.');
     }
 

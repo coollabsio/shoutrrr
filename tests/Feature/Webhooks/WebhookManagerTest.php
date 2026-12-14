@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\Process\Process;
 
@@ -39,6 +40,76 @@ function webhookManager(): WebhookManager
 function tripWebhookHold(Webhook $webhook): void
 {
     RateLimiter::increment(WebhookHealth::holdKey($webhook->id), WebhookHealth::HOLD_SECONDS, WebhookHealth::HOLD_FAILURES);
+}
+
+/**
+ * Make the same WebhookManager call from two PHP processes at the same moment,
+ * on one SQLite file. Each waits 200 ms after every read, so without a lock both
+ * would decide on what they read before either wrote.
+ *
+ * @param  Closure(): list<string>  $arrange  fills the database and returns the `$args` for $call
+ * @param  string  $call  PHP that sets the closure `$call` from `$manager` and `$args`
+ * @param  Closure(list<string>): void  $assert  gets 'done' or the exception message of each, sorted
+ */
+function raceWebhookManagers(Closure $arrange, string $call, Closure $assert): void
+{
+    $database = (string) tempnam(sys_get_temp_dir(), 'webhook-race');
+    $original = config('database.default');
+    config(['database.connections.webhook_race' => [...config('database.connections.sqlite'), 'database' => $database]]);
+
+    $script = <<<'PHP'
+        require 'vendor/autoload.php';
+        $app = require 'bootstrap/app.php';
+        $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $app->instance(App\Support\DnsResolver::class, new class extends App\Support\DnsResolver {
+            public function lookup(string $host): array { return ['93.184.216.34']; }
+        });
+        $manager = $app->make(App\Services\Webhooks\WebhookManager::class);
+        $startAt = (float) $argv[1];
+        $args = array_slice($argv, 2);
+        PHP."\n{$call}\n".<<<'PHP'
+        Illuminate\Support\Facades\DB::listen(function ($query): void {
+            if (str_starts_with($query->sql, 'select')) { usleep(200_000); }
+        });
+        while (microtime(true) < $startAt) { usleep(1000); }
+        try {
+            $call();
+            echo 'done';
+        } catch (Throwable $e) {
+            echo $e->getMessage();
+        }
+        PHP;
+
+    try {
+        Artisan::call('migrate', ['--database' => 'webhook_race', '--force' => true]);
+        DB::setDefaultConnection('webhook_race');
+
+        $arguments = [(string) (microtime(true) + 2), ...$arrange()];
+        $processes = array_map(function () use ($script, $arguments, $database): Process {
+            $process = new Process([PHP_BINARY, '-r', $script, '--', ...$arguments], base_path(), [
+                'APP_KEY' => config('app.key'),
+                'DB_CONNECTION' => 'sqlite',
+                'DB_DATABASE' => $database,
+                'QUEUE_CONNECTION' => 'database',
+            ], timeout: 25);
+            $process->start();
+
+            return $process;
+        }, [1, 2]);
+
+        $results = array_map(function (Process $process): string {
+            $process->wait();
+
+            return $process->getOutput().$process->getErrorOutput();
+        }, $processes);
+        sort($results);
+
+        $assert($results);
+    } finally {
+        DB::setDefaultConnection($original);
+        DB::purge('webhook_race');
+        @unlink($database);
+    }
 }
 
 test('turning off fails what was waiting, turning on starts clean', function (): void {
@@ -159,81 +230,78 @@ test('rotating keeps the old secret for 24 hours, and rotating again drops the o
     expect($webhook->fresh()->signingSecrets())->toBe([$third]);
 });
 
-test('rotating and creating start with a write, so they cannot deadlock on SQLite', function (): void {
-    $webhook = Webhook::factory()->create();
+test('every change locks with a write first, and the webhook before its deliveries', function (): void {
+    Queue::fake();
+    $delivery = WebhookDelivery::factory()->failed()->create();
+    $webhook = Webhook::query()->findOrFail($delivery->webhook_id);
     $user = User::factory()->create();
-    DB::enableQueryLog();
+    $statements = function (Closure $action): array {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $action();
 
-    webhookManager()->rotateSecret($webhook);
-    expect(DB::getQueryLog()[0]['query'])->toStartWith('update "webhooks"');
+        return array_map(
+            fn (array $query): string => Str::match('/^insert into|^update|count|exists/', $query['query']).' '.Str::match('/(?:from|into|update) "(\w+)"/', $query['query']),
+            DB::getQueryLog(),
+        );
+    };
 
-    DB::flushQueryLog();
-    webhookManager()->create($webhook->workspace_id, $user, ['name' => 'n8n', 'url' => 'https://hooks.example.com/in', 'events' => ['post.failed']]);
-    expect(DB::getQueryLog()[0]['query'])->toStartWith('update "workspaces"');
+    // SQLite can't wait for a lock once a transaction has read, and MySQL deadlocks when two orders meet.
+    expect($statements(fn () => webhookManager()->rotateSecret($webhook))[0])->toBe('update webhooks')
+        ->and(array_slice($statements(fn () => webhookManager()->create($webhook->workspace_id, $user, ['name' => 'n8n', 'url' => 'https://hooks.example.com/in', 'events' => ['post.failed']])), 0, 4))
+        ->toBe(['count webhooks', 'update workspaces', 'count webhooks', 'insert into webhooks'])
+        ->and($statements(fn () => webhookManager()->resend($delivery)))
+        ->toBe(['update webhooks', 'exists webhooks', 'update webhook_deliveries'])
+        ->and($statements(fn () => webhookManager()->sendTest($webhook)))
+        ->toBe(['update webhooks', 'exists webhooks', 'exists webhook_deliveries', 'insert into webhook_deliveries'])
+        ->and(array_slice($statements(fn () => app(WebhookHealth::class)->disable($webhook, WebhookDisabledReason::Manual)), 0, 2))
+        ->toBe(['update webhooks', 'update webhook_deliveries']);
+});
+
+test('a full workspace is refused before the URL is looked up', function (): void {
+    $workspace = Workspace::factory()->create();
+    Webhook::factory()->count(10)->for($workspace)->create();
+
+    expect(fn () => webhookManager()->create($workspace->id, User::factory()->create(), ['name' => 'n8n', 'url' => 'https://nowhere.example.com/in', 'events' => ['post.failed']]))
+        ->toThrow(ValidationException::class, 'A workspace can have up to 10 webhooks.');
 });
 
 test('two simultaneous creates cannot pass the limit', function (): void {
     $this->travelBack();
-    $database = (string) tempnam(sys_get_temp_dir(), 'webhook-limit');
-    $original = config('database.default');
-    config(['database.connections.webhook_limit' => [...config('database.connections.sqlite'), 'database' => $database]]);
 
-    // Waits 300 ms between counting and inserting, so without a lock both would count 9.
-    $script = <<<'PHP'
-        require 'vendor/autoload.php';
-        $app = require 'bootstrap/app.php';
-        $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-        $app->instance(App\Support\DnsResolver::class, new class extends App\Support\DnsResolver {
-            public function lookup(string $host): array { return ['93.184.216.34']; }
-        });
-        $user = App\Models\User::query()->findOrFail($argv[2]);
-        Illuminate\Support\Facades\DB::listen(function ($query): void {
-            if (str_contains($query->sql, 'count(*)')) { usleep(300_000); }
-        });
-        $manager = $app->make(App\Services\Webhooks\WebhookManager::class);
-        while (microtime(true) < (float) $argv[3]) { usleep(1000); }
-        try {
-            $manager->create($argv[1], $user, ['name' => 'n', 'url' => 'https://hooks.example.com/in', 'events' => ['post.failed']]);
-            echo 'created';
-        } catch (Throwable $e) {
-            echo $e->getMessage();
-        }
-        PHP;
+    raceWebhookManagers(
+        arrange: function (): array {
+            $workspace = Workspace::factory()->create();
+            Webhook::factory()->count(9)->for($workspace)->create();
 
-    try {
-        Artisan::call('migrate', ['--database' => 'webhook_limit', '--force' => true]);
-        DB::setDefaultConnection('webhook_limit');
+            return [$workspace->id, User::factory()->create()->id];
+        },
+        call: <<<'PHP'
+            $user = App\Models\User::query()->findOrFail($args[1]);
+            $call = fn () => $manager->create($args[0], $user, ['name' => 'n', 'url' => 'https://hooks.example.com/in', 'events' => ['post.failed']]);
+            PHP,
+        assert: function (array $results): void {
+            expect($results)->toBe(['A workspace can have up to 10 webhooks.', 'done'])
+                ->and(Webhook::query()->count())->toBe(10);
+        },
+    );
+});
 
-        $workspace = Workspace::factory()->create();
-        $user = User::factory()->create();
-        Webhook::factory()->count(9)->for($workspace)->create();
+test('two simultaneous test sends queue one', function (): void {
+    $this->travelBack();
 
-        $startAt = (string) (microtime(true) + 2);
-        $processes = array_map(function () use ($script, $workspace, $user, $startAt, $database): Process {
-            $process = new Process([PHP_BINARY, '-r', $script, '--', $workspace->id, $user->id, $startAt], base_path(), [
-                'APP_KEY' => config('app.key'),
-                'DB_CONNECTION' => 'sqlite',
-                'DB_DATABASE' => $database,
-            ], timeout: 25);
-            $process->start();
-
-            return $process;
-        }, [1, 2]);
-
-        $results = array_map(function (Process $process): string {
-            $process->wait();
-
-            return $process->getOutput().$process->getErrorOutput();
-        }, $processes);
-        sort($results);
-
-        expect($results)->toBe(['A workspace can have up to 10 webhooks.', 'created'])
-            ->and(Webhook::query()->count())->toBe(10);
-    } finally {
-        DB::setDefaultConnection($original);
-        DB::purge('webhook_limit');
-        @unlink($database);
-    }
+    raceWebhookManagers(
+        arrange: fn (): array => [Webhook::factory()->create()->id],
+        call: <<<'PHP'
+            $webhook = App\Models\Webhook::query()->findOrFail($args[0]);
+            $call = fn () => $manager->sendTest($webhook);
+            PHP,
+        assert: function (array $results): void {
+            expect($results)->toBe(['A test is already waiting to be sent.', 'done'])
+                ->and(WebhookDelivery::query()->count())->toBe(1)
+                ->and(DB::table('jobs')->count())->toBe(1);
+        },
+    );
 });
 
 test('resending twice queues one send', function (): void {
@@ -273,16 +341,38 @@ test('a resend keeps the same webhook-id and body', function (): void {
         && $request->body() === '{"type":"post.published","data":{"text":"é /"}}');
 });
 
+test('a resend clears the previous result', function (): void {
+    Queue::fake();
+    $delivery = WebhookDelivery::factory()->delivered()->create(['response_excerpt' => 'thanks', 'error' => 'old', 'duration_ms' => 84]);
+
+    $resent = webhookManager()->resend($delivery);
+
+    foreach ([$resent, $delivery->fresh()] as $row) {
+        expect($row->only(['status', 'attempts', 'delivered_at', 'response_code', 'response_excerpt', 'error', 'duration_ms']))->toBe([
+            'status' => WebhookDeliveryStatus::Pending,
+            'attempts' => 1,
+            'delivered_at' => null,
+            'response_code' => null,
+            'response_excerpt' => null,
+            'error' => null,
+            'duration_ms' => null,
+        ]);
+    }
+});
+
 test('a resend that cannot be queued is not left waiting', function (): void {
     Exceptions::fake();
-    $delivery = WebhookDelivery::factory()->failed()->create();
+    $delivery = WebhookDelivery::factory()->delivered()->create();
     Bus::partialMock()->shouldReceive('dispatch')->andThrow(new RuntimeException('queue is down'));
 
     $resent = webhookManager()->resend($delivery);
 
-    expect($resent->status)->toBe(WebhookDeliveryStatus::Failed)
-        ->and($resent->error)->toBe('Could not be queued.')
-        ->and($delivery->fresh()->status)->toBe(WebhookDeliveryStatus::Failed);
+    foreach ([$resent, $delivery->fresh()] as $row) {
+        expect($row->status)->toBe(WebhookDeliveryStatus::Failed)
+            ->and($row->error)->toBe('Could not be queued.')
+            ->and($row->delivered_at)->toBeNull()
+            ->and($row->response_code)->toBeNull();
+    }
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'queue is down');
 });
 
@@ -318,6 +408,23 @@ test('a test send works on any subscription and is refused while off', function 
         ->toThrow(WebhookActionRefused::class, 'This webhook is turned off. Turn it on first.');
     Http::assertSentCount(1);
     expect(WebhookDelivery::query()->count())->toBe(1);
+});
+
+test('a second test is refused only while the first is waiting', function (): void {
+    Queue::fake();
+    $webhook = Webhook::factory()->create();
+    WebhookDelivery::factory()->create(['webhook_id' => $webhook->id]);
+    WebhookDelivery::factory()->create(['event' => WebhookEvent::Test]);
+
+    $first = webhookManager()->sendTest($webhook);
+
+    expect(fn () => webhookManager()->sendTest($webhook))
+        ->toThrow(WebhookActionRefused::class, 'A test is already waiting to be sent.');
+    Queue::assertPushed(DeliverWebhook::class, 1);
+
+    $first->update(['status' => WebhookDeliveryStatus::Failed]);
+    webhookManager()->sendTest($webhook);
+    Queue::assertPushed(DeliverWebhook::class, 2);
 });
 
 test('lookups find nothing without a workspace in Context', function (): void {

@@ -239,16 +239,18 @@ test('deliveries page, filter and hide bodies; one delivery includes its body', 
     $webhook = Webhook::factory()->for($workspace)->create();
     $otherWebhook = Webhook::factory()->for($workspace)->create();
     WebhookDelivery::factory()->create(['webhook_id' => $otherWebhook->id]);
-    $deliver = fn (string $state, int $minutesAgo, WebhookEvent $event): WebhookDelivery => WebhookDelivery::factory()->{$state}()->create([
+    $deliver = fn (string $state, int $minutesAgo, WebhookEvent $event, int $idSuffix): WebhookDelivery => WebhookDelivery::factory()->{$state}()->create([
+        'id' => "019b0000-0000-7000-8000-00000000000{$idSuffix}",
         'webhook_id' => $webhook->id,
         'event' => $event,
         'created_at' => now()->subMinutes($minutesAgo),
         'body' => '{"type":"message.received","data":{"text":"private words"}}',
         'response_excerpt' => 'their answer',
     ]);
-    $first = $deliver('delivered', 3, WebhookEvent::MessageReceived);
-    $second = $deliver('failed', 2, WebhookEvent::MessageReceived);
-    $third = $deliver('failed', 1, WebhookEvent::PostPublished);
+    $third = $deliver('failed', 1, WebhookEvent::PostPublished, 1);
+    // Same moment on either side of the page break: the id decides.
+    $first = $deliver('delivered', 2, WebhookEvent::MessageReceived, 2);
+    $second = $deliver('failed', 2, WebhookEvent::MessageReceived, 3);
     $url = "/api/v1/webhooks/{$webhook->id}/deliveries";
 
     $page = $this->withToken($token)->getJson("{$url}?limit=2")
@@ -310,6 +312,10 @@ test('refused for members without the permission', function (string $method, str
         ->assertForbidden()
         ->assertJsonPath('message', 'This action is unauthorized.');
 
+    // The answer is the same for ids that don't exist, so it doesn't tell which ones do.
+    callWebhookRoute($token, $method, $path, (string) Str::uuid(), (string) Str::uuid())->assertForbidden();
+    callWebhookRoute($token, $method, $path, 'not-a-uuid', 'not-a-uuid')->assertForbidden();
+
     expect(Webhook::query()->sole()->getAttributes())->toEqual($webhook->fresh()->getAttributes())
         ->and($delivery->fresh()->status)->toBe(WebhookDeliveryStatus::Failed)
         ->and(WebhookDelivery::query()->count())->toBe(1);
@@ -362,6 +368,9 @@ test('test and resend queue one send and return the delivery', function (): void
         ->assertJsonPath('delivery.event', 'webhook.test')
         ->assertJsonPath('delivery.status', 'pending')
         ->assertJsonMissingPath('delivery.body');
+    $this->withToken($token)->postJson("/api/v1/webhooks/{$webhook->id}/test")
+        ->assertConflict()
+        ->assertExactJson(['message' => 'A test is already waiting to be sent.']);
     $this->withToken($token)->postJson("/api/v1/webhooks/{$webhook->id}/deliveries/{$delivery->id}/resend")
         ->assertStatus(202)
         ->assertJsonPath('delivery.id', $delivery->id)

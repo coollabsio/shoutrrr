@@ -51,14 +51,28 @@ class WebhookDispatcher
     }
 
     /**
-     * Queue one delivery, whatever the webhook subscribes to. The body is encoded
-     * here once; every attempt signs and sends these exact bytes.
+     * Queue one delivery, whatever the webhook subscribes to.
      *
      * @param  array<string, mixed>  $data
      */
     public function queue(Webhook $webhook, WebhookEvent $event, array $data, bool $manual = false): WebhookDelivery
     {
-        $delivery = WebhookDelivery::create([
+        $delivery = $this->store($webhook, $event, $data);
+        $this->push($delivery, $manual);
+
+        return $delivery;
+    }
+
+    /**
+     * Store a pending delivery, for the caller to push() once any transaction has
+     * committed. The body is encoded here once; every attempt signs and sends
+     * these exact bytes.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function store(Webhook $webhook, WebhookEvent $event, array $data): WebhookDelivery
+    {
+        return WebhookDelivery::create([
             'webhook_id' => $webhook->id,
             'workspace_id' => $webhook->workspace_id,
             'run_id' => (string) Str::uuid(),
@@ -72,10 +86,6 @@ class WebhookDispatcher
             'status' => WebhookDeliveryStatus::Pending,
             'attempts' => 0,
         ]);
-
-        $this->push($delivery, $manual);
-
-        return $delivery;
     }
 
     /**

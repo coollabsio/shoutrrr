@@ -21,4 +21,9 @@ final class WebhookActionRefused extends RuntimeException
     {
         return new self('This delivery is already waiting to be sent.');
     }
+
+    public static function testAlreadyWaiting(): self
+    {
+        return new self('A test is already waiting to be sent.');
+    }
 }

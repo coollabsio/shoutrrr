@@ -109,7 +109,10 @@ class WebhooksController extends Controller
      * Rotate a webhook's secret.
      *
      * Returns the new signing `secret`, which is not shown again. For 24 hours
-     * every request is signed with both the new and the old secret.
+     * every request is signed with both the new and the old secret. Only one
+     * old secret is kept: rotating again drops the original at once. So if you
+     * lost this response, don't just repeat the request. Rotate again only when
+     * you can give your receiver the new secret straight away.
      * `Idempotency-Key` is ignored here, because a stored response would
      * contain the secret.
      */
@@ -128,7 +131,8 @@ class WebhooksController extends Controller
      *
      * Queues one `webhook.test` delivery, whatever the webhook subscribes to,
      * and returns 202 with it; read the delivery to see the result. It is
-     * tried once. Returns 409 while the webhook is off.
+     * tried once. Returns 409 while the webhook is off or an earlier test is
+     * still waiting to be sent.
      */
     public function test(Request $request, string $id): JsonResponse
     {
@@ -142,6 +146,9 @@ class WebhooksController extends Controller
 
     private function findOrFail(string $id): Webhook
     {
+        // Before the lookup, so without the permission a wrong id looks the same as a right one.
+        $this->authorize('viewAny', Webhook::class);
+
         return $this->webhooks->find($id) ?? abort(404, 'No webhook with that id exists in this workspace.');
     }
 }
