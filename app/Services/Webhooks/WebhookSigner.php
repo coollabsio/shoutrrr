@@ -1,0 +1,35 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Webhooks;
+
+/**
+ * Standard Webhooks signing: `v1,` + base64 HMAC-SHA256 of "id.timestamp.body".
+ */
+class WebhookSigner
+{
+    private const string PREFIX = 'whsec_';
+
+    public static function newSecret(): string
+    {
+        return self::PREFIX.base64_encode(random_bytes(32));
+    }
+
+    /**
+     * One signature per secret, space-separated, so a receiver can verify against either.
+     *
+     * @param  list<string>  $secrets
+     */
+    public function sign(array $secrets, string $id, int $timestamp, string $body): string
+    {
+        $signedContent = "{$id}.{$timestamp}.{$body}";
+
+        return implode(' ', array_map(
+            static fn (string $secret): string => 'v1,'.base64_encode(
+                hash_hmac('sha256', $signedContent, (string) base64_decode(substr($secret, strlen(self::PREFIX)), true), true),
+            ),
+            $secrets,
+        ));
+    }
+}
