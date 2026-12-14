@@ -13,6 +13,8 @@ use App\Models\WebhookDelivery;
 use App\Models\Workspace;
 use App\Services\Webhooks\WebhookHealth;
 use App\Services\Webhooks\WebhookManager;
+use App\Services\Webhooks\WebhookSigner;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Context;
@@ -228,6 +230,57 @@ test('rotating keeps the old secret for 24 hours, and rotating again drops the o
 
     $this->travel(24)->hours();
     expect($webhook->fresh()->signingSecrets())->toBe([$third]);
+});
+
+/** Store a webhook's secrets as they are after the server's APP_KEY was replaced. */
+function loseWebhookSecrets(Webhook $webhook): void
+{
+    $oldKey = new Encrypter(random_bytes(32), 'AES-256-CBC');
+
+    DB::table('webhooks')->where('id', $webhook->id)->update([
+        'secret' => $oldKey->encryptString(WebhookSigner::newSecret()),
+        'previous_secret' => $oldKey->encryptString(WebhookSigner::newSecret()),
+        'previous_secret_expires_at' => now()->addHour(),
+    ]);
+}
+
+test('a secret that can no longer be read is replaced without keeping it', function (): void {
+    $webhook = Webhook::factory()->create();
+    loseWebhookSecrets($webhook);
+
+    $secret = webhookManager()->rotateSecret($webhook->fresh());
+
+    expect($webhook->fresh()->signingSecrets())->toBe([$secret])
+        ->and($webhook->fresh()->previous_secret)->toBeNull()
+        ->and($webhook->fresh()->previous_secret_expires_at)->toBeNull();
+
+    $next = webhookManager()->rotateSecret($webhook->fresh());
+    expect($webhook->fresh()->signingSecrets())->toBe([$next, $secret]);
+});
+
+test('a webhook whose secret can no longer be read can still be managed', function (): void {
+    Queue::fake();
+    [, $workspace, $token] = issuedKey();
+    $webhook = Webhook::factory()->for($workspace)->create();
+    loseWebhookSecrets($webhook);
+    $path = "/api/v1/webhooks/{$webhook->id}";
+    $this->withToken($token);
+
+    $this->getJson('/api/v1/webhooks')->assertOk()->assertJsonPath('data.0.id', $webhook->id);
+    $this->getJson($path)->assertOk();
+    $this->patchJson($path, ['name' => 'Renamed', 'url' => 'https://new.example.com/in', 'events' => ['post.failed']])
+        ->assertOk()
+        ->assertJsonPath('webhook.name', 'Renamed')
+        ->assertJsonPath('webhook.url', 'https://new.example.com/in')
+        ->assertJsonPath('webhook.events', ['post.failed']);
+    $this->patchJson($path, ['enabled' => false])->assertOk()->assertJsonPath('webhook.status', 'off');
+    $this->patchJson($path, ['enabled' => true])->assertOk()->assertJsonPath('webhook.status', 'working');
+    $secret = $this->postJson("{$path}/rotate-secret")->assertOk()->json('secret');
+    expect($webhook->fresh()->signingSecrets())->toBe([$secret]);
+
+    loseWebhookSecrets($webhook);
+    $this->deleteJson($path)->assertOk();
+    expect(Webhook::query()->count())->toBe(0);
 });
 
 test('every change locks with a write first, and the webhook before its deliveries', function (): void {

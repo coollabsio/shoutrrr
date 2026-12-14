@@ -15,6 +15,7 @@ use App\Models\Workspace;
 use App\Support\ApiCursor;
 use App\Support\UuidKey;
 use App\Support\WebhookDeliveryView;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -232,7 +233,8 @@ final readonly class WebhookManager
 
     /**
      * Replace the signing secret and return the new one, which is shown only
-     * here. The old one keeps signing for a day, so receivers can switch over.
+     * here. The old one keeps signing for a day, so receivers can switch over,
+     * unless it can't be read any more because the server's APP_KEY was changed.
      */
     public function rotateSecret(Webhook $webhook): string
     {
@@ -243,11 +245,15 @@ final readonly class WebhookManager
 
             // Read under the lock: the loaded model may hold a secret someone else has replaced.
             $current = $this->row($webhook)->firstOrFail();
-            $current->update([
-                'previous_secret' => $current->secret,
-                'previous_secret_expires_at' => now()->addHours(self::OLD_SECRET_HOURS),
+            $oldSecret = $this->readableSecret($current);
+            $current->fill([
+                'previous_secret' => $oldSecret,
+                'previous_secret_expires_at' => $oldSecret === null ? null : now()->addHours(self::OLD_SECRET_HOURS),
                 'secret' => $secret,
             ]);
+
+            // Not save(): to find what changed it decrypts the old values, which may be unreadable.
+            $this->row($webhook)->update(Arr::only($current->getAttributes(), ['previous_secret', 'previous_secret_expires_at', 'secret']));
         });
 
         $webhook->refresh();
@@ -438,6 +444,15 @@ final readonly class WebhookManager
             $this->sender->assertAllowedUrl($url);
         } catch (RuntimeException $e) {
             throw ValidationException::withMessages(['url' => $e->getMessage()]);
+        }
+    }
+
+    private function readableSecret(Webhook $webhook): ?string
+    {
+        try {
+            return $webhook->secret;
+        } catch (DecryptException) {
+            return null;
         }
     }
 
