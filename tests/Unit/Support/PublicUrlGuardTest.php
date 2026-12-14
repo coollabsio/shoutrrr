@@ -14,18 +14,40 @@ test('non-public addresses are refused', fn (string $ip) => expect(app(PublicUrl
     ->with([
         '127.0.0.1', '10.0.0.1', '169.254.169.254', '100.64.0.1', '198.18.0.1', '0.0.0.0', '224.0.0.1',
         '::1', 'fd00::1', 'fe80::1', 'ff02::1', '::ffff:10.0.0.1', '64:ff9b::a00:1', '2002:a00:1::',
+        'fec0::1', '::7f00:1', '::a9fe:a9fe', '3fff::1', '5f00::1', '100:0:0:1::1', '4000::1',
     ]);
 
-test('odd spellings of internal addresses are refused', function (string $host, array $dns): void {
+test('odd spellings of internal addresses are refused', function (string $host, array $dns, string $message): void {
     fakeDns($dns);
 
-    expect(fn () => app(PublicUrlGuard::class)->addresses($host))->toThrow(RuntimeException::class);
+    expect(fn () => app(PublicUrlGuard::class)->addresses($host))->toThrow(RuntimeException::class, $message);
 })->with([
-    ['2130706433', ['2130706433' => ['127.0.0.1']]],
-    ['127.0.0.1.', ['127.0.0.1.' => ['127.0.0.1']]],
-    ['LOCALHOST', []], ['localhost.', ['localhost.' => ['127.0.0.1']]],
-    ['printer.local', []], ['db.internal', []], ['[::ffff:10.0.0.1]', []],
+    ['2130706433', ['2130706433' => ['127.0.0.1']], 'That host resolves to a private or reserved address.'],
+    ['127.0.0.1.', ['127.0.0.1.' => ['127.0.0.1']], 'That host is not allowed.'],
+    ['LOCALHOST', ['localhost' => ['93.184.216.34']], 'That host is not allowed.'],
+    ['localhost.', ['localhost.' => ['127.0.0.1']], 'That host is not allowed.'],
+    ['printer.local', ['printer.local' => ['93.184.216.34']], 'That host is not allowed.'],
+    ['db.internal', ['db.internal' => ['93.184.216.34']], 'That host is not allowed.'],
+    ['[::ffff:10.0.0.1]', [], 'That host resolves to a private or reserved address.'],
 ]);
+
+test('hosts curl would rewrite before connecting are refused even for a public answer', function (string $host, bool $allowPrivate): void {
+    fakeDns([strtolower($host) => ['93.184.216.34']]);
+
+    expect(fn () => app(PublicUrlGuard::class)->addresses($host, $allowPrivate))
+        ->toThrow(RuntimeException::class, 'That host is not allowed.');
+})->with([
+    'unicode' => ['bücher.example', false],
+    'unicode, private allowed' => ['bücher.example', true],
+    'percent-encoded' => ['a%62.example', false],
+    'percent-encoded, private allowed' => ['a%62.example', true],
+]);
+
+test('punycode hosts are allowed', function (): void {
+    fakeDns(['xn--bcher-kva.example' => ['93.184.216.34']]);
+
+    expect(app(PublicUrlGuard::class)->addresses('xn--bcher-kva.example'))->toBe(['93.184.216.34']);
+});
 
 test('a trailing dot is refused as not allowed', function (): void {
     fakeDns(['example.com.' => ['93.184.216.34']]);
@@ -66,8 +88,10 @@ test('private networks can be allowed', function (): void {
 });
 
 test('the image and video fetchers refuse carrier-grade NAT addresses', function (): void {
+    $message = 'That host resolves to a private or reserved address.';
+
     expect(fn () => (new SafeImageFetcher(new HttpFactory))->fetch('http://100.64.0.1/x'))
-        ->toThrow(RuntimeException::class);
+        ->toThrow(RuntimeException::class, $message);
     expect(fn () => (new SafeVideoFetcher(new HttpFactory))->fetch('http://100.64.0.1/x'))
-        ->toThrow(RuntimeException::class);
+        ->toThrow(RuntimeException::class, $message);
 });
