@@ -57,6 +57,9 @@ class WebhookDelivery extends Model
     use HasUuids;
     use HasWorkspaceScope;
 
+    /** The error of a delivery dropped because its webhook was off. */
+    public const string ERROR_TURNED_OFF = 'The webhook was turned off.';
+
     /**
      * @return array<string, string>
      */

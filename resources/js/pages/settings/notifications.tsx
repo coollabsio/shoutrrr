@@ -36,6 +36,11 @@ const EVENTS: { key: string; label: string; description: string }[] = [
         label: 'Account needs attention',
         description: 'When a connected account must be reconnected.',
     },
+    {
+        key: 'webhook_disabled',
+        label: 'Webhook turned off',
+        description: 'When a webhook stops because its receiver keeps failing.',
+    },
 ];
 
 export default function Notifications() {
@@ -102,7 +107,9 @@ export default function Notifications() {
                                     in_app: true,
                                     mail:
                                         event.key === 'publish_failed' ||
-                                        event.key === 'account_needs_attention',
+                                        event.key ===
+                                            'account_needs_attention' ||
+                                        event.key === 'webhook_disabled',
                                 };
 
                                 return (

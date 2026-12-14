@@ -6,6 +6,7 @@ use App\Enums\McpAccess;
 use App\Enums\Platform;
 use App\Enums\PostStatus;
 use App\Enums\WorkspaceRole;
+use App\Jobs\DeliverWebhook;
 use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
 use App\Models\McpGrantWorkspace;
@@ -19,6 +20,7 @@ use App\Services\Publishing\Contracts\PublishConnector;
 use App\Services\Publishing\PublishConnectorRegistry;
 use App\Support\DnsResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Pipeline\Pipeline;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Str;
 use Illuminate\Testing\Fluent\AssertableJson;
@@ -180,6 +182,22 @@ function startLocalHttpServer(string $router): array
             array_values(array_filter(explode("\n", (string) file_get_contents($log)))),
         ),
     ];
+}
+
+/**
+ * Run a webhook job once the way a worker does, through its middleware, with
+ * release(), delete() and fail() recorded on the job instead of a real queue.
+ */
+function runWebhookJob(DeliverWebhook $job): DeliverWebhook
+{
+    $job->withFakeQueueInteractions();
+
+    (new Pipeline(app()))
+        ->send($job)
+        ->through($job->middleware())
+        ->then(fn (DeliverWebhook $job): mixed => app()->call([$job, 'handle']));
+
+    return $job;
 }
 
 /**
