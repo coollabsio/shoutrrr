@@ -61,6 +61,9 @@ class WebhookDelivery extends Model
     /** The error of a delivery dropped because its webhook was off. */
     public const string ERROR_TURNED_OFF = 'The webhook was turned off.';
 
+    /** The error of a delivery left pending after its queue job can no longer exist. */
+    public const string ERROR_LOST = 'The queue lost this delivery.';
+
     /**
      * @return array<string, string>
      */

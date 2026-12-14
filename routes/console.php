@@ -10,6 +10,7 @@ use App\Console\Commands\PruneAbandonedUploads;
 use App\Console\Commands\PruneIdempotencyKeys;
 use App\Console\Commands\PruneMcpBindings;
 use App\Console\Commands\PruneUsageEvents;
+use App\Console\Commands\PruneWebhookDeliveries;
 use App\Console\Commands\ReconcileSyncFanOut;
 use App\Console\Commands\ReconcileUsageCounters;
 use App\Console\Commands\RefreshCommunityStats;
@@ -51,6 +52,7 @@ if (config('sync.enabled')) {
 
 Schedule::command(ReconcileUsageCounters::class)->dailyAt('02:10')->withoutOverlapping();
 Schedule::command(PruneUsageEvents::class)->dailyAt('02:20');
+Schedule::command(PruneWebhookDeliveries::class)->dailyAt('02:30');
 
 if (! config('subscriptions.enabled')) {
     Schedule::command(RefreshCommunityStats::class)->daily()->withoutOverlapping();

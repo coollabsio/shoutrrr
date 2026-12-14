@@ -1,5 +1,9 @@
 <?php
 
+use App\Enums\WebhookEvent;
+use App\Services\Webhooks\WebhookSigner;
+use Illuminate\Support\Facades\Process;
+
 test('openapi spec is publicly reachable without a bearer token', function (): void {
     $response = $this->getJson('/api/v1/openapi.json');
 
@@ -99,3 +103,80 @@ test('openapi spec offers Idempotency-Key on comment replies and explains the se
     expect($headerNames)->toContain('Idempotency-Key')
         ->and($response->json('info.description'))->toContain('may have reached the platform');
 });
+
+test('openapi spec documents webhooks', function (): void {
+    $spec = $this->getJson('/api/v1/openapi.json')->json();
+    $methods = fn (string $path): array => array_keys($spec['paths'][$path] ?? []);
+
+    expect($methods('/webhooks'))->toEqualCanonicalizing(['get', 'post'])
+        ->and($methods('/webhooks/{id}'))->toEqualCanonicalizing(['get', 'patch', 'delete'])
+        ->and($methods('/webhooks/{id}/rotate-secret'))->toBe(['post'])
+        ->and($methods('/webhooks/{id}/test'))->toBe(['post'])
+        ->and($methods('/webhooks/{id}/deliveries'))->toBe(['get'])
+        ->and($methods('/webhooks/{id}/deliveries/{deliveryId}'))->toBe(['get'])
+        ->and($methods('/webhooks/{id}/deliveries/{deliveryId}/resend'))->toBe(['post']);
+
+    $description = $spec['info']['description'];
+
+    foreach (WebhookEvent::cases() as $event) {
+        expect($description)->toContain("`{$event->value}`");
+    }
+
+    expect($description)
+        ->toContain('`webhook-id`')
+        ->toContain('`webhook-timestamp`')
+        ->toContain('`webhook-signature`')
+        ->toContain('at least once')
+        ->toContain('Order is not guaranteed')
+        ->toContain('Comments and direct messages are not instant')
+        ->toContain('written by strangers');
+});
+
+test('openapi spec describes the webhook limits the code applies', function (): void {
+    config(['webhooks.timeout' => 7]);
+    $description = $this->getJson('/api/v1/openapi.json')->json('info.description');
+
+    expect(config('webhooks.retry_minutes'))->toBe([1, 5, 30, 120, 360, 720, 1440])
+        ->and(config('webhooks.seconds_per_minute_per_webhook'))->toBe(10)
+        ->and(config('webhooks.retention_days'))->toBe(30)
+        ->and($description)
+        ->toContain('1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours, 12 hours and 24 hours')
+        ->toContain('give up after 8 tries, or 3 days after the event')
+        ->toContain('within 7 seconds')
+        ->toContain('10 seconds per minute')
+        ->toContain('kept for 30 days');
+});
+
+test('openapi spec does not offer Idempotency-Key where the response carries a webhook secret', function (): void {
+    $paths = $this->getJson('/api/v1/openapi.json')->json('paths');
+    $headerNames = fn (array $operation): array => collect($operation['parameters'] ?? [])
+        ->where('in', 'header')->pluck('name')->all();
+
+    expect($headerNames($paths['/webhooks']['post']))->not->toContain('Idempotency-Key')
+        ->and($headerNames($paths['/webhooks/{id}/rotate-secret']['post']))->not->toContain('Idempotency-Key')
+        ->and($headerNames($paths['/webhooks/{id}']['patch']))->toContain('Idempotency-Key')
+        ->and($headerNames($paths['/webhooks/{id}/test']['post']))->toContain('Idempotency-Key');
+});
+
+test('the signature check in the openapi spec accepts our signatures and nothing else', function (): void {
+    $description = $this->getJson('/api/v1/openapi.json')->json('info.description');
+    expect(preg_match('/```js\n(.+?)\n```/s', $description, $match))->toBe(1);
+
+    $secret = WebhookSigner::newSecret();
+    $oldSecret = WebhookSigner::newSecret();
+    $body = '{"text":"héllo"}';
+    $call = function (int $timestamp, string $sentBody) use ($secret, $oldSecret, $body): string {
+        return json_encode([$secret, [
+            'webhook-id' => 'msg_1',
+            'webhook-timestamp' => (string) $timestamp,
+            'webhook-signature' => app(WebhookSigner::class)->sign([$oldSecret, $secret], 'msg_1', $timestamp, $body),
+        ], $sentBody], JSON_THROW_ON_ERROR);
+    };
+
+    $script = $match[1]."\nconsole.log(JSON.stringify(["
+        .implode(',', [$call(time(), $body), $call(time(), '{"text":"other"}'), $call(time() - 600, $body)])
+        .'].map((args) => isFromShoutrrr(...args))));';
+    $result = Process::input($script)->run(['node', '--input-type=module', '-']);
+
+    expect($result->output())->toBe("[true,false,false]\n");
+})->skip(fn (): bool => ! Process::run(['sh', '-c', 'command -v node'])->successful(), 'node is not installed');

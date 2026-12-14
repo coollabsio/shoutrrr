@@ -26,9 +26,10 @@ class WebhookDeliveriesController extends Controller
     /**
      * List a webhook's deliveries.
      *
-     * Newest first, without bodies. `status` is `pending`, `delivered` or
-     * `failed`; a pending delivery that was tried before has its next try in
-     * `next_attempt_at`.
+     * Newest first, with the fields of `GET /webhooks/{id}/deliveries/{deliveryId}`
+     * except `body` and `response_excerpt`. Delivered and failed ones are kept for
+     * 30 days. `status` is `pending`, `delivered` or `failed`; a pending delivery
+     * that was tried before has its next try in `next_attempt_at`.
      */
     public function index(Request $request, string $id): JsonResponse
     {

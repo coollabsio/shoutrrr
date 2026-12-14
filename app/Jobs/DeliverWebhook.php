@@ -36,7 +36,8 @@ class DeliverWebhook implements Interruptible, ReleasableJob, ShouldQueue
 
     private const int GIVE_UP_AFTER_DAYS = 3;
 
-    private const int QUEUE_EXPIRY_DAYS = 7;
+    /** How long the queue keeps a run, from the event or, for a manual run, from when it was queued. */
+    public const int QUEUE_EXPIRY_DAYS = 7;
 
     private const string ERROR_NOT_SENT = 'The delivery could not be sent.';
 

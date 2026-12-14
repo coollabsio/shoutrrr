@@ -60,6 +60,10 @@ class WebhooksController extends Controller
      * shown again, so store it now. `Idempotency-Key` is ignored here, because
      * a stored response would contain the secret. The URL must use https and
      * lead to a public address.
+     *
+     * The introduction of this document, under "Webhooks", says what each event
+     * carries, how to check the signature, and when we retry, give up and turn a
+     * webhook off.
      */
     public function store(Request $request): JsonResponse
     {
