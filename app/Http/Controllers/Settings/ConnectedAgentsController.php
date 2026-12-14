@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\McpGrantWorkspace;
 use App\Models\User;
 use App\Services\Mcp\ConnectedAgents;
+use App\Support\UuidKey;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -38,9 +39,7 @@ class ConnectedAgentsController extends Controller
         $workspaceId = $user->current_workspace_id;
         abort_if($workspaceId === null, 404);
 
-        $connection = McpGrantWorkspace::query()
-            ->where('workspace_id', $workspaceId)
-            ->find($grant);
+        $connection = UuidKey::find(McpGrantWorkspace::query()->where('workspace_id', $workspaceId), $grant);
         abort_if($connection === null, 404);
 
         abort_unless(

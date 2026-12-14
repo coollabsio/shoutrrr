@@ -13,6 +13,7 @@ use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Models\Workspace;
 use App\Support\ApiCursor;
+use App\Support\UuidKey;
 use App\Support\WebhookDeliveryView;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -106,11 +107,7 @@ final readonly class WebhookManager
     {
         $workspaceId = $this->workspaceId();
 
-        if ($workspaceId === null || ! Str::isUuid($id)) {
-            return null;
-        }
-
-        return $this->inWorkspace($workspaceId)->find($id);
+        return $workspaceId === null ? null : UuidKey::find($this->inWorkspace($workspaceId), $id);
     }
 
     /**
@@ -120,14 +117,15 @@ final readonly class WebhookManager
     {
         $workspaceId = $this->workspaceId();
 
-        if ($workspaceId === null || ! Str::isUuid($id)) {
+        if ($workspaceId === null) {
             return null;
         }
 
-        return WebhookDelivery::withoutGlobalScopes()
+        $deliveries = WebhookDelivery::withoutGlobalScopes()
             ->where('workspace_id', $workspaceId)
-            ->where('webhook_id', $webhook->id)
-            ->find($id);
+            ->where('webhook_id', $webhook->id);
+
+        return UuidKey::find($deliveries, $id);
     }
 
     /**

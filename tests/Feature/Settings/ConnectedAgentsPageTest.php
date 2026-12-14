@@ -94,3 +94,12 @@ test('another workspace\'s grant is 404', function () {
 
     $this->actingAs($owner)->delete("/settings/workspace/agents/{$grant->id}")->assertNotFound();
 });
+
+test('a malformed grant id is 404', function () {
+    [$owner] = agentsPageUserInWorkspace('owner');
+    $queries = queriesBinding('not-a-uuid');
+
+    $this->actingAs($owner)->delete('/settings/workspace/agents/not-a-uuid')->assertNotFound();
+
+    expect($queries->getArrayCopy())->toBe([]);
+});

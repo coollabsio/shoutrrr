@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Enums\Platform;
+use App\Models\AccountSet;
 use App\Models\ConnectedAccount;
 use App\Models\Conversation;
 use App\Models\Post;
@@ -45,6 +46,8 @@ test('a malformed id in the path is a 404', function (string $method, string $pa
     'reply to a comment' => ['POST', 'comments/not-a-uuid/replies', 'No comment with that id exists in this workspace.'],
     'read a conversation' => ['GET', 'conversations/not-a-uuid/messages', 'No conversation with that id exists in this workspace.'],
     'show a webhook' => ['GET', 'webhooks/not-a-uuid', 'No webhook with that id exists in this workspace.'],
+    'update an account set' => ['PATCH', 'account-sets/not-a-uuid', 'No account set with that id exists in this workspace.'],
+    'delete an account set' => ['DELETE', 'account-sets/not-a-uuid', 'No account set with that id exists in this workspace.'],
 ]);
 
 test('a malformed id in a post body is a 422 on its field', function (array $body, string $field): void {
@@ -69,6 +72,20 @@ test('a malformed id in a post body is a 422 on its field', function (array $bod
     ],
     'a media id' => [['media_ids' => ['not-a-uuid']], 'media_ids.0'],
 ]);
+
+test('a malformed account id in an account set is a 422', function (): void {
+    [, $workspace, $token] = issuedKey();
+    $set = AccountSet::factory()->create(['workspace_id' => $workspace->id, 'name' => 'Before']);
+    $queries = queriesBinding('not-a-uuid');
+    $body = ['name' => 'After', 'connected_account_ids' => ['not-a-uuid']];
+    $errors = ['connected_account_ids.0' => ['The connected_account_ids.0 field must be a valid UUID.']];
+
+    $this->withToken($token)->postJson('/api/v1/account-sets', $body)->assertUnprocessable()->assertJsonPath('errors', $errors);
+    $this->withToken($token)->patchJson("/api/v1/account-sets/{$set->id}", $body)->assertUnprocessable()->assertJsonPath('errors', $errors);
+
+    expect($queries->getArrayCopy())->toBe([])
+        ->and(AccountSet::query()->pluck('name')->all())->toBe(['Before']);
+});
 
 test('a destination of all accounts ignores its id', function (): void {
     [, $workspace, $token] = issuedKey();
@@ -130,4 +147,4 @@ test('a list refuses a cursor it did not issue', function (string $path): void {
     $this->withToken($token)->getJson("{$path}?cursor=")->assertOk();
 
     expect($queries->getArrayCopy())->toBe([]);
-})->with(['posts', 'connected-accounts', 'posts/{post}/shares']);
+})->with(['posts', 'connected-accounts', 'account-sets', 'posts/{post}/shares']);

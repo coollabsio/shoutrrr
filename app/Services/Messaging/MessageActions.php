@@ -16,6 +16,7 @@ use App\Models\DirectMessage;
 use App\Models\PostMedia;
 use App\Services\Publishing\TokenManager;
 use App\Support\ReplyMediaRules;
+use App\Support\UuidKey;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Log;
@@ -46,15 +47,16 @@ final readonly class MessageActions
     {
         $workspaceId = Context::get('workspace_id');
 
-        if (! is_string($workspaceId) || $workspaceId === '' || ! Str::isUuid($id)) {
+        if (! is_string($workspaceId) || $workspaceId === '') {
             return null;
         }
 
-        return Conversation::query()
+        $conversations = Conversation::query()
             ->withoutGlobalScopes()
             ->where('workspace_id', $workspaceId)
-            ->with('account')
-            ->find($id);
+            ->with('account');
+
+        return UuidKey::find($conversations, $id);
     }
 
     /**

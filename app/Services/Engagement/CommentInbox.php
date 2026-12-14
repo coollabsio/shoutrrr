@@ -6,6 +6,7 @@ namespace App\Services\Engagement;
 
 use App\Enums\ReplyStatus;
 use App\Models\PostTargetReply;
+use App\Support\UuidKey;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -13,7 +14,6 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use WeakMap;
 
 /**
@@ -148,15 +148,16 @@ final class CommentInbox
     {
         $workspaceId = Context::get('workspace_id');
 
-        if (! is_string($workspaceId) || $workspaceId === '' || ! Str::isUuid($id)) {
+        if (! is_string($workspaceId) || $workspaceId === '') {
             return null;
         }
 
-        return PostTargetReply::query()
+        $replies = PostTargetReply::query()
             ->withoutGlobalScopes()
             ->where('workspace_id', $workspaceId)
-            ->with(['target.post', 'target.account'])
-            ->find($id);
+            ->with(['target.post', 'target.account']);
+
+        return UuidKey::find($replies, $id);
     }
 
     /**
