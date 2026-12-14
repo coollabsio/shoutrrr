@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\StoresDatesInUtc;
 use Database\Factories\AccountSetFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -28,7 +29,7 @@ use Override;
 class AccountSet extends Model
 {
     /** @use HasFactory<AccountSetFactory> */
-    use HasFactory, HasUuids, HasWorkspaceScope;
+    use HasFactory, HasUuids, HasWorkspaceScope, StoresDatesInUtc;
 
     #[Override]
     protected function casts(): array

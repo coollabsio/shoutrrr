@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use Database\Factories\PostingScheduleSlotFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -30,7 +31,7 @@ use Override;
 class PostingScheduleSlot extends Model
 {
     /** @use HasFactory<PostingScheduleSlotFactory> */
-    use HasFactory, HasUuids;
+    use HasFactory, HasUuids, StoresDatesInUtc;
 
     /**
      * @return array<string, string>

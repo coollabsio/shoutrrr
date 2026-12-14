@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\StoresDatesInUtc;
 use Database\Factories\WorkspaceMentionFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -27,7 +28,7 @@ use Override;
 class WorkspaceMention extends Model
 {
     /** @use HasFactory<WorkspaceMentionFactory> */
-    use HasFactory, HasUuids, HasWorkspaceScope;
+    use HasFactory, HasUuids, HasWorkspaceScope, StoresDatesInUtc;
 
     /**
      * @return array<string, string>

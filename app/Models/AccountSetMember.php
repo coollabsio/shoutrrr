@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 
@@ -14,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\Pivot;
  */
 class AccountSetMember extends Pivot
 {
-    use HasUuids;
+    use HasUuids, StoresDatesInUtc;
 
     public $incrementing = false;
 

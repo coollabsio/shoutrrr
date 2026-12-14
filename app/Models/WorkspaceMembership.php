@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use App\Enums\WorkspaceRole;
 use Database\Factories\WorkspaceMembershipFactory;
 use Illuminate\Database\Eloquent\Attributes\Appends;
@@ -25,7 +26,7 @@ use Override;
 class WorkspaceMembership extends Model
 {
     /** @use HasFactory<WorkspaceMembershipFactory> */
-    use HasFactory, HasUuids;
+    use HasFactory, HasUuids, StoresDatesInUtc;
 
     protected static function booted(): void
     {

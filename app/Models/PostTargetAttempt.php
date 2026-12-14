@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use App\Enums\ErrorKind;
 use Carbon\CarbonImmutable;
 use Database\Factories\PostTargetAttemptFactory;
@@ -40,7 +41,7 @@ use Override;
 class PostTargetAttempt extends Model
 {
     /** @use HasFactory<PostTargetAttemptFactory> */
-    use HasFactory, HasUuids;
+    use HasFactory, HasUuids, StoresDatesInUtc;
 
     /**
      * @return array<string, string>

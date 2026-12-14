@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use Carbon\CarbonImmutable;
 use Database\Factories\AccountMetricFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -26,7 +27,7 @@ use Override;
 class AccountMetric extends Model
 {
     /** @use HasFactory<AccountMetricFactory> */
-    use HasFactory, HasUuids;
+    use HasFactory, HasUuids, StoresDatesInUtc;
 
     /** @return array<string, string> */
     #[Override]

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use Carbon\CarbonImmutable;
 use Database\Factories\ConnectedAccountNativeWatchFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -21,7 +22,7 @@ use Override;
 class ConnectedAccountNativeWatch extends Model
 {
     /** @use HasFactory<ConnectedAccountNativeWatchFactory> */
-    use HasFactory;
+    use HasFactory, StoresDatesInUtc;
 
     protected $primaryKey = 'connected_account_id';
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use Database\Factories\ConnectedAccountSecretFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\WithoutIncrementing;
@@ -30,7 +31,7 @@ use Override;
 class ConnectedAccountSecret extends Model
 {
     /** @use HasFactory<ConnectedAccountSecretFactory> */
-    use HasFactory;
+    use HasFactory, StoresDatesInUtc;
 
     #[Override]
     protected $primaryKey = 'connected_account_id';

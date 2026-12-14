@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\StoresDatesInUtc;
 use App\Services\Media\DerivedMedia;
 use App\Support\FileStorage;
 use Database\Factories\PostMediaFactory;
@@ -54,7 +55,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class PostMedia extends Model
 {
     /** @use HasFactory<PostMediaFactory> */
-    use HasFactory, HasUuids, HasWorkspaceScope;
+    use HasFactory, HasUuids, HasWorkspaceScope, StoresDatesInUtc;
 
     protected $table = 'post_media';
 
