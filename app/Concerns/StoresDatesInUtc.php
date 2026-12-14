@@ -9,7 +9,7 @@ namespace App\Concerns;
  */
 trait StoresDatesInUtc
 {
-    public function fromDateTime(mixed $value): ?string
+    public function fromDateTime(mixed $value)
     {
         return parent::fromDateTime(empty($value) ? $value : $this->asDateTime($value)->setTimezone(config('app.timezone')));
     }
