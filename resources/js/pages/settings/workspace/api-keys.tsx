@@ -75,7 +75,7 @@ export default function ApiKeys({ apiKeys }: Props) {
         const confirmed = await confirm({
             title: `Revoke “${key.name}”?`,
             description:
-                'Anything using this key loses access immediately. This cannot be undone.',
+                'Anything using this key loses access immediately. This cannot be undone. Webhooks it added keep running. Check them under Webhooks.',
             actionLabel: 'Revoke key',
             destructive: true,
         });

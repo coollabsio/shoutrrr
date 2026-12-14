@@ -58,7 +58,7 @@ export default function ConnectedAgents({ agents, canManage, mcpUrl }: Props) {
         const confirmed = await confirm({
             title: `Disconnect “${agent.agent_name}”?`,
             description:
-                'This agent loses access to this workspace immediately. It can be connected again later.',
+                'This agent loses access to this workspace immediately. It can be connected again later. Webhooks it added keep running. Check them under Webhooks.',
             actionLabel: 'Disconnect',
             destructive: true,
         });
