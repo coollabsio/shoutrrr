@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use Database\Factories\ApiKeyFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -25,7 +26,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class ApiKey extends Model
 {
     /** @use HasFactory<ApiKeyFactory> */
-    use HasFactory;
+    use HasFactory, StoresDatesInUtc;
 
     use HasUuids;
 

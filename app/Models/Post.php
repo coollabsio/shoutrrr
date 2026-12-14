@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\StoresDatesInUtc;
 use App\Enums\PostOrigin;
 use App\Enums\PostStatus;
 use Carbon\CarbonImmutable;
@@ -55,7 +56,7 @@ use Override;
 class Post extends Model
 {
     /** @use HasFactory<PostFactory> */
-    use HasFactory, HasUuids, HasWorkspaceScope;
+    use HasFactory, HasUuids, HasWorkspaceScope, StoresDatesInUtc;
 
     /**
      * @var array<string, mixed>
