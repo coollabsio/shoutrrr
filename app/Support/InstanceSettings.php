@@ -6,6 +6,7 @@ namespace App\Support;
 
 use App\Enums\InstanceRole;
 use App\Enums\Platform;
+use App\Enums\WebhookEvent;
 use App\Models\InstanceSetting;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
@@ -92,6 +93,34 @@ class InstanceSettings
     public function messagesEnabled(): bool
     {
         return $this->boolean('messages_enabled', (bool) config('messages.enabled'));
+    }
+
+    /** Whether this server sends the event at all: comments and direct messages can be switched off. */
+    public function sendsWebhookEvent(WebhookEvent $event): bool
+    {
+        return match ($event) {
+            WebhookEvent::CommentReceived => $this->engagementEnabled(),
+            WebhookEvent::MessageReceived => $this->messagesEnabled(),
+            default => true,
+        };
+    }
+
+    /**
+     * The events a webhook can subscribe to that this server doesn't send now.
+     *
+     * @return list<string>
+     */
+    public function switchedOffWebhookEvents(): array
+    {
+        $events = [];
+
+        foreach (WebhookEvent::subscribable() as $event) {
+            if (! $this->sendsWebhookEvent($event)) {
+                $events[] = $event->value;
+            }
+        }
+
+        return $events;
     }
 
     /**

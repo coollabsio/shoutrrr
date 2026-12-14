@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Http\Middleware\IdempotentRequests;
+use App\Support\InstanceSettings;
 use Dedoc\Scramble\Scramble;
 use Dedoc\Scramble\Support\Generator\OpenApi;
 use Dedoc\Scramble\Support\Generator\Operation;
@@ -37,7 +38,7 @@ class ScrambleServiceProvider extends ServiceProvider
         **Sending replies and messages.** A send that may have reached the platform is stored and replayed for its `Idempotency-Key`; check the thread before retrying with a new key.
         MD;
 
-    /** Keep it true to DeliverWebhook, WebhookHealth and config/webhooks.php. {timeout} is filled in per instance. */
+    /** Keep it true to DeliverWebhook, WebhookHealth and config/webhooks.php. {timeout} and {switched_off} are filled in per instance. */
     public const string WEBHOOKS = <<<'MD'
         ## Webhooks
 
@@ -62,6 +63,8 @@ class ScrambleServiceProvider extends ServiceProvider
           "data": { "id": "0199a1c3-…" }
         }
         ```
+
+        A server can have comments or direct messages switched off. You can still subscribe to the events of a feature that is switched off, but none are sent while it is.{switched_off}
 
         A post that is retried or published again sends its event again when it finishes.
 
@@ -109,7 +112,7 @@ class ScrambleServiceProvider extends ServiceProvider
 
         **Retries.** A failed try is repeated after 1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours, 12 hours and 24 hours, each wait up to 10% longer at random. A `Retry-After` header on a `429` or `503` is followed when it asks for longer, up to 24 hours. We give up after 8 tries, or 3 days after the event, whichever comes first. After 3 failed tries within 10 minutes, the webhook's other deliveries wait until those 10 minutes are over; waiting does not use up a try.
 
-        **Switching off.** We turn a webhook off at once when it answers `410`, and when it has failed for 5 days without one success. The workspace's owner and, if still a member, the person who added it are notified. Deliveries still waiting are then marked failed, and events that happen while it is off are never sent. Turn it on again with `PATCH /webhooks/{id}` and `enabled: true`.
+        **Switching off.** We turn a webhook off at once when it answers `410`, and when it has failed for 5 days without one success. Tests and resends never count towards this: not even a `410` to one of them turns the webhook off. The workspace's owner and, if still a member, the person who added it are notified. Deliveries still waiting are then marked failed, and events that happen while it is off are never sent. Turn it on again with `PATCH /webhooks/{id}` and `enabled: true`.
 
         **The log.** `GET /webhooks/{id}/deliveries` lists deliveries with the result of their latest try. Finished ones are kept for 30 days. You can resend any delivered or failed one while the webhook is on. Tests and resends are tried once.
         MD;
@@ -120,7 +123,7 @@ class ScrambleServiceProvider extends ServiceProvider
             ->expose(ui: 'docs/api', document: 'api/v1/openapi.json')
             ->withDocumentTransformers(function (OpenApi $openApi): void {
                 $openApi->secure(SecurityScheme::http('bearer'));
-                $openApi->info->description = self::DESCRIPTION."\n\n".str_replace('{timeout}', (string) config('webhooks.timeout'), self::WEBHOOKS);
+                $openApi->info->description = self::DESCRIPTION."\n\n".self::webhooks();
             })
             ->withOperationTransformers(function (Operation $operation, RouteInfo $routeInfo): void {
                 if (! in_array(IdempotentRequests::class, $routeInfo->route->gatherMiddleware(), true)) {
@@ -133,5 +136,15 @@ class ScrambleServiceProvider extends ServiceProvider
                         ->description('Optional. Reuse the same key to retry this request safely; a repeat returns the original response instead of acting twice.'),
                 ]);
             });
+    }
+
+    private static function webhooks(): string
+    {
+        $switchedOff = app(InstanceSettings::class)->switchedOffWebhookEvents();
+
+        return strtr(self::WEBHOOKS, [
+            '{timeout}' => (string) config('webhooks.timeout'),
+            '{switched_off}' => $switchedOff === [] ? '' : ' Switched off on this server now: `'.implode('`, `', $switchedOff).'`.',
+        ]);
     }
 }

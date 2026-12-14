@@ -2,6 +2,7 @@
 
 use App\Enums\WebhookEvent;
 use App\Services\Webhooks\WebhookSigner;
+use App\Support\InstanceSettings;
 use Illuminate\Support\Facades\Process;
 
 test('openapi spec is publicly reachable without a bearer token', function (): void {
@@ -145,6 +146,24 @@ test('openapi spec describes the webhook limits the code applies', function (): 
         ->toContain('within 7 seconds')
         ->toContain('10 seconds per minute')
         ->toContain('kept for 30 days');
+});
+
+test('openapi spec says that tests and resends never turn a webhook off', function (): void {
+    expect($this->getJson('/api/v1/openapi.json')->json('info.description'))
+        ->toContain('Tests and resends never count towards this: not even a `410` to one of them turns the webhook off.');
+});
+
+test('openapi spec names the webhook events this server has switched off', function (): void {
+    $description = fn (): string => $this->getJson('/api/v1/openapi.json')->json('info.description');
+    $rule = 'You can still subscribe to the events of a feature that is switched off, but none are sent while it is.';
+
+    expect($description())->toContain($rule)->not->toContain('Switched off on this server')->not->toContain('{switched_off}');
+
+    app(InstanceSettings::class)->update(['engagement_enabled' => false]);
+    expect($description())->toContain("{$rule} Switched off on this server now: `comment.received`.");
+
+    app(InstanceSettings::class)->update(['messages_enabled' => false]);
+    expect($description())->toContain("{$rule} Switched off on this server now: `comment.received`, `message.received`.");
 });
 
 test('openapi spec does not offer Idempotency-Key where the response carries a webhook secret', function (): void {

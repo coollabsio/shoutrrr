@@ -24,6 +24,7 @@ use App\Models\WebhookDelivery;
 use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
 use App\Services\Webhooks\WebhookDispatcher;
+use App\Support\InstanceSettings;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
@@ -400,6 +401,25 @@ test('webhook tool results match their declared output schema', function (): voi
         expectMatchesSchema(app($class)->toArray()['outputSchema'], structuredContentOf(callWebhookTool($user, $class, $arguments)->assertOk()), $class);
     }
 });
+
+test('the events field names what this server has switched off, and still accepts it', function (string $tool): void {
+    [$user, $workspace] = webhookToolsActor();
+    $webhook = Webhook::factory()->for($workspace)->create();
+    $description = fn (): string => app($tool)->toArray()['inputSchema']['properties']['events']['description'];
+
+    expect($description())->toContain('comment.received, message.received')->not->toContain('Switched off');
+
+    app(InstanceSettings::class)->update(['messages_enabled' => false]);
+    expect($description())->toEndWith(' Switched off on this server now: message.received. You can subscribe, but nothing is sent until it is switched on.');
+
+    app(InstanceSettings::class)->update(['engagement_enabled' => false]);
+    expect($description())->toEndWith(' Switched off on this server now: comment.received, message.received. You can subscribe, but nothing is sent until it is switched on.');
+
+    $arguments = webhookToolArguments(['events' => ['comment.received', 'message.received'], 'confirm' => true]);
+    callWebhookTool($user, $tool, $tool === UpdateWebhookTool::class ? [...$arguments, 'webhook_id' => $webhook->id] : $arguments)->assertOk();
+
+    expect(Webhook::query()->latest('id')->first()?->events)->toBe(['comment.received', 'message.received']);
+})->with([CreateWebhookTool::class, UpdateWebhookTool::class]);
 
 test('an invalid URL or event is refused with the reason', function (): void {
     [$user] = webhookToolsActor();

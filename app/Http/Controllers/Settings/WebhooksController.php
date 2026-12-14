@@ -178,14 +178,15 @@ class WebhooksController extends Controller
     private function events(): array
     {
         return array_map(function (WebhookEvent $event): array {
-            [$available, $note] = match ($event) {
-                WebhookEvent::CommentReceived => $this->settings->engagementEnabled()
-                    ? [true, 'Not instant. New posts are checked about every 30 minutes, older ones less often.']
-                    : [false, 'Comments are turned off on this server.'],
-                WebhookEvent::MessageReceived => $this->settings->messagesEnabled()
-                    ? [true, 'Not instant. Checked every 15 to 30 minutes.']
-                    : [false, 'Direct messages are turned off on this server.'],
-                default => [true, null],
+            $available = $this->settings->sendsWebhookEvent($event);
+            $note = match ($event) {
+                WebhookEvent::CommentReceived => $available
+                    ? 'Not instant. New posts are checked about every 30 minutes, older ones less often.'
+                    : 'Comments are turned off on this server.',
+                WebhookEvent::MessageReceived => $available
+                    ? 'Not instant. Checked every 15 to 30 minutes.'
+                    : 'Direct messages are turned off on this server.',
+                default => null,
             };
 
             return ['value' => $event->value, 'label' => $event->label(), 'available' => $available, 'note' => $note];

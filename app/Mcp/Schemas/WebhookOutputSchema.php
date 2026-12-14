@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Schemas;
 
 use App\Enums\WebhookEvent;
+use App\Support\InstanceSettings;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 
@@ -62,7 +63,11 @@ final class WebhookOutputSchema
     public static function events(JsonSchema $schema): Type
     {
         $events = implode(', ', array_map(static fn (WebhookEvent $event): string => $event->value, WebhookEvent::subscribable()));
+        $switchedOff = implode(', ', app(InstanceSettings::class)->switchedOffWebhookEvents());
 
-        return $schema->array()->items($schema->string())->description("Events to send, at least one of: {$events}.");
+        return $schema->array()->items($schema->string())->description(
+            "Events to send, at least one of: {$events}."
+            .($switchedOff === '' ? '' : " Switched off on this server now: {$switchedOff}. You can subscribe, but nothing is sent until it is switched on."),
+        );
     }
 }
