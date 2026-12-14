@@ -95,7 +95,7 @@ class WebhookSender
                     'webhook-id' => $delivery->id,
                     'webhook-timestamp' => (string) $timestamp,
                     'webhook-signature' => $signature,
-                    'User-Agent' => 'Shoutrrr-Webhooks/'.AppVersion::current(),
+                    'User-Agent' => rtrim('Shoutrrr-Webhooks/'.AppVersion::current(), '/'),
                 ])
                 ->withBody($delivery->body, 'application/json')
                 ->timeout($timeout)

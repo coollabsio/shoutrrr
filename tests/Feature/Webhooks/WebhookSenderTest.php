@@ -6,6 +6,7 @@ use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Services\Webhooks\WebhookSender;
 use App\Services\Webhooks\WebhookSigner;
+use App\Support\AppVersion;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -19,6 +20,8 @@ use Sentry\Tracing\TransactionContext;
 beforeEach(function (): void {
     fakeDns(['hooks.example.com' => ['93.184.216.34']]);
 });
+
+afterEach(fn () => AppVersion::fake(null));
 
 function sendWebhookTo(?Webhook $webhook = null): array
 {
@@ -48,6 +51,18 @@ test('sends the stored body with standard headers', function (): void {
             && str_starts_with($request->header('User-Agent')[0], 'Shoutrrr-Webhooks/');
     });
 });
+
+test('the user agent names the version only when it is known', function (string $version, string $expected): void {
+    Http::fake(['*' => Http::response('ok', 200)]);
+    AppVersion::fake($version);
+
+    sendWebhookTo();
+
+    Http::assertSent(fn (Request $request): bool => $request->header('User-Agent') === [$expected]);
+})->with([
+    'known' => ['v1.5.0', 'Shoutrrr-Webhooks/v1.5.0'],
+    'unknown' => ['', 'Shoutrrr-Webhooks'],
+]);
 
 test('only 2xx succeeds', function (int $code, bool $ok): void {
     Http::fake(['*' => Http::response('', $code)]);
