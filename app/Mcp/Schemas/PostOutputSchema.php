@@ -56,6 +56,7 @@ final class PostOutputSchema
                 'error_message' => $schema->string()->nullable(),
                 'attempts' => $schema->integer()->nullable(),
                 'remote_id' => $schema->string()->nullable(),
+                'url' => $schema->string()->nullable()->description('Public link to the post. Null until published, and on platforms we cannot build a link for.'),
                 'issues' => $schema->array(),
             ]))->description('One entry per account the post goes to.'),
             'media' => $schema->array()->items($schema->object([

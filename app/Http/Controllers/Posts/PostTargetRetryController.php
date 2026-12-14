@@ -29,10 +29,10 @@ class PostTargetRetryController extends Controller
             'next_attempt_at' => null,
         ])->save();
 
-        PublishPostTarget::dispatch($target);
-
-        // Reflect the in-flight retry on the post status immediately.
+        // Before the job is queued: a fast worker could otherwise settle the post
+        // while it isn't `publishing` yet, and its finish would go unannounced.
         app(PostStatusRollup::class)->recompute($post);
+        PublishPostTarget::dispatch($target);
 
         if ($request->headers->has('X-Inertia')) {
             return back();

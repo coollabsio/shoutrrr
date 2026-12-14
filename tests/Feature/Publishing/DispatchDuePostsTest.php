@@ -3,10 +3,14 @@
 use App\Enums\Platform;
 use App\Enums\PostStatus;
 use App\Enums\PostTargetStatus;
+use App\Events\PostMissed;
 use App\Jobs\PublishPostTarget;
 use App\Models\Post;
 use App\Models\PostTarget;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 
 test('it claims due scheduled posts and dispatches their targets', function () {
     Bus::fake();
@@ -101,4 +105,41 @@ test('a second run does not double-dispatch an already-publishing post', functio
     $this->artisan('posts:dispatch-due')->assertExitCode(0);
 
     Bus::assertNotDispatched(PublishPostTarget::class);
+});
+
+test('each missed post fires one event, and only missed posts do', function () {
+    Bus::fake();
+    Event::fake([PostMissed::class]);
+
+    $missed = Post::factory()->count(2)->create(['status' => PostStatus::Scheduled, 'scheduled_at' => now()->subDays(3)]);
+    $due = Post::factory()->create(['status' => PostStatus::Scheduled, 'scheduled_at' => now()->subMinute()]);
+    PostTarget::factory()->for($due)->create();
+    Post::factory()->create(['status' => PostStatus::Missed, 'scheduled_at' => now()->subDays(3)]);
+    Post::factory()->create(['status' => PostStatus::Draft, 'scheduled_at' => now()->subDays(3)]);
+
+    $this->artisan('posts:dispatch-due')->assertExitCode(0);
+    $this->artisan('posts:dispatch-due')->assertExitCode(0);
+
+    $fired = Event::dispatched(PostMissed::class)->map(fn (array $arguments): Post => $arguments[0]->post);
+    expect($fired->pluck('id')->sort()->values()->all())->toBe($missed->pluck('id')->sort()->values()->all())
+        ->and($fired->pluck('status')->all())->toBe([PostStatus::Missed, PostStatus::Missed]);
+});
+
+test('a post another run already claimed as missed fires nothing here', function () {
+    Event::fake([PostMissed::class]);
+    $post = Post::factory()->create(['status' => PostStatus::Scheduled, 'scheduled_at' => now()->subDays(3)]);
+
+    // The other run wins between this run's read of the candidates and its claim.
+    $raced = false;
+    DB::listen(function (QueryExecuted $query) use ($post, &$raced): void {
+        if (! $raced && str_starts_with($query->sql, 'select') && str_contains($query->sql, 'scheduled_at')) {
+            $raced = true;
+            Post::query()->whereKey($post->id)->update(['status' => PostStatus::Missed->value]);
+        }
+    });
+
+    $this->artisan('posts:dispatch-due')->assertExitCode(0);
+
+    expect($raced)->toBeTrue();
+    Event::assertNotDispatched(PostMissed::class);
 });

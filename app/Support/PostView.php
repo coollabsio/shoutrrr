@@ -64,6 +64,7 @@ final class PostView
                     'error_message' => $target->error_message,
                     'attempts' => $target->attempts,
                     'remote_id' => $target->remote_id,
+                    'url' => PostPermalink::for($target->platform, $target->account?->handle, $target->remote_id),
                     'issues' => $splitter->validateSections(
                         $target->sections,
                         $target->platform,

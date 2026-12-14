@@ -75,8 +75,9 @@ class RetryPostTargetTool extends WorkspaceTool
                 'next_attempt_at' => null,
             ])->save();
 
-            PublishPostTarget::dispatch($target);
+            // Before the job is queued, so that its finish is seen as one (see PostStatusRollup).
             $rollup->recompute($post);
+            PublishPostTarget::dispatch($target);
 
             return [
                 'status' => 'queued',

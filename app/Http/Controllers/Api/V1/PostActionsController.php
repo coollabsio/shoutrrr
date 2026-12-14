@@ -149,8 +149,9 @@ class PostActionsController extends Controller
             'next_attempt_at' => null,
         ])->save();
 
-        PublishPostTarget::dispatch($postTarget);
+        // Before the job is queued, so that its finish is seen as one (see PostStatusRollup).
         $rollup->recompute($model);
+        PublishPostTarget::dispatch($postTarget);
 
         return response()->json([
             'status' => 'queued',
