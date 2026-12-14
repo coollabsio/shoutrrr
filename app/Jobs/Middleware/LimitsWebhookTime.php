@@ -24,6 +24,17 @@ class LimitsWebhookTime
         return "webhook-time:{$webhookId}";
     }
 
+    /**
+     * Add worker time to both counters. A worker killed by the job's time limit
+     * never returns here, so the job charges its own time in that case.
+     */
+    public static function charge(string $webhookId, int $milliseconds): void
+    {
+        foreach ([self::webhookKey($webhookId), self::INSTANCE_KEY] as $key) {
+            RateLimiter::increment($key, 60, $milliseconds);
+        }
+    }
+
     public function handle(ReleasableJob $job, Closure $next): mixed
     {
         $budgets = [
@@ -42,11 +53,7 @@ class LimitsWebhookTime
         try {
             return $next($job);
         } finally {
-            $elapsedMs = (int) ((hrtime(true) - $startedAt) / 1_000_000);
-
-            foreach (array_keys($budgets) as $key) {
-                RateLimiter::increment($key, 60, $elapsedMs);
-            }
+            self::charge($this->webhookId, (int) ((hrtime(true) - $startedAt) / 1_000_000));
         }
     }
 }

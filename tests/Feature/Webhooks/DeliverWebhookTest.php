@@ -15,11 +15,13 @@ use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
 use App\Notifications\WebhookDisabledNotification;
 use App\Services\Webhooks\WebhookHealth;
+use App\Support\DnsResolver;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
@@ -53,6 +55,47 @@ function webhookIsHeld(Webhook $webhook): bool
 function holdWebhook(Webhook $webhook): void
 {
     RateLimiter::increment(WebhookHealth::holdKey($webhook->id), 600, 3);
+}
+
+/**
+ * Run a delivery whose DNS lookup outlives the job's time limit: the worker's
+ * timeout handler tells the job, then kills the process (here, an exception).
+ * The middleware that a killed worker never finishes is left out.
+ */
+function timeOutDelivery(WebhookDelivery $delivery, bool $manual = false, ?Closure $beforeSignal = null, int $signal = SIGALRM): DeliverWebhook
+{
+    $delivery = WebhookDelivery::query()->with('webhook')->findOrFail($delivery->id);
+    $job = (new DeliverWebhook($delivery, $delivery->run_id, $manual))->withFakeQueueInteractions();
+
+    app()->instance(DnsResolver::class, new class($job, $signal, $beforeSignal) extends DnsResolver
+    {
+        public function __construct(
+            private readonly DeliverWebhook $job,
+            private readonly int $signal,
+            private readonly ?Closure $beforeSignal,
+        ) {}
+
+        public function lookup(string $host): array
+        {
+            usleep(30_000);
+
+            if ($this->beforeSignal !== null) {
+                ($this->beforeSignal)();
+            }
+
+            $this->job->interrupted($this->signal);
+
+            throw new LogicException('worker killed');
+        }
+    });
+
+    try {
+        app()->call([$job, 'handle']);
+    } catch (LogicException) {
+        // The worker is gone. (A manual run catches this itself.)
+    }
+
+    return $job;
 }
 
 test('a success is recorded', function (): void {
@@ -233,13 +276,13 @@ test('a success clears the hold count', function (): void {
     expect($next->fresh()->status)->toBe(WebhookDeliveryStatus::Delivered);
 });
 
-test('the time cap puts jobs back without using an attempt', function (Closure $key, int $milliseconds): void {
+test('the time cap puts jobs back without using an attempt', function (Closure $key, int $milliseconds, bool $manual): void {
     Http::fake();
     $webhook = Webhook::factory()->create();
     $delivery = pendingDeliveryFor($webhook);
 
     RateLimiter::increment($key($webhook), 60, $milliseconds);
-    $job = runDelivery($delivery)->assertReleased();
+    $job = runDelivery($delivery, $manual)->assertReleased();
 
     Http::assertNothingSent();
     expect($job->job->releaseDelay)->toBeGreaterThan(60)->toBeLessThanOrEqual(180)
@@ -248,9 +291,9 @@ test('the time cap puts jobs back without using an attempt', function (Closure $
 })->with([
     'one webhook' => [fn (Webhook $webhook): string => LimitsWebhookTime::webhookKey($webhook->id), 10_000],
     'the whole instance' => [fn (): string => LimitsWebhookTime::INSTANCE_KEY, 30_000],
-]);
+])->with(['automatic' => false, 'manual' => true]);
 
-test('the time cap counts the full duration of every attempt', function (int $status): void {
+test('the time cap counts the full duration of every attempt', function (int $status, bool $manual): void {
     Http::fake(function () use ($status) {
         usleep(30_000);
 
@@ -259,13 +302,166 @@ test('the time cap counts the full duration of every attempt', function (int $st
     $webhook = Webhook::factory()->create();
     $delivery = pendingDeliveryFor($webhook);
 
-    runDelivery($delivery);
+    runDelivery($delivery, $manual);
 
     $duration = $delivery->fresh()->duration_ms;
     expect($duration)->toBeGreaterThanOrEqual(30)
         ->and(RateLimiter::attempts(LimitsWebhookTime::webhookKey($webhook->id)))->toBeGreaterThanOrEqual($duration)
         ->and(RateLimiter::attempts(LimitsWebhookTime::INSTANCE_KEY))->toBeGreaterThanOrEqual($duration);
-})->with([200, 500]);
+})->with([200, 500])->with(['automatic' => false, 'manual' => true]);
+
+test('a run killed by the time limit counts as a failed attempt', function (): void {
+    Queue::fake();
+    $webhook = Webhook::factory()->create();
+    $delivery = pendingDeliveryFor($webhook, ['attempts' => 2]);
+
+    timeOutDelivery($delivery)->assertDeleted()->assertNotReleased()->assertNotFailed();
+
+    $delivery->refresh();
+    $delay = (int) now()->diffInSeconds($delivery->next_attempt_at);
+
+    expect($delivery->status)->toBe(WebhookDeliveryStatus::Pending)
+        ->and($delivery->attempts)->toBe(3)
+        ->and($delivery->error)->toBe('The receiver took too long.')
+        ->and($delivery->response_code)->toBeNull()
+        ->and($delivery->duration_ms)->toBeGreaterThanOrEqual(30)
+        ->and($delay)->toBeGreaterThanOrEqual(30 * 60)->toBeLessThanOrEqual(33 * 60)
+        ->and($webhook->fresh()->first_failed_at?->equalTo(now()))->toBeTrue()
+        ->and(RateLimiter::attempts(WebhookHealth::holdKey($webhook->id)))->toBe(1)
+        ->and(RateLimiter::attempts(LimitsWebhookTime::webhookKey($webhook->id)))->toBe($delivery->duration_ms)
+        ->and(RateLimiter::attempts(LimitsWebhookTime::INSTANCE_KEY))->toBe($delivery->duration_ms);
+
+    // A new job, because the worker would count a third timeout of the same one as a failed job.
+    Queue::assertPushedTimes(DeliverWebhook::class, 1);
+    Queue::assertPushed(DeliverWebhook::class, fn (DeliverWebhook $next): bool => $next->delivery->is($delivery)
+        && $next->runId === $delivery->run_id
+        && ! $next->manual
+        && $next->delay === $delay);
+});
+
+test('a run killed by the time limit can be the last one', function (array $attributes): void {
+    Queue::fake();
+    $webhook = Webhook::factory()->create();
+    $delivery = pendingDeliveryFor($webhook, $attributes);
+
+    timeOutDelivery($delivery)->assertDeleted();
+
+    Queue::assertNothingPushed();
+    expect($delivery->fresh()->status)->toBe(WebhookDeliveryStatus::Failed)
+        ->and($delivery->fresh()->error)->toBe('The receiver took too long.')
+        ->and($delivery->fresh()->next_attempt_at)->toBeNull()
+        ->and(RateLimiter::attempts(WebhookHealth::holdKey($webhook->id)))->toBe(1);
+})->with([
+    'the 8th attempt' => [['attempts' => 7]],
+    'the next try is past three days' => [fn (): array => ['attempts' => 3, 'created_at' => now()->subDays(3)->addHour()]],
+]);
+
+test('a run killed by the time limit can switch the webhook off', function (): void {
+    Queue::fake();
+    $webhook = Webhook::factory()->failingSince(now()->subDays(5)->subMinute())->create();
+    $delivery = pendingDeliveryFor($webhook);
+
+    timeOutDelivery($delivery)->assertDeleted();
+
+    Queue::assertNotPushed(DeliverWebhook::class);
+    expect($webhook->fresh()->disabled_reason)->toBe(WebhookDisabledReason::Failing)
+        ->and($delivery->fresh()->status)->toBe(WebhookDeliveryStatus::Failed);
+    Notification::assertSentTimes(WebhookDisabledNotification::class, 1);
+});
+
+test('a manual run killed by the time limit ends failed and is charged', function (): void {
+    Queue::fake();
+    $webhook = Webhook::factory()->create();
+    $delivery = pendingDeliveryFor($webhook);
+
+    timeOutDelivery($delivery, manual: true)->assertDeleted()->assertNotReleased();
+
+    Queue::assertNothingPushed();
+    $delivery->refresh();
+    expect($delivery->status)->toBe(WebhookDeliveryStatus::Failed)
+        ->and($delivery->attempts)->toBe(1)
+        ->and($delivery->error)->toBe('The receiver took too long.')
+        ->and($webhook->fresh()->first_failed_at)->toBeNull()
+        ->and(RateLimiter::attempts(WebhookHealth::holdKey($webhook->id)))->toBe(0)
+        ->and(RateLimiter::attempts(LimitsWebhookTime::webhookKey($webhook->id)))->toBe($delivery->duration_ms)
+        ->and(RateLimiter::attempts(LimitsWebhookTime::INSTANCE_KEY))->toBe($delivery->duration_ms);
+});
+
+test('a killed run leaves a delivery that was resent meanwhile alone', function (): void {
+    Queue::fake();
+    $webhook = Webhook::factory()->create();
+    $delivery = pendingDeliveryFor($webhook);
+    $newRun = (string) Str::uuid();
+
+    // The old job stays reserved; when it comes back its run_id no longer matches.
+    timeOutDelivery($delivery, beforeSignal: fn () => WebhookDelivery::query()->whereKey($delivery->id)->update(['run_id' => $newRun]))
+        ->assertNotReleased();
+
+    Queue::assertNothingPushed();
+    expect($delivery->fresh()->status)->toBe(WebhookDeliveryStatus::Pending)
+        ->and($delivery->fresh()->attempts)->toBe(0)
+        ->and($webhook->fresh()->first_failed_at)->toBeNull();
+});
+
+test('a worker asked to stop finishes the send', function (): void {
+    Queue::fake();
+    $webhook = Webhook::factory()->create();
+    $delivery = pendingDeliveryFor($webhook);
+
+    timeOutDelivery($delivery, signal: SIGTERM)->assertNotDeleted()->assertNotReleased();
+
+    Queue::assertNothingPushed();
+    expect($delivery->fresh()->attempts)->toBe(0)
+        ->and(RateLimiter::attempts(WebhookHealth::holdKey($webhook->id)))->toBe(0);
+});
+
+test('a time limit hit after the job was put back changes nothing', function (): void {
+    Http::fake(['*' => Http::response('', 500)]);
+    Queue::fake();
+    $delivery = pendingDeliveryFor(Webhook::factory()->create());
+    $job = runDelivery($delivery)->assertReleased(60);
+
+    $job->interrupted(SIGALRM);
+
+    Queue::assertNothingPushed();
+    $job->assertNotDeleted();
+    expect($delivery->fresh()->attempts)->toBe(1);
+});
+
+test('a fault while updating the webhook keeps the retry schedule', function (): void {
+    Exceptions::fake();
+    Http::fake(['*' => Http::response('', 500)]);
+    $fault = new RuntimeException('database is locked');
+    $this->mock(WebhookHealth::class)->shouldReceive('failed')->once()->andThrow($fault);
+    $delivery = pendingDeliveryFor(Webhook::factory()->create(), ['attempts' => 3]);
+
+    $job = runDelivery($delivery)->assertReleased();
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e === $fault);
+    expect($job->job->releaseDelay)->toBeGreaterThanOrEqual(120 * 60)
+        ->and($delivery->fresh()->next_attempt_at?->equalTo(now()->addSeconds($job->job->releaseDelay)))->toBeTrue();
+});
+
+test('WEBHOOKS_TIMEOUT stays between 1 and 15 seconds', function (?string $value, int $seconds): void {
+    $before = $_SERVER['WEBHOOKS_TIMEOUT'] ?? null;
+
+    try {
+        $_SERVER['WEBHOOKS_TIMEOUT'] = $value;
+        expect((require config_path('webhooks.php'))['timeout'])->toBe($seconds);
+    } finally {
+        if ($before === null) {
+            unset($_SERVER['WEBHOOKS_TIMEOUT']);
+        } else {
+            $_SERVER['WEBHOOKS_TIMEOUT'] = $before;
+        }
+    }
+})->with([
+    'too long' => ['60', 15],
+    'the maximum' => ['15', 15],
+    'in range' => ['7', 7],
+    'zero' => ['0', 1],
+    'negative' => ['-5', 1],
+]);
 
 test('410 turns the webhook off', function (): void {
     Http::fake(['*' => Http::response('', 410)]);

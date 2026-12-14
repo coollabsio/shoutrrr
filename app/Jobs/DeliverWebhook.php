@@ -14,6 +14,7 @@ use App\Models\WebhookDelivery;
 use App\Services\Webhooks\WebhookHealth;
 use App\Services\Webhooks\WebhookSender;
 use DateTimeInterface;
+use Illuminate\Contracts\Queue\Interruptible;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Queue\Queueable;
@@ -29,7 +30,7 @@ use Throwable;
  * attempt is thrown instead of released: to ThrottlesExceptions, a job that
  * releases itself looks like a success and clears the receiver's failure count.
  */
-class DeliverWebhook implements ReleasableJob, ShouldQueue
+class DeliverWebhook implements Interruptible, ReleasableJob, ShouldQueue
 {
     use Queueable;
 
@@ -39,14 +40,20 @@ class DeliverWebhook implements ReleasableJob, ShouldQueue
 
     private const string ERROR_NOT_SENT = 'The delivery could not be sent.';
 
+    private const string ERROR_TIMED_OUT = 'The receiver took too long.';
+
     public bool $deleteWhenMissingModels = true;
 
+    /** Covers the DNS lookup too, which has no limit of its own. Keep it above the maximum in config/webhooks.php. */
     public int $timeout = 20;
 
     /** Faults of our own, such as an unreadable secret. A failing receiver never counts here. */
     public int $maxExceptions = 3;
 
     public int $backoff = 300;
+
+    /** When this run called the sender, from hrtime(); null before that. */
+    private ?int $sendingSince = null;
 
     /**
      * @param  string  $runId  The row's run_id when this job was queued. A resend gives the row a new one, which retires older jobs.
@@ -62,12 +69,13 @@ class DeliverWebhook implements ReleasableJob, ShouldQueue
      */
     public function middleware(): array
     {
-        if ($this->manual) {
-            return [new SkipsSettledDeliveries];
-        }
-
         $webhookId = $this->delivery->webhook_id;
         $holdKey = WebhookHealth::holdKey($webhookId);
+
+        // Manual runs ignore the hold, but not the cap: they use the same workers.
+        if ($this->manual) {
+            return [new SkipsSettledDeliveries, new LimitsWebhookTime($webhookId)];
+        }
 
         return [
             new SkipsSettledDeliveries,
@@ -109,6 +117,8 @@ class DeliverWebhook implements ReleasableJob, ShouldQueue
      */
     public function handle(WebhookSender $sender, WebhookHealth $health): void
     {
+        $this->sendingSince = hrtime(true);
+
         if ($this->manual) {
             $this->runOnce($sender, $health);
 
@@ -126,21 +136,52 @@ class DeliverWebhook implements ReleasableJob, ShouldQueue
             return;
         }
 
-        $retryInMinutes = $this->minutesUntilRetry($attempt);
+        throw $this->settleFailure($attempt, $health) ?? new WebhookAttemptFailed(final: true);
+    }
 
-        // False when the row was resent, switched off or counted by another worker mid-send:
-        // this job is then done, and has no say over the webhook.
-        $recorded = $this->recordFailure($attempt, $retryInMinutes);
-
-        if ($recorded) {
-            $health->failed($webhook, $attempt);
+    /**
+     * The worker calls this when the job's time limit is up, right before it
+     * kills its own process. Neither handle() nor any middleware gets to finish,
+     * so everything they do after a failed attempt has to happen here.
+     */
+    public function interrupted(int $signal): void
+    {
+        // Other signals only ask the worker to stop after this job.
+        if ($signal !== SIGALRM || $this->sendingSince === null || $this->job?->isDeletedOrReleased()) {
+            return;
         }
 
-        if (! $recorded || $retryInMinutes === null || ! $webhook->isEnabled()) {
-            throw new WebhookAttemptFailed(final: true);
+        $webhookId = $this->delivery->webhook_id;
+        $elapsedMs = (int) ((hrtime(true) - $this->sendingSince) / 1_000_000);
+        $attempt = new WebhookAttempt(null, null, self::ERROR_TIMED_OUT, $elapsedMs);
+
+        LimitsWebhookTime::charge($webhookId, $elapsedMs);
+
+        if ($this->manual) {
+            $this->recordFailure($attempt, null);
+            $this->delete();
+
+            return;
         }
 
-        throw new WebhookAttemptFailed($retryInMinutes);
+        RateLimiter::hit(WebhookHealth::holdKey($webhookId), WebhookHealth::HOLD_SECONDS);
+
+        $failure = $this->settleFailure($attempt, app(WebhookHealth::class));
+
+        if ($failure === null) {
+            // Settled or resent already. The job stays reserved, so it comes back later and checks the row again.
+            return;
+        }
+
+        if (! $failure->final) {
+            // Not release(): the worker counts timeouts per job and would fail the third one for good.
+            self::dispatch($this->delivery->withoutRelations(), $this->runId)
+                ->onConnection($this->job?->getConnectionName())
+                ->onQueue($this->job?->getQueue())
+                ->delay($failure->retryInMinutes * 60);
+        }
+
+        $this->delete();
     }
 
     /**
@@ -185,6 +226,32 @@ class DeliverWebhook implements ReleasableJob, ShouldQueue
         } elseif ($this->recordSuccess($attempt)) {
             $health->succeeded($webhook);
         }
+    }
+
+    /**
+     * Record a failed attempt of an automatic run and decide what the queue does
+     * next. Null when the row was resent, switched off or counted by another
+     * worker mid-send: this run then has no say over the webhook.
+     */
+    private function settleFailure(WebhookAttempt $attempt, WebhookHealth $health): ?WebhookAttemptFailed
+    {
+        $webhook = $this->delivery->webhook;
+        $retryInMinutes = $this->minutesUntilRetry($attempt);
+
+        if (! $this->recordFailure($attempt, $retryInMinutes)) {
+            return null;
+        }
+
+        try {
+            $health->failed($webhook, $attempt);
+        } catch (Throwable $e) {
+            // The row already says when the next try is, so the job has to keep to it.
+            report($e);
+        }
+
+        return $retryInMinutes === null || ! $webhook->isEnabled()
+            ? new WebhookAttemptFailed(final: true)
+            : new WebhookAttemptFailed($retryInMinutes);
     }
 
     /**

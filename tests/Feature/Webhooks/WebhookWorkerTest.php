@@ -10,11 +10,16 @@ use App\Jobs\Middleware\LimitsWebhookTime;
 use App\Jobs\PublishPostTarget;
 use App\Models\Webhook;
 use App\Models\WebhookDelivery;
+use App\Services\Webhooks\WebhookHealth;
+use Illuminate\Cache\RateLimiter as CacheRateLimiter;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
+use Symfony\Component\Process\Exception\ProcessSignaledException;
+use Symfony\Component\Process\Process;
 
 beforeEach(function (): void {
     config(['queue.default' => 'database']);
@@ -147,4 +152,99 @@ test('a slow receiver leaves room for publishing', function (): void {
     expect($sendsBeforePublish)->toBe(3)
         ->and($target->fresh()->status)->toBe(PostTargetStatus::Published)
         ->and(WebhookDelivery::query()->where('status', WebhookDeliveryStatus::Pending)->where('attempts', 0)->count())->toBe(27);
+});
+
+/**
+ * One job on a real worker in its own process, whose DNS lookups never end.
+ * Returns the signal that killed the worker, or null when it stopped by itself.
+ */
+function workOneJobInChildProcess(string $database): ?int
+{
+    $script = <<<'PHP'
+        require 'vendor/autoload.php';
+        $app = require 'bootstrap/app.php';
+        $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+        $kernel->bootstrap();
+        // The queued job names the connection its row lives on, so the child needs the same one.
+        config([
+            'database.connections.webhook_timeout' => config('database.connections.sqlite'),
+            'database.default' => 'webhook_timeout',
+        ]);
+        $app->instance(App\Support\DnsResolver::class, new class extends App\Support\DnsResolver {
+            public function lookup(string $host): array
+            {
+                sleep(30);
+                return [];
+            }
+        });
+        $kernel->call('queue:work', ['connection' => 'database', '--tries' => 3, '--max-jobs' => 1, '--stop-when-empty' => true, '--sleep' => 0]);
+        PHP;
+
+    $process = new Process([PHP_BINARY, '-r', $script], base_path(), [
+        'APP_KEY' => config('app.key'),
+        'DB_CONNECTION' => 'sqlite',
+        'DB_DATABASE' => $database,
+        'CACHE_STORE' => 'database',
+        'CACHE_PREFIX' => 'webhook-timeout-test',
+        'QUEUE_CONNECTION' => 'database',
+    ], timeout: 25);
+
+    try {
+        $process->mustRun();
+    } catch (ProcessSignaledException $e) {
+        return $e->getSignal();
+    }
+
+    return null;
+}
+
+test('a worker killed by a receiver that never answers still charges, holds and retries', function (): void {
+    $this->travelBack();
+    $database = (string) tempnam(sys_get_temp_dir(), 'webhook-timeout');
+    $original = config('database.default');
+    config([
+        'database.connections.webhook_timeout' => [...config('database.connections.sqlite'), 'database' => $database],
+        'cache.stores.webhook_timeout' => ['driver' => 'database', 'connection' => 'webhook_timeout', 'table' => 'cache', 'prefix' => 'webhook-timeout-test'],
+    ]);
+
+    try {
+        Artisan::call('migrate', ['--database' => 'webhook_timeout', '--force' => true]);
+        DB::setDefaultConnection('webhook_timeout');
+
+        $webhook = Webhook::factory()->create();
+        $delivery = queueDeliveryFor($webhook);
+        $limits = new CacheRateLimiter(Cache::store('webhook_timeout'));
+        // Every queued webhook job is due now and times out after 1 second instead of 20.
+        $makeDue = fn (): int => DB::table('jobs')->update([
+            'available_at' => 0,
+            'payload' => DB::raw("json_set(payload, '$.timeout', 1)"),
+        ]);
+
+        // Three times: the worker's own limit of three exceptions must not end the delivery.
+        foreach (range(1, 3) as $attempt) {
+            $makeDue();
+            expect(workOneJobInChildProcess($database))->toBe(SIGKILL)
+                ->and($delivery->fresh()->attempts)->toBe($attempt)
+                ->and($delivery->fresh()->status)->toBe(WebhookDeliveryStatus::Pending)
+                ->and($delivery->fresh()->error)->toBe('The receiver took too long.')
+                ->and($limits->attempts(WebhookHealth::holdKey($webhook->id)))->toBe($attempt)
+                ->and($limits->attempts(LimitsWebhookTime::webhookKey($webhook->id)))->toBeGreaterThanOrEqual($attempt * 900)
+                ->and($limits->attempts(LimitsWebhookTime::INSTANCE_KEY))->toBeGreaterThanOrEqual($attempt * 900)
+                ->and(DB::table('jobs')->whereNull('reserved_at')->count())->toBe(1)
+                ->and(DB::table('jobs')->count())->toBe(1)
+                ->and(DB::table('failed_jobs')->count())->toBe(0);
+        }
+
+        expect((int) DB::table('jobs')->value('available_at'))->toBe($delivery->fresh()->next_attempt_at?->getTimestamp());
+
+        // The hold is on now: the next worker puts the job back without a lookup and lives.
+        $makeDue();
+        expect(workOneJobInChildProcess($database))->toBeNull()
+            ->and($delivery->fresh()->attempts)->toBe(3)
+            ->and(DB::table('jobs')->count())->toBe(1);
+    } finally {
+        DB::setDefaultConnection($original);
+        DB::purge('webhook_timeout');
+        @unlink($database);
+    }
 });

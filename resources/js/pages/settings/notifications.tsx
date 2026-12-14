@@ -39,7 +39,8 @@ const EVENTS: { key: string; label: string; description: string }[] = [
     {
         key: 'webhook_disabled',
         label: 'Webhook turned off',
-        description: 'When a webhook stops because its receiver keeps failing.',
+        description:
+            'When a webhook is turned off because its receiver failed or refused events.',
     },
 ];
 
