@@ -305,3 +305,44 @@ test('a send adds no tracing headers and leaves Sentry nothing to record', funct
 
     Http::assertSent(fn (Request $request): bool => ! $request->hasHeader('sentry-trace') && ! $request->hasHeader('baggage'));
 });
+
+test('a 410 with a body past the read cap still reports gone', function (): void {
+    $server = startLocalHttpServer('http_response_code(410); echo str_repeat("x", 200 * 1024);');
+
+    try {
+        [$attempt] = sendWebhookToLocalPort($server['port']);
+
+        expect($attempt->status)->toBe(410)
+            ->and($attempt->gone())->toBeTrue()
+            ->and($attempt->error)->toBe('Returned HTTP 410.');
+    } finally {
+        ($server['stop'])();
+    }
+});
+
+test('a 429 whose body stalls keeps its Retry-After', function (): void {
+    $server = startLocalHttpServer('http_response_code(429); header("Retry-After: 7"); header("Content-Length: 1000"); echo "partial"; flush(); sleep(3);');
+
+    try {
+        config(['webhooks.timeout' => 1]);
+        [$attempt] = sendWebhookToLocalPort($server['port']);
+
+        expect($attempt->status)->toBe(429)
+            ->and($attempt->retryAfterSeconds)->toBe(7);
+    } finally {
+        ($server['stop'])();
+    }
+});
+
+test('a 500 whose body is cut short keeps its status', function (): void {
+    $server = startLocalHttpServer('http_response_code(500); header("Content-Length: 1000"); echo "partial"; flush(); exit;');
+
+    try {
+        [$attempt] = sendWebhookToLocalPort($server['port']);
+
+        expect($attempt->status)->toBe(500)
+            ->and($attempt->error)->toBe('Returned HTTP 500.');
+    } finally {
+        ($server['stop'])();
+    }
+});

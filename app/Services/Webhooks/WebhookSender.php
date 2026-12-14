@@ -14,6 +14,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
+use Illuminate\Http\Client\RequestException;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
@@ -129,8 +130,8 @@ class WebhookSender
                 $this->excerpt($this->readSink($sink) ?? $response->body()),
                 $elapsedMs(),
             );
-        } catch (ConnectionException $e) {
-            // Aborting a long body surfaces as a connection error; the status captured from the headers decides.
+        } catch (ConnectionException|RequestException $e) {
+            // Aborting a long or cut-short body surfaces as a connection error (a RequestException for a 4xx/5xx); the status captured from the headers decides.
             if ($captured['status'] !== null) {
                 return $this->attemptFrom($captured['status'], $captured['retryAfter'], $this->excerpt($this->readSink($sink)), $elapsedMs());
             }

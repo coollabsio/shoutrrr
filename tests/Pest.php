@@ -146,13 +146,24 @@ function startLocalHttpServer(string $router): array
         [...getenv(), 'ROUTER_LOG' => $log],
     );
 
-    for ($i = 0; $i < 100; $i++) {
+    $started = false;
+    for ($i = 0; $i < 150 && ! $started; $i++) {
         $probe = @fsockopen('127.0.0.1', $port);
         if ($probe !== false) {
             fclose($probe);
-            break;
+            $started = true;
+        } else {
+            usleep(20_000);
         }
-        usleep(20_000);
+    }
+
+    if (! $started) {
+        proc_terminate($process);
+        proc_close($process);
+        @unlink($routerPath);
+        @unlink($log);
+
+        throw new RuntimeException("The local test server did not start on port {$port}.");
     }
 
     return [
