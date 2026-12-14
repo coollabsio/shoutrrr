@@ -8,6 +8,7 @@ use App\Mcp\Tools\Concerns\ManagesAccountSets;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\AccountSet;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -40,10 +41,10 @@ class UpdateAccountSetTool extends WorkspaceTool
                 'account_set_id' => ['required', 'string'],
                 'name' => ['required', 'string', 'max:255'],
                 'connected_account_ids' => ['array'],
-                'connected_account_ids.*' => ['string'],
+                'connected_account_ids.*' => ['required', 'uuid'],
             ]);
 
-            $set = AccountSet::query()->whereKey($validated['account_set_id'])->first();
+            $set = UuidKey::find(AccountSet::query(), $validated['account_set_id']);
             if ($set === null) {
                 return Response::error('No account set with that id exists in this workspace.');
             }

@@ -10,6 +10,7 @@ use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\PostTarget;
 use App\Services\Publishing\TargetRetrier;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -43,7 +44,7 @@ class RetryPostTargetTool extends WorkspaceTool
                 'confirm' => ['boolean'],
             ]);
 
-            $post = Post::query()->whereKey($validated['post_id'])->first();
+            $post = UuidKey::find(Post::query(), $validated['post_id']);
             if ($post === null) {
                 return Response::error('No post with that id exists in this workspace.');
             }
@@ -57,7 +58,7 @@ class RetryPostTargetTool extends WorkspaceTool
             }
 
             // Scope the target to this post (and thus this workspace).
-            $target = PostTarget::query()->whereKey($validated['target_id'])->where('post_id', $post->id)->first();
+            $target = UuidKey::find(PostTarget::query()->where('post_id', $post->id), $validated['target_id']);
             if ($target === null) {
                 return Response::error('No such target on that post.');
             }

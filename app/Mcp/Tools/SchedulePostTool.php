@@ -9,6 +9,7 @@ use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -43,7 +44,7 @@ class SchedulePostTool extends WorkspaceTool
                 'scheduled_at.after' => 'Choose a time in the future — a post cannot be scheduled in the past.',
             ]);
 
-            $post = Post::query()->whereKey($validated['post_id'])->first();
+            $post = UuidKey::find(Post::query(), $validated['post_id']);
             if ($post === null) {
                 return Response::error('No post with that id exists in this workspace.');
             }

@@ -7,6 +7,7 @@ namespace App\Mcp\Tools;
 use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
+use App\Support\ApiCursor;
 use App\Support\PostListItem;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
@@ -38,7 +39,7 @@ class ListPostsTool extends WorkspaceTool
             ->when($validated['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
             ->when($validated['q'] ?? null, fn ($query, $q) => $query->whereLike('base_text', "%{$q}%"))
             ->orderBy('id', 'desc')
-            ->cursorPaginate($validated['limit'] ?? 20, ['*'], 'cursor', $validated['cursor'] ?? null)
+            ->cursorPaginate($validated['limit'] ?? 20, ['*'], 'cursor', ApiCursor::check($validated['cursor'] ?? null, ['id' => ApiCursor::UUID]))
             ->through(fn (Post $post): array => PostListItem::make($post));
 
         return Response::structured([

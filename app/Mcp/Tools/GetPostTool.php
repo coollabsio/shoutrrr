@@ -7,6 +7,7 @@ namespace App\Mcp\Tools;
 use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -31,10 +32,7 @@ class GetPostTool extends WorkspaceTool
             'post_id' => ['required', 'string'],
         ]);
 
-        $post = Post::query()
-            ->with(['targets.account', 'media'])
-            ->whereKey($validated['post_id'])
-            ->first();
+        $post = UuidKey::find(Post::query()->with(['targets.account', 'media']), $validated['post_id']);
 
         if ($post === null) {
             return Response::error('No post with that id exists in this workspace.');

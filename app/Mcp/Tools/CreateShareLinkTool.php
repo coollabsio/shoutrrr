@@ -9,6 +9,7 @@ use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\User;
 use App\Services\Posts\ShareService;
+use App\Support\UuidKey;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
@@ -39,7 +40,7 @@ class CreateShareLinkTool extends WorkspaceTool
             'expires_at' => ['nullable', 'date'],
         ]);
 
-        $post = Post::query()->whereKey($validated['post_id'])->first();
+        $post = UuidKey::find(Post::query(), $validated['post_id']);
         if ($post === null) {
             return Response::error('No post with that id exists in this workspace.');
         }

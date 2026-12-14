@@ -17,6 +17,7 @@ use App\Services\Analytics\AnalyticsReport;
 use App\Services\Posts\DraftService;
 use App\Services\Posts\PostReadiness;
 use App\Services\Posts\PostStaleWriteException;
+use App\Support\ApiCursor;
 use App\Support\CursorPage;
 use App\Support\PostFormatGuard;
 use App\Support\PostListItem;
@@ -35,6 +36,7 @@ class PostsController extends Controller
             'status' => ['nullable', 'string', 'in:draft,scheduled,publishing,published,partial,failed,deleted'],
             'q' => ['nullable', 'string', 'max:200'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'cursor' => ['nullable', 'string'],
         ]);
 
         $paginator = Post::query()
@@ -42,7 +44,7 @@ class PostsController extends Controller
             ->when($validated['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
             ->when($validated['q'] ?? null, fn ($query, $q) => $query->whereLike('base_text', "%{$q}%"))
             ->orderBy('id', 'desc')
-            ->cursorPaginate($validated['per_page'] ?? 25)
+            ->cursorPaginate($validated['per_page'] ?? 25, ['*'], 'cursor', ApiCursor::check($validated['cursor'] ?? null, ['id' => ApiCursor::UUID]))
             ->through(fn (Post $post): array => PostListItem::make($post));
 
         return response()->json(CursorPage::make($paginator));

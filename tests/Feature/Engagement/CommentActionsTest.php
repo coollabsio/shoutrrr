@@ -222,9 +222,13 @@ test('reply media rules reject unknown, foreign, attached and unsupported media'
     expect($resolve(Platform::X, [$fresh->id])->pluck('id')->all())->toBe([$fresh->id])
         ->and($resolve(Platform::X, [])->all())->toBe([]);
 
+    $queries = queriesBinding('unknown');
+
     foreach ([['unknown'], [$foreign->id], [$onReply->id], [$onMessage->id]] as $ids) {
         expect(fn () => $resolve(Platform::X, $ids))->toThrow(ValidationException::class);
     }
+
+    expect($queries->getArrayCopy())->toBe([]);
 
     expect(fn () => $resolve(Platform::LinkedIn, [$fresh->id]))->toThrow(ValidationException::class, 'LinkedIn')
         ->and(fn () => $resolve(Platform::Bluesky, [$fresh->id], 'dm'))->toThrow(ValidationException::class, 'Bluesky')

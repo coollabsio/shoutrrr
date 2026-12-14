@@ -8,6 +8,7 @@ use App\Mcp\Tools\Concerns\RequiresMetrics;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
 use App\Services\Analytics\AnalyticsReport;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -30,7 +31,7 @@ class GetPostMetricsTool extends WorkspaceTool
 
         $validated = $request->validate(['post_id' => ['required', 'string']]);
 
-        $post = Post::query()->whereKey($validated['post_id'])->first();
+        $post = UuidKey::find(Post::query(), $validated['post_id']);
 
         if ($post === null) {
             return Response::error('No post with that id exists in this workspace.');

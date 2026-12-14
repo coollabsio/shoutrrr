@@ -11,6 +11,7 @@ use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\Workspace;
 use App\Services\Posts\NextSlotResolver;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -41,7 +42,7 @@ class QueuePostTool extends WorkspaceTool
         return $this->idempotent($request, function () use ($request, $resolver, $workspaceId): array|Response {
             $validated = $request->validate(['post_id' => ['required', 'string']]);
 
-            $post = Post::query()->whereKey($validated['post_id'])->first();
+            $post = UuidKey::find(Post::query(), $validated['post_id']);
             if ($post === null) {
                 return Response::error('No post with that id exists in this workspace.');
             }

@@ -7,6 +7,7 @@ namespace App\Mcp\Tools;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\AccountSet;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -35,7 +36,7 @@ class DeleteAccountSetTool extends WorkspaceTool
             'account_set_id' => ['required', 'string'],
         ]);
 
-        $set = AccountSet::query()->whereKey($validated['account_set_id'])->first();
+        $set = UuidKey::find(AccountSet::query(), $validated['account_set_id']);
         if ($set === null) {
             return Response::error('No account set with that id exists in this workspace.');
         }

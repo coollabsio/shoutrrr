@@ -42,7 +42,7 @@ class CreateAccountSetTool extends WorkspaceTool
             $validated = $request->validate([
                 'name' => ['required', 'string', 'max:255'],
                 'connected_account_ids' => ['array'],
-                'connected_account_ids.*' => ['string'],
+                'connected_account_ids.*' => ['required', 'uuid'],
             ]);
 
             $set = AccountSet::create(['workspace_id' => $workspaceId, 'name' => $validated['name']]);

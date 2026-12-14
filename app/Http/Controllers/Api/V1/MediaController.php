@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Post;
 use App\Models\PostMedia;
 use App\Services\Posts\MediaStorageService;
+use App\Support\UuidKey;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
@@ -115,8 +116,8 @@ class MediaController extends Controller
     {
         $this->authorize('create', Post::class);
 
-        $model = PostMedia::query()->whereKey($mediaId)
-            ->firstOr(fn () => abort(404, 'No media with that id exists in this workspace.'));
+        $model = UuidKey::find(PostMedia::query(), $mediaId)
+            ?? abort(404, 'No media with that id exists in this workspace.');
 
         $model->delete();
 

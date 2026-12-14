@@ -17,6 +17,7 @@ use App\Services\Posts\PostReadiness;
 use App\Services\Publishing\PublishDispatcher;
 use App\Services\Publishing\TargetRetrier;
 use App\Support\PostView;
+use App\Support\UuidKey;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
@@ -154,7 +155,7 @@ class PostActionsController extends Controller
             return $refusal;
         }
 
-        $postTarget = PostTarget::query()->whereKey($targetId)->where('post_id', $model->id)->first();
+        $postTarget = UuidKey::find(PostTarget::query()->where('post_id', $model->id), $targetId);
 
         if ($postTarget === null) {
             abort(404, 'No such target on that post.');

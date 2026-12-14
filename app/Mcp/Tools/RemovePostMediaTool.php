@@ -8,6 +8,7 @@ use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\PostMedia;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -34,7 +35,7 @@ class RemovePostMediaTool extends WorkspaceTool
 
         $validated = $request->validate(['media_id' => ['required', 'string']]);
 
-        $media = PostMedia::query()->whereKey($validated['media_id'])->first();
+        $media = UuidKey::find(PostMedia::query(), $validated['media_id']);
         if ($media === null) {
             return Response::error('No media with that id exists in this workspace.');
         }

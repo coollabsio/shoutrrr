@@ -8,6 +8,7 @@ use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\PostShare;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -37,7 +38,7 @@ class DeleteShareTool extends WorkspaceTool
             'share_id' => ['required', 'string'],
         ]);
 
-        $post = Post::query()->whereKey($validated['post_id'])->first();
+        $post = UuidKey::find(Post::query(), $validated['post_id']);
         if ($post === null) {
             return Response::error('No post with that id exists in this workspace.');
         }
@@ -46,7 +47,7 @@ class DeleteShareTool extends WorkspaceTool
             return $denied;
         }
 
-        $share = PostShare::query()->whereKey($validated['share_id'])->first();
+        $share = UuidKey::find(PostShare::query(), $validated['share_id']);
         if ($share === null || $share->post_id !== $post->id) {
             return Response::error('No share with that id exists for this post.');
         }

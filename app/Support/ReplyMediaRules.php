@@ -7,6 +7,7 @@ namespace App\Support;
 use App\Enums\Platform;
 use App\Models\PostMedia;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -33,7 +34,7 @@ final class ReplyMediaRules
         return [
             $attribute => ['sometimes', 'array', 'max:'.self::maxFor($platform, $kind)],
             $attribute.'.*' => [
-                'string',
+                'uuid',
                 Rule::exists('post_media', 'id')
                     ->where('workspace_id', $workspaceId)
                     ->whereNull('post_id')
@@ -96,7 +97,7 @@ final class ReplyMediaRules
         $rows = PostMedia::query()
             ->withoutGlobalScopes()
             ->where('workspace_id', $workspaceId)
-            ->whereIn('id', $ids)
+            ->whereIn('id', array_filter($ids, Str::isUuid(...)))
             ->get()
             ->keyBy('id');
 

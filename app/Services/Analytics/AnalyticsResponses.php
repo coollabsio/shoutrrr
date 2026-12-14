@@ -25,7 +25,7 @@ class AnalyticsResponses
     {
         return [
             'days' => ['nullable', 'integer'],
-            ...($account ? ['account_id' => ['nullable', 'string']] : []),
+            ...($account ? ['account_id' => ['nullable', 'uuid']] : []),
             ...($paginated ? [
                 'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
                 'cursor' => ['nullable', 'string'],

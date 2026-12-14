@@ -9,7 +9,9 @@ use App\Http\Controllers\Controller;
 use App\Models\PostShare;
 use App\Models\User;
 use App\Services\Posts\ShareService;
+use App\Support\ApiCursor;
 use App\Support\CursorPage;
+use App\Support\UuidKey;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,13 +26,14 @@ class SharesController extends Controller
 
         $validated = $request->validate([
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'cursor' => ['nullable', 'string'],
         ]);
 
         $paginator = $model->shares()
             ->whereNull('revoked_at')
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->orderBy('id', 'desc')
-            ->cursorPaginate($validated['per_page'] ?? 25)
+            ->cursorPaginate($validated['per_page'] ?? 25, ['*'], 'cursor', ApiCursor::check($validated['cursor'] ?? null, ['id' => ApiCursor::UUID]))
             ->through(fn (PostShare $s): array => [
                 'id' => $s->id,
                 'expires_at' => $s->expires_at?->toIso8601String(),
@@ -68,7 +71,7 @@ class SharesController extends Controller
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
 
-        $postShare = PostShare::query()->whereKey($shareId)->first();
+        $postShare = UuidKey::find(PostShare::query(), $shareId);
         if ($postShare === null || $postShare->post_id !== $model->id) {
             abort(404, 'No share with that id exists for this post.');
         }

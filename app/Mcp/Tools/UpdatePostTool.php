@@ -13,6 +13,7 @@ use App\Models\Post;
 use App\Services\Posts\DraftService;
 use App\Services\Posts\PostStaleWriteException;
 use App\Support\PostFormatGuard;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -48,7 +49,7 @@ class UpdatePostTool extends WorkspaceTool
 
             PostFormatGuard::ensureSupported($validated['targets'] ?? []);
 
-            $post = Post::query()->whereKey($validated['post_id'])->first();
+            $post = UuidKey::find(Post::query(), $validated['post_id']);
             if ($post === null) {
                 return Response::error('No post with that id exists in this workspace.');
             }

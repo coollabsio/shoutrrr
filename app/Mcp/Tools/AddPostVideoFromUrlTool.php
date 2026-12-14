@@ -8,6 +8,7 @@ use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Services\Posts\MediaStorageService;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -49,7 +50,7 @@ class AddPostVideoFromUrlTool extends WorkspaceTool
 
             $post = null;
             if (isset($validated['post_id'])) {
-                $post = Post::query()->whereKey($validated['post_id'])->first();
+                $post = UuidKey::find(Post::query(), $validated['post_id']);
                 if ($post === null) {
                     return Response::error('No post with that id exists in this workspace.');
                 }

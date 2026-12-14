@@ -244,6 +244,27 @@ function storeAfterLookup(string $table, Model $row): void
 }
 
 /**
+ * The SQL of every query from now on that binds exactly $value. Postgres refuses
+ * a malformed id compared with a uuid column, where SQLite just finds nothing, so
+ * such an id must never get this far.
+ *
+ * @return ArrayObject<int, string>
+ */
+function queriesBinding(string $value): ArrayObject
+{
+    $queries = new ArrayObject;
+
+    // Seen before the query runs, so a refused one is listed too.
+    DB::beforeExecuting(function (string $sql, array $bindings) use ($value, $queries): void {
+        if (in_array($value, $bindings, true)) {
+            $queries->append($sql);
+        }
+    });
+
+    return $queries;
+}
+
+/**
  * Build a 4x4 transparent PNG as raw bytes for media-conversion tests.
  */
 function transparentPng(int $width = 4, int $height = 4): string
