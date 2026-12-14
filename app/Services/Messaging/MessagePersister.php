@@ -6,6 +6,7 @@ namespace App\Services\Messaging;
 
 use App\Dto\Messaging\FetchedConversation;
 use App\Enums\MessageDirection;
+use App\Events\DirectMessageReceived;
 use App\Models\ConnectedAccount;
 use App\Models\Conversation;
 use App\Models\DirectMessage;
@@ -50,6 +51,11 @@ class MessagePersister
                 ]
             );
 
+            // Only a finished import writes the preview, so a conversation without one is
+            // still on its first, even if another worker, or a run that died, created it.
+            $isNew = $conversation->last_message_preview === null;
+            $received = [];
+
             foreach ($fetched->messages as $message) {
                 $row = DirectMessage::withoutGlobalScopes()->updateOrCreate(
                     [
@@ -74,10 +80,15 @@ class MessagePersister
 
                 if ($row->wasRecentlyCreated && $message->direction === MessageDirection::Inbound) {
                     $insertedInbound++;
+                    $received[] = $row;
                 }
             }
 
             $this->rollup($conversation);
+
+            foreach ($received as $row) {
+                DirectMessageReceived::dispatch($row, $isNew);
+            }
         }
 
         return $insertedInbound;

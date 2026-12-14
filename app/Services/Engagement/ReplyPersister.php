@@ -5,17 +5,20 @@ declare(strict_types=1);
 namespace App\Services\Engagement;
 
 use App\Dto\Engagement\ReplyFetchResult;
+use App\Events\CommentReceived;
 use App\Jobs\FetchAccountReplies;
 use App\Jobs\FetchPostTargetReplies;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
 use App\Notifications\NewRepliesNotification;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Date;
 
 /**
  * Persists an OK reply-fetch result for a single target: upserts the fetched
  * replies, updates polling bookkeeping (reply_fetched_at, empty-streak backoff),
- * recomputes conversation threading, and notifies the author of fresh replies.
+ * recomputes conversation threading, notifies the author of fresh replies and
+ * raises an event for each.
  *
  * Shared by the per-target ({@see FetchPostTargetReplies}) and per-account
  * batched ({@see FetchAccountReplies}) fetch jobs.
@@ -68,6 +71,7 @@ class ReplyPersister
 
         $this->recalculateConversations($target);
         $this->notify($target, $inserted);
+        $this->raiseEvents($target, $inserted);
 
         return $inserted;
     }
@@ -109,6 +113,19 @@ class ReplyPersister
 
             $reply->forceFill(['conversation_remote_id' => $conversationRemoteId])->saveQuietly();
         });
+    }
+
+    /**
+     * The rows are read again, in one query, because threading was settled on other
+     * instances of them. They share the target, so listeners don't each load it.
+     *
+     * @param  list<PostTargetReply>  $inserted
+     */
+    private function raiseEvents(PostTarget $target, array $inserted): void
+    {
+        foreach ((new Collection($inserted))->fresh() as $reply) {
+            CommentReceived::dispatch($reply->setRelation('target', $target));
+        }
     }
 
     /**

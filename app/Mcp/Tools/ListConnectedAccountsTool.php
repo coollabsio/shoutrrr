@@ -6,7 +6,7 @@ namespace App\Mcp\Tools;
 
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\ConnectedAccount;
-use App\Support\AccountLimits;
+use App\Support\ConnectedAccountView;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -28,17 +28,7 @@ class ListConnectedAccountsTool extends WorkspaceTool
         $accounts = ConnectedAccount::query()
             ->latest()
             ->get()
-            ->map(fn (ConnectedAccount $account): array => [
-                'id' => $account->id,
-                'platform' => $account->platform->value,
-                'platform_label' => $account->platform->label(),
-                'handle' => $account->handle,
-                'display_name' => $account->display_name,
-                'status' => $account->status->value,
-                'status_label' => $account->status->label(),
-                'token_expires_at' => $account->token_expires_at?->toIso8601String(),
-                'limits' => AccountLimits::for($account),
-            ])
+            ->map(ConnectedAccountView::make(...))
             ->values()
             ->all();
 

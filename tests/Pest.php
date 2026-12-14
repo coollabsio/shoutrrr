@@ -13,15 +13,19 @@ use App\Models\McpGrantWorkspace;
 use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\User;
+use App\Models\WebhookDelivery;
 use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
 use App\Services\Api\ApiKeyManager;
 use App\Services\Publishing\Contracts\PublishConnector;
 use App\Services\Publishing\PublishConnectorRegistry;
 use App\Support\DnsResolver;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Pipeline\Pipeline;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\Fluent\AssertableJson;
 use Laravel\Mcp\Server\Testing\TestResponse;
@@ -198,6 +202,29 @@ function runWebhookJob(DeliverWebhook $job): DeliverWebhook
         ->then(fn (DeliverWebhook $job): mixed => app()->call([$job, 'handle']));
 
     return $job;
+}
+
+/**
+ * The decoded body of a webhook delivery.
+ *
+ * @return array<string, mixed>
+ */
+function webhookBody(WebhookDelivery $delivery): array
+{
+    return json_decode($delivery->body, true, flags: JSON_THROW_ON_ERROR);
+}
+
+/**
+ * Act as a second worker: store $row right after the code under test has looked
+ * for it in $table and found nothing.
+ */
+function storeAfterLookup(string $table, Model $row): void
+{
+    DB::listen(function (QueryExecuted $query) use ($table, $row): void {
+        if (! $row->exists && str_starts_with($query->sql, "select * from \"{$table}\"")) {
+            $row->save();
+        }
+    });
 }
 
 /**

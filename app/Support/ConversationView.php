@@ -29,11 +29,7 @@ final class ConversationView
             'id' => $conversation->id,
             'connected_account_id' => $conversation->connected_account_id,
             'platform' => $conversation->platform->value,
-            'counterpart' => [
-                'handle' => $conversation->counterpart_handle,
-                'name' => $conversation->counterpart_name,
-                'avatar_url' => $conversation->counterpart_avatar_url,
-            ],
+            'counterpart' => self::counterpart($conversation),
             'last_message_at' => $conversation->last_message_at?->toIso8601String(),
             'last_message_preview' => $conversation->last_message_preview,
             'unread_count' => $conversation->unread_count,
@@ -44,6 +40,18 @@ final class ConversationView
             'capabilities' => [
                 'media' => $canReplyNow && $conversation->platform->supportsDirectMessageMedia(),
             ],
+        ];
+    }
+
+    /**
+     * @return array{handle: ?string, name: ?string, avatar_url: ?string}
+     */
+    public static function counterpart(Conversation $conversation): array
+    {
+        return [
+            'handle' => $conversation->counterpart_handle,
+            'name' => $conversation->counterpart_name,
+            'avatar_url' => $conversation->counterpart_avatar_url,
         ];
     }
 }

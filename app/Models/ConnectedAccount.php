@@ -8,6 +8,7 @@ use App\Concerns\HasWorkspaceScope;
 use App\Enums\ConnectedAccountStatus;
 use App\Enums\MetricsStatus;
 use App\Enums\Platform;
+use App\Events\ConnectedAccountNeedsAttention;
 use App\Notifications\AccountNeedsAttentionNotification;
 use Carbon\CarbonImmutable;
 use Database\Factories\ConnectedAccountFactory;
@@ -76,6 +77,10 @@ class ConnectedAccount extends Model
             if (! $account->wasChanged('status') || $account->status !== ConnectedAccountStatus::NeedsAttention) {
                 return;
             }
+
+            // A copy, because inside a transaction the event waits for the commit and the
+            // caller can change its model meanwhile.
+            ConnectedAccountNeedsAttention::dispatch($account->withoutRelations());
 
             $workspace = Workspace::query()->find($account->workspace_id);
             $recipientIds = array_unique(array_filter([

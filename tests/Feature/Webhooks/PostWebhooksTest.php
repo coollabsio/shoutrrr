@@ -108,12 +108,6 @@ function spyOnQueuePushes(array $fake, Closure $onPush): void
     });
 }
 
-/** @return array<string, mixed> */
-function webhookBody(WebhookDelivery $delivery): array
-{
-    return json_decode($delivery->body, true, flags: JSON_THROW_ON_ERROR);
-}
-
 test('a finished post sends one event that matches its result', function (int $failing, string $type): void {
     $this->freezeSecond();
     $workspace = Workspace::factory()->create();
@@ -395,7 +389,7 @@ test('a missed post fires once', function (): void {
 
 test('imported posts fire nothing', function (): void {
     $workspace = Workspace::factory()->create();
-    Webhook::factory()->for($workspace)->create();
+    Webhook::factory()->for($workspace)->create(['events' => ['post.published', 'post.partially_published', 'post.failed', 'post.missed']]);
     $account = ConnectedAccount::factory()->bluesky()->for($workspace)->create(['token_expires_at' => now()->addHour()]);
     ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id]);
     ConnectedAccountNativeWatch::create(['connected_account_id' => $account->id, 'workspace_id' => $workspace->id, 'enabled_at' => Date::parse('2026-09-01')]);
