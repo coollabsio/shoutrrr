@@ -23,6 +23,22 @@ test('list_posts returns workspace posts and filters by status', function (): vo
     $draftsOnly->assertOk()->assertSee('a draft');
 });
 
+test('list_posts accepts and offers every post status', function (PostStatus $status): void {
+    $user = User::factory()->create();
+    $workspace = Workspace::factory()->create();
+    $user->forceFill(['current_workspace_id' => $workspace->id])->save();
+    bindTokenToWorkspace($user, $workspace);
+
+    foreach (PostStatus::cases() as $each) {
+        Post::factory()->for($workspace)->create(['status' => $each]);
+    }
+
+    $found = structuredContentOf(ShoutrrrServer::actingAs($user)->tool(ListPostsTool::class, ['status' => $status->value])->assertOk());
+
+    expect(array_column($found['data'], 'status'))->toBe([$status->value])
+        ->and((new ListPostsTool)->toArray()['inputSchema']['properties']['status']['enum'])->toContain($status->value);
+})->with(PostStatus::cases());
+
 test('list_posts filters by q as a case-insensitive substring match', function (): void {
     $user = User::factory()->create();
     $workspace = Workspace::factory()->create();

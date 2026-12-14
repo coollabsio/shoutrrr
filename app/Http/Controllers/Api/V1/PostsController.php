@@ -25,6 +25,7 @@ use App\Support\PostView;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Validation\Rule;
 
 class PostsController extends Controller
 {
@@ -33,7 +34,7 @@ class PostsController extends Controller
     public function index(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'status' => ['nullable', 'string', 'in:draft,scheduled,publishing,published,partial,failed,deleted'],
+            'status' => ['nullable', Rule::enum(PostStatus::class)],
             'q' => ['nullable', 'string', 'max:200'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'cursor' => ['nullable', 'string'],

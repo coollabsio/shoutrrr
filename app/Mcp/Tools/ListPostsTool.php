@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Enums\PostStatus;
 use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
@@ -11,6 +12,7 @@ use App\Support\ApiCursor;
 use App\Support\PostListItem;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
+use Illuminate\Validation\Rule;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -28,7 +30,7 @@ class ListPostsTool extends WorkspaceTool
         }
 
         $validated = $request->validate([
-            'status' => ['nullable', 'string', 'in:draft,scheduled,publishing,published,partial,failed,deleted'],
+            'status' => ['nullable', Rule::enum(PostStatus::class)],
             'q' => ['nullable', 'string', 'max:200'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
             'cursor' => ['nullable', 'string'],
@@ -56,7 +58,7 @@ class ListPostsTool extends WorkspaceTool
     {
         return [
             'status' => $schema->string()
-                ->enum(['draft', 'scheduled', 'publishing', 'published', 'partial', 'failed', 'deleted'])
+                ->enum(array_column(PostStatus::cases(), 'value'))
                 ->description('Filter to one post status.'),
             'q' => $schema->string()->description('Substring match on post text.'),
             'limit' => $schema->integer()->description('Posts per page (1-100, default 20).'),

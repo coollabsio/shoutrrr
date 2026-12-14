@@ -31,7 +31,7 @@ final class PostOutputSchema
             'base_text' => $schema->string()->nullable(),
             'segments' => $schema->array()->items($schema->string())->description('Thread parts in order.'),
             'mentions' => $schema->array(),
-            'status' => $schema->string()->description('draft, scheduled, publishing, published, partial, failed or deleted.'),
+            'status' => $schema->string()->description('draft, scheduled, publishing, published, partial, failed, missed or deleted.'),
             'scheduled_at' => $schema->string()->nullable(),
             'auto_repost' => $schema->boolean()->nullable(),
             'skip_sync' => $schema->boolean()->nullable(),
