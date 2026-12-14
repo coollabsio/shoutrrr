@@ -1,6 +1,7 @@
 <?php
 
 use App\Services\Webhooks\WebhookSender;
+use App\Support\WebhookSentryScrubber;
 
 /**
  * Sentry Laravel SDK configuration file.
@@ -66,6 +67,9 @@ return [
     // Drops the HTTP breadcrumb of webhook sends, whose URLs carry secrets. A callable array, not a
     // closure, so `config:cache` can serialise it.
     'before_breadcrumb' => [WebhookSender::class, 'beforeBreadcrumb'],
+
+    // Leaves the request body and call arguments out of faults that have to do with webhooks.
+    'before_send' => [WebhookSentryScrubber::class, 'beforeSend'],
 
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#ignore_exceptions
     // 'ignore_exceptions' => [],

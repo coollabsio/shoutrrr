@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\HidesQueryValues;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -43,6 +44,7 @@ use Illuminate\Support\Carbon;
 class IdempotencyKey extends Model
 {
     use HasUuids;
+    use HidesQueryValues;
 
     public const string STATE_IN_FLIGHT = 'in_flight';
 

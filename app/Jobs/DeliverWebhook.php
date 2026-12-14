@@ -316,6 +316,8 @@ class DeliverWebhook implements Interruptible, ReleasableJob, ShouldQueue
     {
         return WebhookDelivery::withoutGlobalScopes()
             ->whereKey($this->delivery->getKey())
+            // Adds nothing to the key, but a failed query then names the webhook.
+            ->where('webhook_id', $this->delivery->webhook_id)
             ->where('status', WebhookDeliveryStatus::Pending)
             ->where('run_id', $this->runId);
     }

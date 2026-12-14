@@ -15,7 +15,6 @@ use App\Models\Workspace;
 use App\Support\ApiCursor;
 use App\Support\UuidKey;
 use App\Support\WebhookDeliveryView;
-use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -245,7 +244,7 @@ final readonly class WebhookManager
 
             // Read under the lock: the loaded model may hold a secret someone else has replaced.
             $current = $this->row($webhook)->firstOrFail();
-            $oldSecret = $this->readableSecret($current);
+            $oldSecret = rescue(fn (): string => $current->secret, report: false);
             $current->fill([
                 'previous_secret' => $oldSecret,
                 'previous_secret_expires_at' => $oldSecret === null ? null : now()->addHours(self::OLD_SECRET_HOURS),
@@ -444,15 +443,6 @@ final readonly class WebhookManager
             $this->sender->assertAllowedUrl($url);
         } catch (RuntimeException $e) {
             throw ValidationException::withMessages(['url' => $e->getMessage()]);
-        }
-    }
-
-    private function readableSecret(Webhook $webhook): ?string
-    {
-        try {
-            return $webhook->secret;
-        } catch (DecryptException) {
-            return null;
         }
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\HidesQueryValues;
 use App\Enums\WebhookDeliveryStatus;
 use App\Enums\WebhookEvent;
 use App\Services\Webhooks\WebhookDispatcher;
@@ -57,6 +58,7 @@ class WebhookDelivery extends Model
 
     use HasUuids;
     use HasWorkspaceScope;
+    use HidesQueryValues;
 
     /** The error of a delivery dropped because its webhook was off. */
     public const string ERROR_TURNED_OFF = 'The webhook was turned off.';

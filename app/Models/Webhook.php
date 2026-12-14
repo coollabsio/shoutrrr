@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\HidesQueryValues;
 use App\Enums\WebhookDisabledReason;
 use Database\Factories\WebhookFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -55,6 +56,7 @@ class Webhook extends Model
 
     use HasUuids;
     use HasWorkspaceScope;
+    use HidesQueryValues;
 
     /**
      * @return array<string, string>
