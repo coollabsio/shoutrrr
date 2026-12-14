@@ -14,6 +14,7 @@ use App\Models\ConnectedAccountSecret;
 use App\Services\Atproto\DPoP;
 use App\Services\ConnectedAccounts\Threads\ThreadsTokenExchanger;
 use App\Services\Usage\Concerns\TracksUsage;
+use App\Support\TokenEndpointError;
 use App\Support\UsageOperation;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
@@ -205,7 +206,10 @@ class TokenManager
             $account->forceFill([
                 'status' => ConnectedAccountStatus::NeedsAttention->value,
                 'refresh_failed_at' => Date::now(),
-                'refresh_failure_reason' => $exception->getMessage(),
+                // Any other exception can quote the request, whose URL carries the token.
+                'refresh_failure_reason' => $exception instanceof TokenRefreshException
+                    ? $exception->getMessage()
+                    : 'Threads token refresh failed.',
             ])->save();
 
             throw $exception;
@@ -620,12 +624,6 @@ class TokenManager
 
     private function refreshFailureReason(Response $response): string
     {
-        $message = (string) ($response->json('error_description')
-            ?? $response->json('error')
-            ?? $response->json('message')
-            ?? 'OAuth token refresh failed.');
-
-        // The column is a varchar(255); a long provider description must not fail the save.
-        return mb_strimwidth("HTTP {$response->status()}: {$message}", 0, 250, '...');
+        return "HTTP {$response->status()}: ".(TokenEndpointError::message($response) ?? 'OAuth token refresh failed.');
     }
 }

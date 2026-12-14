@@ -13,12 +13,13 @@ use App\Models\PostTargetReply;
 use App\Notifications\NewRepliesNotification;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Date;
+use Throwable;
 
 /**
  * Persists an OK reply-fetch result for a single target: upserts the fetched
  * replies, updates polling bookkeeping (reply_fetched_at, empty-streak backoff),
- * recomputes conversation threading, notifies the author of fresh replies and
- * raises an event for each.
+ * recomputes conversation threading, raises an event for each fresh reply and
+ * notifies the author.
  *
  * Shared by the per-target ({@see FetchPostTargetReplies}) and per-account
  * batched ({@see FetchAccountReplies}) fetch jobs.
@@ -38,40 +39,50 @@ class ReplyPersister
 
         $inserted = [];
 
-        foreach ($result->replies as $fetched) {
-            $reply = PostTargetReply::withoutGlobalScopes()->updateOrCreate(
-                ['post_target_id' => $target->id, 'remote_reply_id' => $fetched->remoteReplyId],
-                [
-                    'workspace_id' => $post->workspace_id,
-                    'platform' => $target->platform,
-                    'remote_cid' => $fetched->remoteCid,
-                    'parent_remote_id' => $fetched->parentRemoteId,
-                    'author_handle' => $fetched->authorHandle,
-                    'author_name' => $fetched->authorName,
-                    'author_avatar_url' => $fetched->authorAvatarUrl,
-                    'text' => $fetched->text,
-                    'remote_created_at' => $fetched->remoteCreatedAt,
-                    'fetched_at' => Date::now(),
-                ],
-            );
+        try {
+            foreach ($result->replies as $fetched) {
+                $reply = PostTargetReply::withoutGlobalScopes()->updateOrCreate(
+                    ['post_target_id' => $target->id, 'remote_reply_id' => $fetched->remoteReplyId],
+                    [
+                        'workspace_id' => $post->workspace_id,
+                        'platform' => $target->platform,
+                        'remote_cid' => $fetched->remoteCid,
+                        'parent_remote_id' => $fetched->parentRemoteId,
+                        'author_handle' => $fetched->authorHandle,
+                        'author_name' => $fetched->authorName,
+                        'author_avatar_url' => $fetched->authorAvatarUrl,
+                        'text' => $fetched->text,
+                        'remote_created_at' => $fetched->remoteCreatedAt,
+                        'fetched_at' => Date::now(),
+                    ],
+                );
 
-            if ($reply->wasRecentlyCreated) {
-                $inserted[] = $reply;
+                if ($reply->wasRecentlyCreated) {
+                    $inserted[] = $reply;
+                }
             }
+
+            // Stamp reply_fetched_at only after the upsert loop completes, so a mid-loop
+            // failure doesn't leave the target looking freshly polled. Combined with the
+            // empty-streak update into one write: grow the streak when a poll comes back
+            // dry (cadence backs off), reset it to the fast cadence on any fresh reply.
+            $target->forceFill([
+                'reply_fetched_at' => Date::now(),
+                'reply_fetch_empty_streak' => $inserted === [] ? $target->reply_fetch_empty_streak + 1 : 0,
+            ])->save();
+
+            $this->recalculateConversations($target);
+        } catch (Throwable $exception) {
+            rescue(fn () => $this->recalculateConversations($target));
+
+            throw $exception;
+        } finally {
+            // The next run already knows these replies, so whatever happens, this is the
+            // only chance to announce them. A fault here must not replace the first one.
+            rescue(fn () => $this->raiseEvents($target, $inserted));
         }
 
-        // Stamp reply_fetched_at only after the upsert loop completes, so a mid-loop
-        // failure doesn't leave the target looking freshly polled. Combined with the
-        // empty-streak update into one write: grow the streak when a poll comes back
-        // dry (cadence backs off), reset it to the fast cadence on any fresh reply.
-        $target->forceFill([
-            'reply_fetched_at' => Date::now(),
-            'reply_fetch_empty_streak' => $inserted === [] ? $target->reply_fetch_empty_streak + 1 : 0,
-        ])->save();
-
-        $this->recalculateConversations($target);
         $this->notify($target, $inserted);
-        $this->raiseEvents($target, $inserted);
 
         return $inserted;
     }

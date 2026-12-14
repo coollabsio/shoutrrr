@@ -463,7 +463,7 @@ class PublishPostTarget implements ShouldQueue
 
         if ($kind === ErrorKind::AuthExpired) {
             $account = $target->account()->firstOrFail();
-            $reason = Str::limit(trim(($result->httpStatus !== null ? "HTTP {$result->httpStatus}: " : '').($result->errorMessage ?? 'Authentication rejected while publishing.')), 250);
+            $reason = trim(($result->httpStatus !== null ? "HTTP {$result->httpStatus}: " : '').($result->errorMessage ?? 'Authentication rejected while publishing.'));
 
             Log::warning('Publish: authentication failed after retry; account needs attention', [
                 'post_target_id' => $target->id,

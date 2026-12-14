@@ -14,6 +14,7 @@ use Carbon\CarbonImmutable;
 use Database\Factories\ConnectedAccountFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -122,6 +123,17 @@ class ConnectedAccount extends Model
             'engagement_rate_limited_until' => 'immutable_datetime',
             'messaging_rate_limited_until' => 'immutable_datetime',
         ];
+    }
+
+    /**
+     * The column is a varchar(255). Postgres and MySQL refuse a longer value, and the
+     * account would never be flagged, so a long platform error is cut here.
+     *
+     * @return Attribute<string|null, string|null>
+     */
+    protected function refreshFailureReason(): Attribute
+    {
+        return Attribute::set(static fn (?string $reason): ?string => $reason === null ? null : mb_strimwidth($reason, 0, 250, '...'));
     }
 
     public function maxTextLength(): int

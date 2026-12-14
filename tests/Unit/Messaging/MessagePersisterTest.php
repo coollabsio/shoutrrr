@@ -9,6 +9,8 @@ use App\Models\Conversation;
 use App\Models\DirectMessage;
 use App\Services\Messaging\MessagePersister;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 
 function fetchedConvo(array $overrides = []): FetchedConversation
 {
@@ -134,4 +136,23 @@ test('a resync does not wipe the attachments recorded for a message we sent', fu
     )]);
 
     expect($ours->refresh()->attachments)->toHaveCount(1);
+});
+
+test('an undated message never becomes the latest one', function () {
+    $account = ConnectedAccount::factory()->create();
+    $orders = [];
+    DB::listen(function (QueryExecuted $query) use (&$orders): void {
+        if (preg_match('/from "direct_messages".* order by (.+) limit 1$/', $query->sql, $match) === 1) {
+            $orders[] = $match[1];
+        }
+    });
+
+    app(MessagePersister::class)->persist($account, [fetchedConvo(['messages' => [
+        new FetchedMessage('undated', MessageDirection::Inbound, 'them', 'undated', [], null),
+        new FetchedMessage('dated', MessageDirection::Inbound, 'them', 'dated', [], CarbonImmutable::now()->subDay()),
+    ]])]);
+
+    expect(Conversation::withoutGlobalScopes()->sole()->last_message_preview)->toBe('dated')
+        // SQLite and MySQL sort nulls last here anyway; Postgres needs to be told.
+        ->and($orders)->toBe(['remote_created_at is null, "remote_created_at" desc']);
 });

@@ -4,17 +4,20 @@ declare(strict_types=1);
 
 use App\Enums\ConnectedAccountStatus;
 use App\Enums\Platform;
+use App\Exceptions\TokenRefreshException;
 use App\Jobs\DeliverWebhook;
 use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
 use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Notifications\AccountNeedsAttentionNotification;
+use App\Services\Publishing\TokenManager;
 use App\Services\Webhooks\WebhookDispatcher;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 
@@ -72,6 +75,21 @@ test('the account data matches GET /connected-accounts', function (): void {
     $listed = $this->withToken($token)->getJson('/api/v1/connected-accounts')->assertSuccessful()->json('data.0');
     expect(Arr::except(webhookBody($delivery)['data'], 'reason'))->toBe($listed)
         ->and($listed['limits']['max_text_length'])->toBe(25000)
+        ->and($delivery->body)->not->toContain('private-token');
+});
+
+test('a block page that repeats the token reaches neither the stored reason nor the webhook', function (): void {
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Threads, 'token_expires_at' => now()->subMinute()]);
+    ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id, 'access_token' => 'private-token']);
+    Webhook::factory()->create(['workspace_id' => $account->workspace_id]);
+    Http::fake(['graph.threads.net/*' => Http::response('<html>Blocked: /refresh_access_token?access_token=private-token</html>', 403)]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account))
+        ->toThrow(TokenRefreshException::class, 'Threads token refresh failed: HTTP 403');
+
+    $delivery = WebhookDelivery::query()->sole();
+    expect($account->fresh()->refresh_failure_reason)->toBe('Threads token refresh failed: HTTP 403')
+        ->and(webhookBody($delivery)['data']['reason'])->toBe('Threads token refresh failed: HTTP 403')
         ->and($delivery->body)->not->toContain('private-token');
 });
 

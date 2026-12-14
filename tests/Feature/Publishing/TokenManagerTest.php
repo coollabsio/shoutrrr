@@ -536,6 +536,56 @@ test('fresh flips a threads account to needs-attention and throws on refresh fai
     expect($account->fresh()->status)->toBe(ConnectedAccountStatus::NeedsAttention);
 });
 
+test('a long threads error is cut to fit the column', function () {
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::Threads->value,
+        'token_expires_at' => now()->subMinute(),
+    ]);
+    ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id, 'access_token' => 'stale-long-token']);
+    Http::fake(['https://graph.threads.net/refresh_access_token*' => Http::response(['error' => ['message' => str_repeat('x', 400)]], 400)]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh()))->toThrow(TokenRefreshException::class);
+
+    $reason = (string) $account->fresh()->refresh_failure_reason;
+    expect($reason)->toStartWith('Threads token refresh failed: HTTP 400: xxx')
+        ->toEndWith('x...')
+        ->and(mb_strlen($reason))->toBe(250);
+});
+
+test('a reason is cut to fit the column wherever it comes from', function () {
+    $account = ConnectedAccount::factory()->create(['refresh_failure_reason' => str_repeat('é', 400)]);
+
+    expect($account->fresh()->refresh_failure_reason)->toBe(str_repeat('é', 247).'...');
+});
+
+test('an unexpected error during a threads refresh is not copied into the reason', function () {
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::Threads->value,
+        'token_expires_at' => now()->subMinute(),
+    ]);
+    ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id, 'access_token' => 'stale-long-token']);
+    Http::fake(fn () => throw new RuntimeException('GET /refresh_access_token?access_token=stale-long-token broke'));
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh()))->toThrow(RuntimeException::class);
+
+    expect($account->fresh()->status)->toBe(ConnectedAccountStatus::NeedsAttention)
+        ->and($account->fresh()->refresh_failure_reason)->toBe('Threads token refresh failed.');
+});
+
+test('a token endpoint that nests its error still flips the account', function () {
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::LinkedIn->value,
+        'token_expires_at' => now()->subMinute(),
+    ]);
+    ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id, 'refresh_token' => 'bad']);
+    Http::fake(['https://www.linkedin.com/oauth/v2/accessToken' => Http::response(['error' => ['message' => 'Token revoked']], 400)]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh()))->toThrow(TokenRefreshException::class);
+
+    expect($account->fresh()->status)->toBe(ConnectedAccountStatus::NeedsAttention)
+        ->and($account->fresh()->refresh_failure_reason)->toBe('HTTP 400: Token revoked');
+});
+
 test('fresh leaves a bluesky app-password account active on a transient refresh failure', function (int $status) {
     $account = ConnectedAccount::factory()->bluesky()->create([
         'remote_account_id' => 'did:plc:abc123',

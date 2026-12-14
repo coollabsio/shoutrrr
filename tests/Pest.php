@@ -215,6 +215,21 @@ function webhookBody(WebhookDelivery $delivery): array
 }
 
 /**
+ * Make the $nth row of $model stored from now on fail, once.
+ *
+ * @param  class-string<Model>  $model
+ */
+function failNthInsert(string $model, int $nth): void
+{
+    $inserts = 0;
+    $model::creating(function () use (&$inserts, $nth): void {
+        if (++$inserts === $nth) {
+            throw new RuntimeException("insert {$nth} failed");
+        }
+    });
+}
+
+/**
  * Act as a second worker: store $row right after the code under test has looked
  * for it in $table and found nothing.
  */

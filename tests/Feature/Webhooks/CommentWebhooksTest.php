@@ -237,6 +237,72 @@ test('comments imported inside a transaction are sent only after it commits', fu
     expect(array_keys(sentComments()))->toBe(['text of kept']);
 });
 
+test('comments stored before an import fails are sent once, with their thread', function (): void {
+    $target = commentedTarget();
+    commentWebhook($target);
+    $comments = [fetchedComment('reply', parent: 'opener'), fetchedComment('opener'), fetchedComment('last', parent: 'opener')];
+    failNthInsert(PostTargetReply::class, 3);
+
+    expect(fn () => importComments($target, ...$comments))->toThrow(RuntimeException::class, 'insert 3 failed');
+
+    $openerId = PostTargetReply::query()->where('remote_reply_id', 'opener')->sole()->id;
+    expect(array_map(fn (array $data): string => $data['thread_id'], sentComments()))
+        ->toEqualCanonicalizing(['text of reply' => $openerId, 'text of opener' => $openerId]);
+
+    importComments($target, ...$comments);
+
+    expect(WebhookDelivery::query()->count())->toBe(3)
+        ->and(array_map(fn (array $data): string => $data['thread_id'], sentComments()))
+        ->toEqualCanonicalizing(['text of reply' => $openerId, 'text of opener' => $openerId, 'text of last' => $openerId])
+        ->and(PostTargetReply::query()->count())->toBe(3);
+});
+
+test('comments are sent once when notifying the author fails', function (): void {
+    $target = commentedTarget();
+    commentWebhook($target);
+    Notification::shouldReceive('send')->once()->andThrow(new RuntimeException('notifications are down'));
+
+    expect(fn () => importComments($target, fetchedComment('c1'), fetchedComment('c2')))
+        ->toThrow(RuntimeException::class, 'notifications are down');
+    importComments($target, fetchedComment('c1'), fetchedComment('c2'));
+
+    expect(WebhookDelivery::query()->count())->toBe(2)
+        ->and(array_keys(sentComments()))->toEqualCanonicalizing(['text of c1', 'text of c2']);
+});
+
+test('a second fault while sending what was stored does not hide the first', function (): void {
+    Exceptions::fake();
+    $target = commentedTarget();
+    commentWebhook($target);
+    failNthInsert(PostTargetReply::class, 2);
+    DB::listen(function (QueryExecuted $query): void {
+        if (str_starts_with($query->sql, 'select "id", "post_target_id"')) {
+            throw new RuntimeException('threading failed');
+        }
+    });
+
+    expect(fn () => importComments($target, fetchedComment('c1'), fetchedComment('c2')))
+        ->toThrow(RuntimeException::class, 'insert 2 failed');
+
+    expect(array_keys(sentComments()))->toBe(['text of c1']);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'threading failed');
+});
+
+test('a fault reading the stored comments again still notifies the author', function (): void {
+    Exceptions::fake();
+    $target = commentedTarget();
+    DB::listen(function (QueryExecuted $query): void {
+        if (str_starts_with($query->sql, 'select * from "post_target_replies" where "id" in')) {
+            throw new RuntimeException('read failed');
+        }
+    });
+
+    expect(importComments($target, fetchedComment('c1')))->toHaveCount(1);
+
+    Notification::assertSentToTimes($target->post->author, NewRepliesNotification::class, 1);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'read failed');
+});
+
 test('a throwing webhook layer still stores comments and notifies the author', function (): void {
     Exceptions::fake();
     $target = commentedTarget();

@@ -56,38 +56,44 @@ class MessagePersister
             $isNew = $conversation->last_message_preview === null;
             $received = [];
 
-            foreach ($fetched->messages as $message) {
-                $row = DirectMessage::withoutGlobalScopes()->updateOrCreate(
-                    [
-                        'conversation_id' => $conversation->id,
-                        'remote_message_id' => $message->remoteMessageId,
-                    ],
-                    [
-                        'workspace_id' => $account->workspace_id,
-                        'direction' => $message->direction,
-                        'author_remote_id' => $message->authorRemoteId,
-                        'text' => $message->text,
-                        'remote_created_at' => $message->remoteCreatedAt,
-                        'is_ours' => $message->direction === MessageDirection::Outbound,
-                        // Only overwrite attachments when the fetch actually parsed
-                        // some. No connector does yet, so writing the empty list
-                        // unconditionally would wipe the attachments we recorded for
-                        // a message we sent ourselves — the next sync returns that
-                        // same remote id and matches this updateOrCreate.
-                        ...($message->attachments === [] ? [] : ['attachments' => $message->attachments]),
-                    ]
-                );
+            try {
+                foreach ($fetched->messages as $message) {
+                    $row = DirectMessage::withoutGlobalScopes()->updateOrCreate(
+                        [
+                            'conversation_id' => $conversation->id,
+                            'remote_message_id' => $message->remoteMessageId,
+                        ],
+                        [
+                            'workspace_id' => $account->workspace_id,
+                            'direction' => $message->direction,
+                            'author_remote_id' => $message->authorRemoteId,
+                            'text' => $message->text,
+                            'remote_created_at' => $message->remoteCreatedAt,
+                            'is_ours' => $message->direction === MessageDirection::Outbound,
+                            // Only overwrite attachments when the fetch actually parsed
+                            // some. No connector does yet, so writing the empty list
+                            // unconditionally would wipe the attachments we recorded for
+                            // a message we sent ourselves — the next sync returns that
+                            // same remote id and matches this updateOrCreate.
+                            ...($message->attachments === [] ? [] : ['attachments' => $message->attachments]),
+                        ]
+                    );
 
-                if ($row->wasRecentlyCreated && $message->direction === MessageDirection::Inbound) {
-                    $insertedInbound++;
-                    $received[] = $row;
+                    if ($row->wasRecentlyCreated && $message->direction === MessageDirection::Inbound) {
+                        $insertedInbound++;
+                        $received[] = $row;
+                    }
                 }
-            }
 
-            $this->rollup($conversation);
-
-            foreach ($received as $row) {
-                DirectMessageReceived::dispatch($row, $isNew);
+                $this->rollup($conversation);
+            } finally {
+                // The next run already knows these messages, so whatever happens, this is the
+                // only chance to announce them. A fault here must not replace the first one.
+                rescue(function () use ($received, $isNew): void {
+                    foreach ($received as $row) {
+                        DirectMessageReceived::dispatch($row, $isNew);
+                    }
+                });
             }
         }
 
@@ -98,6 +104,8 @@ class MessagePersister
     {
         $latest = DirectMessage::withoutGlobalScopes()
             ->where('conversation_id', $conversation->id)
+            // Postgres puts nulls first when descending.
+            ->orderByRaw('remote_created_at is null')
             ->orderByDesc('remote_created_at')
             ->first();
 

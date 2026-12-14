@@ -131,22 +131,34 @@ test('a known conversation sends everything new, even 3 days old', function (): 
     expect(sentDmTexts())->toBe(['text of 3 days', 'text of undated']);
 });
 
-test('a first import that died half way is still a first import when it is run again', function (): void {
+test('a first import that fails half way sends its last 24 hours once, across both runs', function (): void {
     $account = messagedAccount();
-    $stored = 0;
-    DirectMessage::creating(function () use (&$stored): void {
-        if (++$stored === 2) {
-            throw new RuntimeException('worker died');
-        }
-    });
-    $messages = [fetchedDm('old 1', hoursAgo(500)), fetchedDm('old 2', hoursAgo(400)), fetchedDm('1h', hoursAgo(1))];
+    $messages = [fetchedDm('1h', hoursAgo(1)), fetchedDm('old 1', hoursAgo(500)), fetchedDm('2h', hoursAgo(2)), fetchedDm('old 2', hoursAgo(400))];
+    failNthInsert(DirectMessage::class, 3);
 
-    expect(fn () => importDms($account, 'c1', ...$messages))->toThrow(RuntimeException::class, 'worker died');
-    expect(DirectMessage::query()->count())->toBe(1);
+    expect(fn () => importDms($account, 'c1', ...$messages))->toThrow(RuntimeException::class, 'insert 3 failed');
+    expect(sentDmTexts())->toBe(['text of 1h'])
+        ->and(DirectMessage::query()->count())->toBe(2);
+
     importDms($account, 'c1', ...$messages);
 
-    expect(sentDmTexts())->toBe(['text of 1h'])
-        ->and(DirectMessage::query()->count())->toBe(3);
+    expect(sentDmTexts())->toBe(['text of 1h', 'text of 2h'])
+        ->and(DirectMessage::query()->count())->toBe(4);
+});
+
+test('messages stored in a known conversation before an import fails are sent once', function (): void {
+    $account = messagedAccount();
+    importDms($account, 'c1', fetchedDm('first', hoursAgo(96)));
+    $messages = [fetchedDm('m1', hoursAgo(72)), fetchedDm('m2', hoursAgo(71)), fetchedDm('m3', hoursAgo(70))];
+    failNthInsert(DirectMessage::class, 3);
+
+    expect(fn () => importDms($account, 'c1', ...$messages))->toThrow(RuntimeException::class, 'insert 3 failed');
+    expect(sentDmTexts())->toBe(['text of m1', 'text of m2']);
+
+    importDms($account, 'c1', ...$messages);
+
+    expect(sentDmTexts())->toBe(['text of m1', 'text of m2', 'text of m3'])
+        ->and(DirectMessage::query()->count())->toBe(4);
 });
 
 test('a message another worker stores first is not sent by this one', function (): void {
