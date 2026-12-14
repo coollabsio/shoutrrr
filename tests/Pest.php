@@ -13,6 +13,7 @@ use App\Models\McpGrantWorkspace;
 use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\User;
+use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
@@ -533,4 +534,34 @@ function expectMatchesSchema(array $schema, mixed $value, string $path = '$'): v
             expectMatchesSchema($schema['items'], $item, "{$path}[{$index}]");
         }
     }
+}
+
+/**
+ * Add webhooks one after another, each by someone else, and check that listing
+ * them never takes more queries.
+ *
+ * @param  Closure(): mixed  $list
+ */
+function expectSteadyWebhookQueries(Workspace $workspace, Closure $list): void
+{
+    $count = function () use ($list): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $list();
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $add = fn () => Webhook::factory()->for($workspace)->create([
+        'created_by_user_id' => WorkspaceMembership::factory()->create(['workspace_id' => $workspace->id])->user_id,
+    ]);
+
+    $add();
+    // The first call also fills caches.
+    $list();
+    $one = $count();
+    $add();
+    $add();
+
+    expect($one)->toBeGreaterThan(0)->and($count())->toBe($one);
 }

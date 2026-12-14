@@ -138,6 +138,12 @@ test('delete and rotate need confirmation and name the webhook', function (): vo
     expect($deleted)->toBe(['deleted' => true, 'id' => $webhook->id])->and(Webhook::query()->count())->toBe(0);
 });
 
+test('listing takes the same queries for any number of webhooks', function (): void {
+    [$user, $workspace] = webhookToolsActor();
+
+    expectSteadyWebhookQueries($workspace, fn (): TestResponse => callWebhookTool($user, ListWebhooksTool::class)->assertOk());
+});
+
 test('a secret appears only from create and rotate', function (): void {
     [$user, $workspace] = webhookToolsActor();
     $webhook = Webhook::factory()->for($workspace)->create();

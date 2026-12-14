@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 
 import WebhooksController from '@/actions/App/Http/Controllers/Settings/WebhooksController';
 import InputError from '@/components/common/input-error';
+import { logVisit } from '@/components/settings/webhook-deliveries';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -59,10 +60,11 @@ export default function WebhookDialog({
         if (webhook) {
             form.patch(WebhooksController.update(webhook.id).url, {
                 preserveScroll: true,
-                onSuccess,
+                ...logVisit(onSuccess),
             });
         } else {
             // Scrolls up once it is added, to the secret that is shown only now.
+            // Without logVisit(), which could drop the refresh that got the secret.
             form.post(WebhooksController.store().url, {
                 preserveScroll: 'errors',
                 onSuccess,

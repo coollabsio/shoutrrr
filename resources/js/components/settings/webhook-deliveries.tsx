@@ -1,3 +1,4 @@
+import type { Page } from '@inertiajs/core';
 import { Link, router, usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
@@ -35,8 +36,13 @@ import type {
 
 const CARD_ID = 'webhook-deliveries';
 
-/** Props that a send changes. */
-const LIVE_PROPS = ['webhooks', 'deliveries', 'delivery'];
+/** Everything that depends on which webhook is open, or that a send changes. */
+export const LOG_PROPS = [
+    'webhooks',
+    'selectedWebhookId',
+    'deliveries',
+    'delivery',
+];
 
 /** How often, and for how long, to look for the result of a send someone asked for. */
 const RESULT_POLL_MS = 2_000;
@@ -73,6 +79,32 @@ export function focusDeliveries(): void {
 
     card?.scrollIntoView({ block: 'nearest' });
     card?.focus({ preventScroll: true });
+}
+
+/** Load what the page was still waiting for when its requests were dropped. */
+function loadDeferred({ props, initialDeferredProps }: Page): void {
+    const only = Object.values(initialDeferredProps ?? {})
+        .flat()
+        .filter((key) => props[key] === undefined);
+
+    if (only.length > 0) {
+        router.reload({ only, showProgress: false });
+    }
+}
+
+/**
+ * Options for every visit that changes what the log shows. Once it is there,
+ * they drop the background refreshes that are still on their way. Those are for
+ * the URL of before, and would put it back, with its rows.
+ */
+export function logVisit(onSuccess?: (page: Page) => void) {
+    return {
+        onSuccess: (page: Page) => {
+            router.cancelAll({ sync: false });
+            loadDeferred(page);
+            onSuccess?.(page);
+        },
+    };
 }
 
 const toggleId = (deliveryId: string) => `delivery-toggle-${deliveryId}`;
@@ -135,26 +167,28 @@ export default function WebhookDeliveries({
     const status = filter.value === 'all' ? undefined : filter.value;
     const cursor = query.get('cursor') ?? undefined;
 
-    const [openId, setOpenId] = useState(delivery?.id ?? null);
-    const [isLoading, setIsLoading] = useState(false);
+    // The URL has an opened delivery only once the server has answered for it.
+    const [loadingId, setLoadingId] = useState<string | null>(null);
+    const openId = loadingId ?? query.get('delivery');
     const [isSending, setIsSending] = useState(false);
     const [expectsResult, setExpectsResult] = useState(false);
     const hasDue = deliveries.data.some(isDue);
 
+    // The result is in. What falls due later wasn't asked for.
+    if (expectsResult && !hasDue) {
+        setExpectsResult(false);
+    }
+
     // Keeps "next in" honest, and shows retries that happen meanwhile.
-    useLiveProps({ only: LIVE_PROPS });
+    useLiveProps({ only: LOG_PROPS });
 
     useEffect(() => {
-        if (!expectsResult || !hasDue) {
+        if (!expectsResult) {
             return;
         }
 
         const poll = setInterval(() => {
-            router.reload({
-                // With `flash`, so the same message shows again for the next send.
-                only: [...LIVE_PROPS, 'flash'],
-                showProgress: false,
-            });
+            router.reload({ only: LOG_PROPS, showProgress: false });
         }, RESULT_POLL_MS);
         const giveUp = setTimeout(
             () => setExpectsResult(false),
@@ -165,7 +199,7 @@ export default function WebhookDeliveries({
             clearInterval(poll);
             clearTimeout(giveUp);
         };
-    }, [expectsResult, hasDue]);
+    }, [expectsResult]);
 
     function logUrl(params: {
         status?: string;
@@ -179,13 +213,22 @@ export default function WebhookDeliveries({
 
     function toggle(id: string) {
         if (openId === id) {
-            setOpenId(null);
+            if (loadingId !== null) {
+                router.cancelAll({ async: false });
+            }
+
+            // Nothing to ask the server.
+            router.replace({
+                url: logUrl({ status, cursor }),
+                props: (props) => ({ ...props, delivery: null }),
+                preserveState: true,
+                preserveScroll: true,
+                ...logVisit(),
+            });
 
             return;
         }
 
-        setOpenId(id);
-        setIsLoading(true);
         router.get(
             logUrl({ status, cursor, delivery: id }),
             {},
@@ -194,9 +237,9 @@ export default function WebhookDeliveries({
                 preserveState: true,
                 preserveScroll: true,
                 replace: true,
-                // Again here: opening another row first ends the visit of the last one.
-                onStart: () => setIsLoading(true),
-                onFinish: () => setIsLoading(false),
+                onStart: () => setLoadingId(id),
+                onFinish: () => setLoadingId(null),
+                ...logVisit(),
             },
         );
     }
@@ -212,11 +255,15 @@ export default function WebhookDeliveries({
             {
                 preserveScroll: true,
                 onStart: () => setIsSending(true),
-                onSuccess: () => {
-                    setExpectsResult(true);
-                    onSent?.();
-                },
                 onFinish: () => setIsSending(false),
+                ...logVisit(({ props }) => {
+                    const { deliveries: sent } =
+                        props as unknown as Partial<Props>;
+
+                    // Not there when the send was refused.
+                    setExpectsResult(sent?.data.some(isDue) ?? false);
+                    onSent?.();
+                }),
             },
         );
     }
@@ -225,7 +272,7 @@ export default function WebhookDeliveries({
         only: ['deliveries', 'delivery'],
         preserveState: true,
         preserveScroll: true,
-        onSuccess: focusDeliveries,
+        ...logVisit(focusDeliveries),
         className: buttonVariants({ variant: 'outline', size: 'sm' }),
     };
 
@@ -266,6 +313,7 @@ export default function WebhookDeliveries({
                                     preserveState: true,
                                     preserveScroll: true,
                                     replace: true,
+                                    ...logVisit(),
                                 },
                             )
                         }
@@ -333,7 +381,7 @@ export default function WebhookDeliveries({
                                                 ? delivery
                                                 : null
                                         }
-                                        isLoading={isLoading}
+                                        isLoading={loadingId === row.id}
                                     />
                                 )}
                             </li>
@@ -453,7 +501,8 @@ function DeliveryDetail({
     }
 
     return (
-        <div id={id} className="space-y-3 px-2 pt-1 pb-3">
+        // Can be a private message, so it stays out of feedback screenshots.
+        <div id={id} data-feedback-ignore className="space-y-3 px-2 pt-1 pb-3">
             <PlainText label="What we sent">
                 {JSON.stringify(delivery.body, null, 2)}
             </PlainText>

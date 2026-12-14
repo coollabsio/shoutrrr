@@ -14,6 +14,7 @@ const router = vi.hoisted(() => ({
     get: vi.fn(),
     post: vi.fn(),
     reload: vi.fn(),
+    cancelAll: vi.fn(),
 }));
 const page = vi.hoisted(() => ({
     url: '/settings/workspace/webhooks?webhook=w1',
@@ -84,10 +85,12 @@ function tree(
     );
 }
 
-/** The server's redirect after a send has loaded. */
-function answerPost() {
+/** The server's redirect after a send has loaded, with these rows. */
+function answerPost(data: WebhookDelivery[]) {
     act(() => {
-        router.post.mock.calls[0]?.[2].onSuccess();
+        router.post.mock.calls[0]?.[2].onSuccess({
+            props: { deliveries: { data } },
+        });
     });
 }
 
@@ -188,13 +191,13 @@ describe('WebhookDeliveries', () => {
 
         fireEvent.click(toggle);
 
-        expect(toggle).toHaveAttribute('aria-expanded', 'true');
         expect(router.get).toHaveBeenCalledWith(
             '/settings/workspace/webhooks?webhook=w1&delivery=d1',
             {},
             expect.objectContaining({ only: ['delivery'], replace: true }),
         );
 
+        page.url = '/settings/workspace/webhooks?webhook=w1&delivery=d1';
         rerender(
             tree([delivery()], {
                 detail: {
@@ -205,6 +208,7 @@ describe('WebhookDeliveries', () => {
             }),
         );
 
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
         expect(
             screen.getByText(/<img src=x onerror=alert\(1\)>/),
         ).toBeInTheDocument();
@@ -231,7 +235,7 @@ describe('WebhookDeliveries', () => {
         );
 
         // The button goes away with the result, so focus moves to its row.
-        answerPost();
+        answerPost([pending()]);
         expect(toggleOf('post.published')).toHaveFocus();
     });
 
@@ -256,22 +260,38 @@ describe('WebhookDeliveries', () => {
         const waiting = pending({ event: 'webhook.test', attempts: 0 });
 
         fireEvent.click(screen.getByRole('button', { name: 'Send test' }));
-        answerPost();
         rerender(tree([waiting]));
+        answerPost([waiting]);
         pass(2);
         expect(router.reload).toHaveBeenCalledTimes(1);
 
         rerender(tree([{ ...waiting, status: 'delivered' }]));
         pass(60);
         expect(router.reload).toHaveBeenCalledTimes(1);
+
+        // Something else that falls due later is nobody's test.
+        rerender(tree([pending({ id: 'd2' })]));
+        pass(10);
+        expect(router.reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not look for a result when the send was refused', () => {
+        const { rerender } = render(tree([]));
+
+        fireEvent.click(screen.getByRole('button', { name: 'Send test' }));
+        answerPost([]);
+        rerender(tree([pending()]));
+        pass(10);
+
+        expect(router.reload).not.toHaveBeenCalled();
     });
 
     it('stops looking for a result that does not come', () => {
         const { rerender } = render(tree([delivery()]));
 
         fireEvent.click(screen.getByRole('button', { name: /^Resend/ }));
-        answerPost();
         rerender(tree([pending()]));
+        answerPost([pending()]);
         pass(120);
 
         // Every 2 seconds for 20 seconds.

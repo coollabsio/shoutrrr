@@ -195,6 +195,12 @@ test('lists webhooks newest first with their state and who added them', function
         ->assertJsonPath('data.2.disabled_at', now()->toIso8601String());
 });
 
+test('listing takes the same queries for any number of webhooks', function (): void {
+    [, $workspace, $token] = issuedKey('read');
+
+    expectSteadyWebhookQueries($workspace, fn (): TestResponse => $this->withToken($token)->getJson('/api/v1/webhooks')->assertOk());
+});
+
 test('PATCH changes only what is sent', function (): void {
     [, $workspace, $token] = issuedKey();
     $webhook = Webhook::factory()->for($workspace)->failingSince(now()->subDay())->create();

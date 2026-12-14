@@ -19,6 +19,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -81,7 +82,7 @@ class WebhooksController extends Controller
 
         $this->webhooks->update($webhook, $validated);
 
-        return back()->with('success', match (true) {
+        return $this->toLog($webhook)->with('success', match (true) {
             ! isset($validated['enabled']) => 'Webhook saved.',
             $webhook->isEnabled() => 'Webhook turned on.',
             default => 'Webhook turned off.',
@@ -95,7 +96,7 @@ class WebhooksController extends Controller
 
         $webhook->delete();
 
-        // Not back(): the log that was open may be this webhook's.
+        // Not the log: it goes with the webhook.
         return to_route('settings.workspace.webhooks')->with('success', 'Webhook deleted.');
     }
 
@@ -104,7 +105,7 @@ class WebhooksController extends Controller
         $webhook = $this->findOrFail($webhook);
         $this->authorize('update', $webhook);
 
-        return back()
+        return $this->toLog($webhook)
             ->with(self::SECRET_FLASH, $this->webhooks->rotateSecret($webhook))
             ->with('success', 'Secret rotated. Copy the new one now.');
     }
@@ -114,7 +115,7 @@ class WebhooksController extends Controller
         $webhook = $this->findOrFail($webhook);
         $this->authorize('update', $webhook);
 
-        // Not back(): the log may be on a filter or page that hides the test.
+        // Without the filter and page that were open, which could hide the test.
         return $this->send(
             $this->toLog($webhook),
             fn (): WebhookDelivery => $this->webhooks->sendTest($webhook),
@@ -143,6 +144,10 @@ class WebhooksController extends Controller
         return $this->webhooks->find($id) ?? abort(404);
     }
 
+    /**
+     * Not back(): the log that is open may be one of a webhook that someone else
+     * deleted, and a 404 there would lose a new secret.
+     */
     private function toLog(Webhook $webhook): RedirectResponse
     {
         return to_route('settings.workspace.webhooks', ['webhook' => $webhook->id]);
@@ -192,13 +197,15 @@ class WebhooksController extends Controller
      */
     private function deliveries(Request $request, Webhook $webhook): array
     {
-        try {
-            $filters = $request->validate(Arr::only(WebhookManager::deliveryListRules(), ['status', 'cursor']));
+        // Ignores what makes no sense, as in an old link. The usual redirect back could lead here again, without end.
+        $rules = Arr::only(WebhookManager::deliveryListRules(), ['status', 'cursor']);
+        $filters = Arr::only(Validator::make($request->query(), $rules)->valid(), array_keys($rules));
 
+        try {
             return $this->webhooks->deliveries($webhook, $filters);
         } catch (ValidationException) {
-            // An old link. The usual redirect back could lead here again, without end.
-            return $this->webhooks->deliveries($webhook, []);
+            // The cursor is from somewhere else.
+            return $this->webhooks->deliveries($webhook, Arr::except($filters, 'cursor'));
         }
     }
 

@@ -36,7 +36,7 @@ final class WebhookView
             'last_delivered_at' => $webhook->last_delivered_at?->toIso8601String(),
             'created_by' => $creator === null ? null : [
                 'name' => $creator->name,
-                'is_member' => $creator->isMemberOfWorkspace($webhook->workspace_id),
+                'is_member' => $creator->workspaceMemberships->contains('workspace_id', $webhook->workspace_id),
             ],
             'created_at' => $webhook->created_at?->toIso8601String(),
         ];

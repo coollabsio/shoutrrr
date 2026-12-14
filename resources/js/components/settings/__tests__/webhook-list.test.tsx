@@ -84,6 +84,8 @@ describe('WebhookList', () => {
         const row = screen.getByRole('listitem');
         expect(row).toHaveTextContent('Working');
         expect(row).toHaveTextContent('https://n8n.example.com/hook/1');
+        // A tooltip could never show under the link that covers the row.
+        expect(row.querySelector('[title]')).toBeNull();
         expect(row).toHaveTextContent(
             '2 events · added by Sam · last delivered 2 minutes ago',
         );

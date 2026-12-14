@@ -336,13 +336,71 @@ test('a background refresh of a webhook that was deleted meanwhile closes its lo
         $webhook->delete();
 
         // A 404 here would pop up over the page every minute.
-        $page->reloadOnly(['webhooks', 'deliveries', 'delivery'], fn (AssertableInertia $reload) => $reload
+        $page->reloadOnly(['webhooks', 'selectedWebhookId', 'deliveries', 'delivery'], fn (AssertableInertia $reload) => $reload
+            ->where('selectedWebhookId', null)
             ->where('webhooks', [])
             ->where('deliveries', null)
             ->where('delivery', null));
     });
 
     $this->get($url)->assertNotFound();
+});
+
+test('rotating or editing from the log of a webhook that was deleted meanwhile opens the other one', function (): void {
+    [, $workspace] = ownerActingIn();
+    $deleted = Webhook::factory()->create(['workspace_id' => $workspace->id]);
+    $webhook = Webhook::factory()->create(['workspace_id' => $workspace->id]);
+    $openLog = WEBHOOK_PAGE.'?webhook='.$deleted->id;
+    $log = route('settings.workspace.webhooks', ['webhook' => $webhook->id]);
+    $deleted->delete();
+
+    // Going back would be a 404, and the flashed secret would be lost with it.
+    $this->from($openLog)->post(WEBHOOK_PAGE."/{$webhook->id}/rotate-secret")->assertRedirect($log);
+    $this->get($log)->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+        ->where('selectedWebhookId', $webhook->id)
+        ->where('flash.webhookSecret', $webhook->refresh()->secret));
+
+    $this->from($openLog)->patch(WEBHOOK_PAGE.'/'.$webhook->id, ['name' => 'Renamed'])->assertRedirect($log);
+    $this->get($log)->assertOk()->assertInertia(fn (AssertableInertia $page) => $page->where('webhooks.0.name', 'Renamed'));
+});
+
+test('a background refresh that gets in before the redirect delivers the secret', function (): void {
+    [, $workspace] = ownerActingIn();
+    $webhook = Webhook::factory()->create(['workspace_id' => $workspace->id]);
+
+    $this->get(WEBHOOK_PAGE)->assertInertia(function (AssertableInertia $page) use ($webhook): void {
+        test()->post(WEBHOOK_PAGE."/{$webhook->id}/rotate-secret");
+
+        // The app-wide refresh doesn't ask for `flash`, and whoever asks first uses it up.
+        $page->reloadOnly('notifications', fn (AssertableInertia $reload) => $reload
+            ->where('flash.webhookSecret', $webhook->refresh()->secret)
+            ->where('flash.success', 'Secret rotated. Copy the new one now.')
+            ->missing('webhooks'));
+    });
+
+    $this->get(WEBHOOK_PAGE)->assertInertia(fn (AssertableInertia $page) => $page
+        ->where('flash.webhookSecret', null)
+        ->where('flash.success', null));
+});
+
+test('listing takes the same queries for any number of webhooks', function (): void {
+    [, $workspace] = ownerActingIn();
+
+    expectSteadyWebhookQueries($workspace, fn (): TestResponse => $this->get(WEBHOOK_PAGE)->assertOk());
+});
+
+test('a bad cursor keeps the filter, and a bad filter keeps the cursor', function (): void {
+    [, $workspace] = ownerActingIn();
+    $webhook = Webhook::factory()->create(['workspace_id' => $workspace->id]);
+    $failed = WebhookDelivery::factory()->failed()->create(['webhook_id' => $webhook->id]);
+    $deliveries = WebhookDelivery::factory()->delivered()->count(25)->sequence(
+        fn ($sequence): array => ['created_at' => now()->subHours($sequence->index + 1)],
+    )->create(['webhook_id' => $webhook->id]);
+    $ids = fn (array $query): array => array_column($this->get(WEBHOOK_PAGE.'?'.http_build_query(['webhook' => $webhook->id, ...$query]))->assertOk()->inertiaProps('deliveries.data'), 'id');
+
+    expect($ids(['status' => 'failed', 'cursor' => 'nonsense']))->toBe([$failed->id])
+        ->and($ids(['status' => 'failed', 'cursor' => ['nonsense']]))->toBe([$failed->id])
+        ->and($ids(['status' => 'exploded', 'cursor' => $this->get(WEBHOOK_PAGE.'?webhook='.$webhook->id)->inertiaProps('deliveries.next_cursor')]))->toBe([$deliveries->last()->id]);
 });
 
 test('the cursor loads the next page', function (): void {

@@ -16,6 +16,7 @@ use App\Support\ApiCursor;
 use App\Support\WebhookDeliveryView;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
@@ -472,7 +473,11 @@ final readonly class WebhookManager
      */
     private function inWorkspace(string $workspaceId): Builder
     {
-        return Webhook::withoutGlobalScopes()->where('workspace_id', $workspaceId)->with('creator');
+        return Webhook::withoutGlobalScopes()->where('workspace_id', $workspaceId)->with([
+            'creator',
+            // For WebhookView, which says whether they are still a member.
+            'creator.workspaceMemberships' => fn (Relation $memberships) => $memberships->where('workspace_id', $workspaceId),
+        ]);
     }
 
     /**

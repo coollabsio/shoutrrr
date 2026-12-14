@@ -43,7 +43,8 @@ export function SecretReveal({ title, description, value, label }: Props) {
     }
 
     return (
-        <Card className="border-primary/40 bg-primary/5">
+        // Feedback screenshots are sent to the team, so they leave this out.
+        <Card data-feedback-ignore className="border-primary/40 bg-primary/5">
             <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                     <KeyRound className="size-4 text-primary" />

@@ -3,7 +3,11 @@ import { useState } from 'react';
 
 import WebhooksController from '@/actions/App/Http/Controllers/Settings/WebhooksController';
 import { useConfirm } from '@/components/common/confirm-dialog';
-import { focusDeliveries } from '@/components/settings/webhook-deliveries';
+import {
+    focusDeliveries,
+    LOG_PROPS,
+    logVisit,
+} from '@/components/settings/webhook-deliveries';
 import WebhookDialog from '@/components/settings/webhook-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -120,7 +124,7 @@ export default function WebhookList({
         router.patch(
             WebhooksController.update(webhook.id).url,
             { enabled },
-            { preserveScroll: true },
+            { preserveScroll: true, ...logVisit() },
         );
     }
 
@@ -132,7 +136,8 @@ export default function WebhookList({
         });
 
         if (confirmed) {
-            // Scrolls up, to the secret that is shown only now.
+            // Scrolls up, to the secret that is shown only now. Without logVisit(),
+            // because the refresh that it drops can be the one that got the secret.
             router.post(WebhooksController.rotateSecret(webhook.id).url);
         }
     }
@@ -149,6 +154,7 @@ export default function WebhookList({
         if (confirmed) {
             router.delete(WebhooksController.destroy(webhook.id).url, {
                 preserveScroll: true,
+                ...logVisit(),
             });
         }
     }
@@ -209,15 +215,10 @@ export default function WebhookList({
                                                         webhook: webhook.id,
                                                     },
                                                 })}
-                                                only={[
-                                                    'webhooks',
-                                                    'selectedWebhookId',
-                                                    'deliveries',
-                                                    'delivery',
-                                                ]}
+                                                only={LOG_PROPS}
                                                 preserveState
                                                 preserveScroll
-                                                onSuccess={focusDeliveries}
+                                                {...logVisit(focusDeliveries)}
                                                 aria-current={
                                                     isSelected || undefined
                                                 }
@@ -234,10 +235,7 @@ export default function WebhookList({
                                                 {status.label}
                                             </Badge>
                                         </div>
-                                        <p
-                                            className="truncate font-mono text-xs text-muted-foreground"
-                                            title={webhook.url}
-                                        >
+                                        <p className="truncate font-mono text-xs text-muted-foreground">
                                             {webhook.url}
                                         </p>
                                         {reason && (
