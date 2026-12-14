@@ -48,6 +48,7 @@ return new class extends Migration
 
             $table->index(['webhook_id', 'created_at', 'id']);
             $table->index(['status', 'created_at']);
+            $table->index('workspace_id');
         });
     }
 

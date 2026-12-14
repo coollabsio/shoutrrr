@@ -7,7 +7,7 @@ return [
     'timeout' => (int) env('WEBHOOKS_TIMEOUT', 5),
 
     // Self-hosters only: allow private addresses and plain HTTP (for example n8n on the same server).
-    'allow_private_networks' => (bool) env('WEBHOOKS_ALLOW_PRIVATE_NETWORKS', false),
+    'allow_private_networks' => filter_var(env('WEBHOOKS_ALLOW_PRIVATE_NETWORKS', false), FILTER_VALIDATE_BOOL),
 
     // Worker seconds per minute that webhook sends may use, for the whole instance and for one webhook.
     'seconds_per_minute' => (int) env('WEBHOOKS_SECONDS_PER_MINUTE', 30),

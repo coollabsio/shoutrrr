@@ -121,6 +121,57 @@ function fakeDns(array $hosts): void
 }
 
 /**
+ * Start `php -S` on a free local port with the given router code (the body of a
+ * PHP file, without the opening tag). The router can append to the file named
+ * by getenv('ROUTER_LOG'). Call the returned `stop` closure in a `finally`.
+ *
+ * @return array{port: int, log: string, stop: Closure(): void, requests: Closure(): list<array<string, string>>}
+ */
+function startLocalHttpServer(string $router): array
+{
+    $routerPath = tempnam(sys_get_temp_dir(), 'router');
+    $log = tempnam(sys_get_temp_dir(), 'routerlog');
+    file_put_contents($routerPath, '<?php '.$router);
+
+    $socket = stream_socket_server('tcp://127.0.0.1:0');
+    $name = (string) stream_socket_get_name($socket, false);
+    fclose($socket);
+    $port = (int) substr($name, strrpos($name, ':') + 1);
+
+    $process = proc_open(
+        [PHP_BINARY, '-S', "127.0.0.1:{$port}", $routerPath],
+        [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+        $pipes,
+        null,
+        [...getenv(), 'ROUTER_LOG' => $log],
+    );
+
+    for ($i = 0; $i < 100; $i++) {
+        $probe = @fsockopen('127.0.0.1', $port);
+        if ($probe !== false) {
+            fclose($probe);
+            break;
+        }
+        usleep(20_000);
+    }
+
+    return [
+        'port' => $port,
+        'log' => $log,
+        'stop' => function () use ($process, $routerPath, $log): void {
+            proc_terminate($process);
+            proc_close($process);
+            @unlink($routerPath);
+            @unlink($log);
+        },
+        'requests' => fn (): array => array_map(
+            static fn (string $line): array => array_change_key_case(json_decode($line, true), CASE_LOWER),
+            array_values(array_filter(explode("\n", (string) file_get_contents($log)))),
+        ),
+    ];
+}
+
+/**
  * Build a 4x4 transparent PNG as raw bytes for media-conversion tests.
  */
 function transparentPng(int $width = 4, int $height = 4): string

@@ -6,9 +6,15 @@ use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Services\Webhooks\WebhookSender;
 use App\Services\Webhooks\WebhookSigner;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Psr\Http\Message\RequestInterface;
+use Sentry\Breadcrumb;
+use Sentry\SentrySdk;
+use Sentry\Tracing\TransactionContext;
 
 beforeEach(function (): void {
     fakeDns(['hooks.example.com' => ['93.184.216.34']]);
@@ -78,7 +84,7 @@ test('reads Retry-After in seconds or as a date', function (): void {
 test('keeps at most 1 KB of the response', function (): void {
     Http::fake(['*' => Http::response(str_repeat('a', 5000), 500)]);
 
-    expect(strlen((string) sendWebhookTo()[0]->excerpt))->toBe(1024);
+    expect(sendWebhookTo()[0]->excerpt)->toBe(str_repeat('a', 1024));
 });
 
 test('a binary response is stored safely', function (): void {
@@ -150,33 +156,152 @@ test('URL rules', function (): void {
         ->toThrow(RuntimeException::class, 'Webhook URLs cannot contain a username or password.');
 });
 
+const WEBHOOK_LOG_ROUTER = '$h = getallheaders(); $h["_uri"] = $_SERVER["REQUEST_URI"]; file_put_contents(getenv("ROUTER_LOG"), json_encode($h)."\\n", FILE_APPEND);';
+
+function sendWebhookToLocalPort(int $port): array
+{
+    fakeDns(['pinned.test' => ['127.0.0.1']]);
+    config(['webhooks.allow_private_networks' => true]);
+
+    return sendWebhookTo(Webhook::factory()->create(['url' => "http://pinned.test:{$port}/in?token=abc"]));
+}
+
 test('a 200 with a large body counts as delivered', function (): void {
-    $router = tempnam(sys_get_temp_dir(), 'router').'.php';
-    file_put_contents($router, '<?php http_response_code(200); echo str_repeat("x", 5 * 1024 * 1024);');
-
-    $server = stream_socket_server('tcp://127.0.0.1:0');
-    $port = (int) substr((string) stream_socket_get_name($server, false), strrpos((string) stream_socket_get_name($server, false), ':') + 1);
-    fclose($server);
-
-    $process = proc_open(['php', '-S', "127.0.0.1:{$port}", $router], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    $server = startLocalHttpServer('http_response_code(200); echo str_repeat("x", 5 * 1024 * 1024);');
 
     try {
-        for ($i = 0; $i < 50 && ! @fsockopen('127.0.0.1', $port); $i++) {
-            usleep(100_000);
-        }
-
-        config(['webhooks.allow_private_networks' => true, 'webhooks.timeout' => 20]);
-        $webhook = Webhook::factory()->create(['url' => "http://127.0.0.1:{$port}/in"]);
-
-        [$attempt] = sendWebhookTo($webhook);
+        [$attempt] = sendWebhookToLocalPort($server['port']);
 
         expect($attempt->succeeded())->toBeTrue()
             ->and($attempt->status)->toBe(200)
-            ->and(strlen((string) $attempt->excerpt))->toBeLessThanOrEqual(1024)
+            ->and(strlen((string) $attempt->excerpt))->toBe(1024)
             ->and($attempt->error)->toBeNull();
     } finally {
-        proc_terminate($process);
-        proc_close($process);
-        @unlink($router);
+        ($server['stop'])();
     }
+});
+
+test('the connection goes to the address the guard validated', function (): void {
+    $server = startLocalHttpServer(WEBHOOK_LOG_ROUTER.' echo "target";');
+
+    try {
+        [$attempt] = sendWebhookToLocalPort($server['port']);
+
+        expect($attempt->excerpt)->toBe('target')
+            ->and(($server['requests'])())->toHaveCount(1);
+    } finally {
+        ($server['stop'])();
+    }
+});
+
+test('a proxy environment variable cannot bypass the address pin', function (): void {
+    $target = startLocalHttpServer('echo "target";');
+    $proxy = startLocalHttpServer('echo "proxy";');
+    $previous = [getenv('http_proxy'), getenv('HTTP_PROXY')];
+
+    try {
+        putenv("http_proxy=http://127.0.0.1:{$proxy['port']}");
+        putenv("HTTP_PROXY=http://127.0.0.1:{$proxy['port']}");
+
+        [$attempt] = sendWebhookToLocalPort($target['port']);
+
+        expect($attempt->excerpt)->toBe('target');
+    } finally {
+        putenv($previous[0] === false ? 'http_proxy' : "http_proxy={$previous[0]}");
+        putenv($previous[1] === false ? 'HTTP_PROXY' : "HTTP_PROXY={$previous[1]}");
+        ($target['stop'])();
+        ($proxy['stop'])();
+    }
+});
+
+test('a compressed body is neither requested nor expanded', function (): void {
+    $server = startLocalHttpServer(WEBHOOK_LOG_ROUTER.' header("Content-Encoding: gzip"); echo gzencode(str_repeat("a", 5 * 1024 * 1024));');
+
+    try {
+        [$attempt] = sendWebhookToLocalPort($server['port']);
+        $requests = ($server['requests'])();
+
+        expect($attempt->succeeded())->toBeTrue()
+            ->and($attempt->excerpt)->not->toStartWith('aaaa')
+            ->and($requests)->toHaveCount(1)
+            ->and($requests[0])->not->toHaveKey('accept-encoding');
+    } finally {
+        ($server['stop'])();
+    }
+});
+
+test('a 200 whose body stalls past the timeout counts as delivered', function (): void {
+    $server = startLocalHttpServer('header("Content-Length: 1000"); echo "partial"; flush(); sleep(3);');
+
+    try {
+        config(['webhooks.timeout' => 1]);
+        [$attempt] = sendWebhookToLocalPort($server['port']);
+
+        expect($attempt->succeeded())->toBeTrue()
+            ->and($attempt->status)->toBe(200)
+            ->and($attempt->durationMs)->toBeLessThan(2500);
+    } finally {
+        ($server['stop'])();
+    }
+});
+
+test('a redirect is a failure and is not followed', function (): void {
+    $elsewhere = startLocalHttpServer(WEBHOOK_LOG_ROUTER);
+    $server = startLocalHttpServer('header("Location: http://127.0.0.1:'.$elsewhere['port'].'/next", true, 302);');
+
+    try {
+        [$attempt] = sendWebhookToLocalPort($server['port']);
+
+        expect($attempt->status)->toBe(302)
+            ->and($attempt->succeeded())->toBeFalse()
+            ->and($attempt->error)->toBe('Returned HTTP 302.')
+            ->and(($elsewhere['requests'])())->toBe([]);
+    } finally {
+        ($server['stop'])();
+        ($elsewhere['stop'])();
+    }
+});
+
+test('Retry-After accepts only whole seconds or an HTTP date', function (string $value): void {
+    Http::fake(['*' => Http::response('', 429, ['Retry-After' => $value])]);
+
+    expect(sendWebhookTo()[0]->retryAfterSeconds)->toBeNull();
+})->with(['-5', '+5', '5.5', 'tomorrow', '1 hour', '']);
+
+test('an undecryptable secret surfaces instead of being reported as a failed request', function (): void {
+    Http::fake();
+    $webhook = Webhook::factory()->create();
+    DB::table('webhooks')->where('id', $webhook->id)->update(['secret' => 'not-encrypted']);
+    $delivery = WebhookDelivery::factory()->create(['webhook_id' => $webhook->id]);
+
+    expect(fn () => app(WebhookSender::class)->send($webhook->fresh(), $delivery))->toThrow(DecryptException::class);
+    Http::assertNothingSent();
+});
+
+test('a send adds no tracing headers and leaves Sentry nothing to record', function (): void {
+    Http::globalRequestMiddleware(fn (RequestInterface $request) => $request
+        ->withHeader('sentry-trace', 'abc')
+        ->withHeader('baggage', 'sentry-environment=testing'));
+
+    $hub = SentrySdk::getCurrentHub();
+    $transaction = $hub->startTransaction(new TransactionContext('test'));
+    $hub->setSpan($transaction);
+    $spanDuringSend = 'unset';
+    $breadcrumbDuringSend = 'unset';
+
+    Http::fake(function () use ($hub, &$spanDuringSend, &$breadcrumbDuringSend) {
+        $spanDuringSend = $hub->getSpan();
+        $breadcrumbDuringSend = call_user_func(config('sentry.before_breadcrumb'), new Breadcrumb('info', 'http', 'http'));
+
+        return Http::response('ok');
+    });
+
+    sendWebhookTo();
+
+    expect($spanDuringSend)->toBeNull()
+        ->and($breadcrumbDuringSend)->toBeNull()
+        ->and($hub->getSpan())->toBe($transaction)
+        ->and(call_user_func(config('sentry.before_breadcrumb'), new Breadcrumb('info', 'http', 'http')))->toBeInstanceOf(Breadcrumb::class);
+
+    Http::assertSent(fn (Request $request): bool => ! $request->hasHeader('sentry-trace') && ! $request->hasHeader('baggage'));
 });

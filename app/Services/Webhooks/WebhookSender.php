@@ -10,10 +10,15 @@ use App\Models\WebhookDelivery;
 use App\Support\AppVersion;
 use App\Support\Concerns\PinsCurlResolution;
 use App\Support\PublicUrlGuard;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
+use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
+use Sentry\Breadcrumb;
+use Sentry\SentrySdk;
 use Throwable;
 
 /**
@@ -32,11 +37,21 @@ class WebhookSender
 
     private const int MAX_RETRY_AFTER_SECONDS = 86400;
 
+    private static int $sending = 0;
+
     public function __construct(
         private readonly HttpFactory $http,
         private readonly PublicUrlGuard $guard,
         private readonly WebhookSigner $signer,
     ) {}
+
+    /**
+     * Sentry's before_breadcrumb hook (see config/sentry.php): drops the HTTP breadcrumb of a webhook send.
+     */
+    public static function beforeBreadcrumb(Breadcrumb $breadcrumb): ?Breadcrumb
+    {
+        return self::$sending > 0 ? null : $breadcrumb;
+    }
 
     /**
      * Refuse a URL a webhook may not call.
@@ -61,22 +76,38 @@ class WebhookSender
 
         $timeout = max(1, (int) config('webhooks.timeout'));
         $timestamp = time();
+        // Outside the try on purpose: an undecryptable secret is a fault to surface, not a failed request.
+        $signature = $this->signer->sign($webhook->signingSecrets(), $delivery->id, $timestamp, $delivery->body);
         $captured = ['status' => null, 'retryAfter' => null];
         $sink = fopen('php://temp', 'w+');
+
+        // Webhook URLs carry secrets. Keep them out of Sentry for these sends only: no span or breadcrumb
+        // (the hub's span is cleared and beforeBreadcrumb() drops the breadcrumb) and no trace headers.
+        $hub = SentrySdk::getCurrentHub();
+        $span = $hub->getSpan();
+        $hub->setSpan(null);
+        self::$sending++;
 
         try {
             $response = $this->http
                 ->withHeaders([
                     'webhook-id' => $delivery->id,
                     'webhook-timestamp' => (string) $timestamp,
-                    'webhook-signature' => $this->signer->sign($webhook->signingSecrets(), $delivery->id, $timestamp, $delivery->body),
+                    'webhook-signature' => $signature,
                     'User-Agent' => 'Shoutrrr-Webhooks/'.AppVersion::current(),
                 ])
                 ->withBody($delivery->body, 'application/json')
                 ->timeout($timeout)
                 ->connectTimeout(min(5, $timeout))
+                ->withRequestMiddleware(static fn (RequestInterface $request): RequestInterface => $request
+                    ->withoutHeader('sentry-trace')
+                    ->withoutHeader('baggage'))
                 ->withOptions([
                     'allow_redirects' => false,
+                    // An environment proxy would resolve the host itself and bypass the address pin.
+                    'proxy' => '',
+                    // Never ask for or unpack a compressed body: a small one can expand without limit.
+                    'decode_content' => false,
                     'curl' => $this->pinnedResolution($host, $scheme, $webhook->url, $ips),
                     'sink' => $sink,
                     'on_headers' => static function (ResponseInterface $response) use (&$captured): void {
@@ -98,7 +129,7 @@ class WebhookSender
                 $this->excerpt($this->readSink($sink) ?? $response->body()),
                 $elapsedMs(),
             );
-        } catch (Throwable $e) {
+        } catch (ConnectionException $e) {
             // Aborting a long body surfaces as a connection error; the status captured from the headers decides.
             if ($captured['status'] !== null) {
                 return $this->attemptFrom($captured['status'], $captured['retryAfter'], $this->excerpt($this->readSink($sink)), $elapsedMs());
@@ -106,6 +137,9 @@ class WebhookSender
 
             return new WebhookAttempt(null, null, $this->describeFailure($e, $timeout), $elapsedMs());
         } finally {
+            self::$sending--;
+            $hub->setSpan($span);
+
             if (is_resource($sink)) {
                 fclose($sink);
             }
@@ -169,9 +203,9 @@ class WebhookSender
             return min((int) $value, self::MAX_RETRY_AFTER_SECONDS);
         }
 
-        $at = strtotime($value);
+        $date = DateTimeImmutable::createFromFormat('D, d M Y H:i:s \\G\\M\\T', $value, new DateTimeZone('UTC'));
 
-        return $at === false ? null : min(max(0, $at - time()), self::MAX_RETRY_AFTER_SECONDS);
+        return $date === false ? null : min(max(0, $date->getTimestamp() - time()), self::MAX_RETRY_AFTER_SECONDS);
     }
 
     /**

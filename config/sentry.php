@@ -1,5 +1,7 @@
 <?php
 
+use App\Services\Webhooks\WebhookSender;
+
 /**
  * Sentry Laravel SDK configuration file.
  *
@@ -60,6 +62,10 @@ return [
 
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#send_default_pii
     'send_default_pii' => env('SENTRY_SEND_DEFAULT_PII', false),
+
+    // Drops the HTTP breadcrumb of webhook sends, whose URLs carry secrets. A callable array, not a
+    // closure, so `config:cache` can serialise it.
+    'before_breadcrumb' => [WebhookSender::class, 'beforeBreadcrumb'],
 
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#ignore_exceptions
     // 'ignore_exceptions' => [],
