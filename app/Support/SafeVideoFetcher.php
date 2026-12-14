@@ -21,7 +21,12 @@ class SafeVideoFetcher
 {
     use PinsCurlResolution;
 
-    public function __construct(private readonly HttpFactory $http) {}
+    private readonly PublicUrlGuard $guard;
+
+    public function __construct(private readonly HttpFactory $http, ?PublicUrlGuard $guard = null)
+    {
+        $this->guard = $guard ?? app(PublicUrlGuard::class);
+    }
 
     /**
      * @return array{bytes: string, mime: string}
@@ -123,7 +128,7 @@ class SafeVideoFetcher
         }
 
         $host = strtolower(trim($rawHost, '[]'));
-        $ips = $this->resolveValidatedIps($host);
+        $ips = $this->guard->addresses($host);
 
         try {
             $response = $this->http
@@ -144,54 +149,5 @@ class SafeVideoFetcher
         }
 
         return $response;
-    }
-
-    // --- SSRF helpers: copied verbatim from SafeImageFetcher, except
-    // pinnedResolution(), shared via the PinsCurlResolution trait -----------
-
-    /**
-     * Resolve a hostname (or accept an IP literal) and reject if any resolved
-     * address is private or reserved.
-     *
-     * @return non-empty-list<string>
-     *
-     * @throws RuntimeException
-     */
-    private function resolveValidatedIps(string $host): array
-    {
-        if ($host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
-            throw new RuntimeException('That host is not allowed.');
-        }
-
-        // If the host is already an IP literal, validate it directly. Otherwise
-        // resolve A (IPv4) and AAAA (IPv6) records.
-        $ips = filter_var($host, FILTER_VALIDATE_IP) !== false
-            ? [$host]
-            : array_merge(gethostbynamel($host) ?: [], $this->resolveAaaa($host));
-
-        if ($ips === []) {
-            throw new RuntimeException('That host could not be resolved.');
-        }
-
-        foreach ($ips as $ip) {
-            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-                throw new RuntimeException('That host resolves to a private or reserved address.');
-            }
-        }
-
-        return $ips;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function resolveAaaa(string $host): array
-    {
-        $records = @dns_get_record($host, DNS_AAAA) ?: [];
-
-        return array_values(array_filter(array_map(
-            static fn (array $r): ?string => $r['ipv6'] ?? null,
-            $records,
-        )));
     }
 }

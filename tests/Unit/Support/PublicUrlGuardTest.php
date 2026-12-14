@@ -1,0 +1,73 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Support\PublicUrlGuard;
+use App\Support\SafeImageFetcher;
+use App\Support\SafeVideoFetcher;
+use Illuminate\Http\Client\Factory as HttpFactory;
+
+test('public addresses pass', fn (string $ip) => expect(app(PublicUrlGuard::class)->isPublic($ip))->toBeTrue())
+    ->with(['8.8.8.8', '2606:4700::1111']);
+
+test('non-public addresses are refused', fn (string $ip) => expect(app(PublicUrlGuard::class)->isPublic($ip))->toBeFalse())
+    ->with([
+        '127.0.0.1', '10.0.0.1', '169.254.169.254', '100.64.0.1', '198.18.0.1', '0.0.0.0', '224.0.0.1',
+        '::1', 'fd00::1', 'fe80::1', 'ff02::1', '::ffff:10.0.0.1', '64:ff9b::a00:1', '2002:a00:1::',
+    ]);
+
+test('odd spellings of internal addresses are refused', function (string $host, array $dns): void {
+    fakeDns($dns);
+
+    expect(fn () => app(PublicUrlGuard::class)->addresses($host))->toThrow(RuntimeException::class);
+})->with([
+    ['2130706433', ['2130706433' => ['127.0.0.1']]],
+    ['127.0.0.1.', ['127.0.0.1.' => ['127.0.0.1']]],
+    ['LOCALHOST', []], ['localhost.', ['localhost.' => ['127.0.0.1']]],
+    ['printer.local', []], ['db.internal', []], ['[::ffff:10.0.0.1]', []],
+]);
+
+test('a trailing dot is refused as not allowed', function (): void {
+    fakeDns(['example.com.' => ['93.184.216.34']]);
+
+    expect(fn () => app(PublicUrlGuard::class)->addresses('example.com.'))
+        ->toThrow(RuntimeException::class, 'That host is not allowed.');
+});
+
+test('a public host returns its addresses', function (): void {
+    fakeDns(['example.com' => ['93.184.216.34']]);
+
+    expect(app(PublicUrlGuard::class)->addresses('Example.COM'))->toBe(['93.184.216.34']);
+});
+
+test('an unresolvable host is refused', function (): void {
+    fakeDns([]);
+
+    expect(fn () => app(PublicUrlGuard::class)->addresses('nowhere.example'))
+        ->toThrow(RuntimeException::class, 'That host could not be resolved.');
+});
+
+test('one private address among public ones refuses the host', function (): void {
+    fakeDns(['mixed.example' => ['93.184.216.34', '10.0.0.5']]);
+
+    expect(fn () => app(PublicUrlGuard::class)->addresses('mixed.example'))
+        ->toThrow(RuntimeException::class, 'That host resolves to a private or reserved address.');
+});
+
+test('private networks can be allowed', function (): void {
+    fakeDns(['n8n.internal' => ['10.0.0.5']]);
+
+    expect(app(PublicUrlGuard::class)->addresses('n8n.internal', allowPrivate: true))->toBe(['10.0.0.5']);
+
+    fakeDns([]);
+
+    expect(fn () => app(PublicUrlGuard::class)->addresses('n8n.internal', allowPrivate: true))
+        ->toThrow(RuntimeException::class, 'That host could not be resolved.');
+});
+
+test('the image and video fetchers refuse carrier-grade NAT addresses', function (): void {
+    expect(fn () => (new SafeImageFetcher(new HttpFactory))->fetch('http://100.64.0.1/x'))
+        ->toThrow(RuntimeException::class);
+    expect(fn () => (new SafeVideoFetcher(new HttpFactory))->fetch('http://100.64.0.1/x'))
+        ->toThrow(RuntimeException::class);
+});

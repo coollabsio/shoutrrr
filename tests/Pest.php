@@ -17,6 +17,7 @@ use App\Models\WorkspaceMembership;
 use App\Services\Api\ApiKeyManager;
 use App\Services\Publishing\Contracts\PublishConnector;
 use App\Services\Publishing\PublishConnectorRegistry;
+use App\Support\DnsResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Str;
@@ -97,6 +98,26 @@ function issuedKey(string $scope = 'write'): array
     [, $plain] = app(ApiKeyManager::class)->issue($workspace, $user, 'test', $scope, null);
 
     return [$user, $workspace, $plain];
+}
+
+/**
+ * Replace DNS lookups with a fixed table: ['host' => ['ip', ...]]. Any host
+ * missing from the table does not resolve.
+ *
+ * @param  array<string, list<string>>  $hosts
+ */
+function fakeDns(array $hosts): void
+{
+    app()->instance(DnsResolver::class, new class($hosts) extends DnsResolver
+    {
+        /** @param array<string, list<string>> $hosts */
+        public function __construct(private readonly array $hosts) {}
+
+        public function lookup(string $host): array
+        {
+            return $this->hosts[$host] ?? [];
+        }
+    });
 }
 
 /**
