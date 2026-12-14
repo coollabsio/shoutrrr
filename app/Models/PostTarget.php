@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Arr;
 use Override;
 
 /**
@@ -121,6 +122,43 @@ class PostTarget extends Model
             'reply_fetched_at' => 'immutable_datetime',
             'reply_fetch_empty_streak' => 'integer',
         ];
+    }
+
+    /**
+     * Put the target back in line for a publish job, clearing its last error. What
+     * was already sent (remote ids), the upload state and the attempt count stay:
+     * a half-published thread resumes from them instead of posting twice.
+     *
+     * @return array<string, mixed> the stored values it replaced, for undoReset()
+     */
+    public function resetForPublish(): array
+    {
+        $before = Arr::only($this->getRawOriginal(), ['status', 'error_kind', 'error_message', 'next_attempt_at']);
+
+        $this->forceFill([
+            'status' => PostTargetStatus::Pending,
+            'error_kind' => null,
+            'error_message' => null,
+            'next_attempt_at' => null,
+        ])->save();
+
+        return $before;
+    }
+
+    /**
+     * Put back what resetForPublish() replaced, unless a job or a person has changed
+     * the target since. Returns whether it did.
+     *
+     * @param  array<string, mixed>  $before
+     */
+    public function undoReset(array $before): bool
+    {
+        return static::query()
+            ->whereKey($this->getKey())
+            ->where('status', PostTargetStatus::Pending)
+            ->where('attempts', $this->attempts)
+            ->toBase()
+            ->update($before) === 1;
     }
 
     /**

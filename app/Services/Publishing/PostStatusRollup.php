@@ -21,8 +21,7 @@ class PostStatusRollup
     public function recompute(Post $post): void
     {
         $finished = DB::transaction(function () use ($post): bool {
-            // A write first: it takes the row lock on every driver, SQLite included.
-            Post::withoutGlobalScopes()->whereKey($post->getKey())->toBase()->update(['updated_at' => DB::raw('updated_at')]);
+            $post->lockRow();
             $post->refresh();
             $before = $post->status;
 

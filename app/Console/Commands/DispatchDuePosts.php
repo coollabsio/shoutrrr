@@ -8,7 +8,9 @@ use App\Enums\PostStatus;
 use App\Events\PostMissed;
 use App\Models\Post;
 use App\Services\Publishing\PublishDispatcher;
+use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Date;
 
 class DispatchDuePosts extends Command
@@ -32,7 +34,7 @@ class DispatchDuePosts extends Command
             ->all();
 
         foreach ($missedIds as $id) {
-            if (! $this->claim($id, PostStatus::Missed)) {
+            if (! $this->claim($id, PostStatus::Missed, $cutoff)) {
                 continue;
             }
 
@@ -71,14 +73,16 @@ class DispatchDuePosts extends Command
 
     /**
      * Per-row atomic claim: the conditional update flips the row only while it is
-     * still `scheduled`, so it returns true only for the run that won it.
+     * still `scheduled`, so it returns true only for the run that won it. With
+     * $dueBefore, a post rescheduled since it was read is left alone too.
      */
-    private function claim(string $id, PostStatus $status): bool
+    private function claim(string $id, PostStatus $status, ?CarbonInterface $dueBefore = null): bool
     {
         return Post::query()
             ->withoutGlobalScopes()
             ->where('id', $id)
             ->where('status', PostStatus::Scheduled->value)
+            ->when($dueBefore !== null, fn (Builder $query): Builder => $query->where('scheduled_at', '<', $dueBefore))
             ->update(['status' => $status->value]) === 1;
     }
 }

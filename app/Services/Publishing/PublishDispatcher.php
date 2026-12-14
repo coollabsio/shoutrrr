@@ -10,6 +10,7 @@ use App\Jobs\PublishPostTarget;
 use App\Models\Post;
 use App\Models\PostTarget;
 use App\Services\Posts\PublishPrecheck;
+use Throwable;
 
 class PublishDispatcher
 {
@@ -43,7 +44,10 @@ class PublishDispatcher
             $issuesByAccount[$blocked['connected_account_id']] = $blocked['issues'];
         }
 
-        $marked = false;
+        // Settle every target's status before the first push. A job that finishes
+        // while another target still says `failed` would end the post too early.
+        $queue = [];
+        $resets = [];
         foreach ($post->targets as $target) {
             if (in_array($target->status, self::TERMINAL, true)) {
                 continue;
@@ -52,15 +56,52 @@ class PublishDispatcher
             $issues = $issuesByAccount[(string) $target->connected_account_id] ?? null;
             if ($issues !== null) {
                 $this->markBlocked($target, $issues);
-                $marked = true;
 
                 continue;
             }
 
-            PublishPostTarget::dispatch($target);
+            if ($target->status === PostTargetStatus::Failed) {
+                $resets[$target->id] = $target->resetForPublish();
+            }
+
+            $queue[] = $target;
         }
 
-        if ($marked) {
+        if ($queue === []) {
+            // No job will settle the post, so do it here.
+            $this->rollup->recompute($post);
+
+            return;
+        }
+
+        foreach ($queue as $index => $target) {
+            try {
+                PublishPostTarget::dispatch($target);
+            } catch (Throwable $e) {
+                rescue(fn () => $this->undoResets($post, array_slice($queue, $index), $resets, jobsQueued: $index > 0));
+
+                throw $e;
+            }
+        }
+    }
+
+    /**
+     * Make targets that could not be queued failed again, so that each can still
+     * be retried: a `pending` one can't.
+     *
+     * @param  list<PostTarget>  $targets
+     * @param  array<string, array<string, mixed>>  $resets
+     */
+    private function undoResets(Post $post, array $targets, array $resets, bool $jobsQueued): void
+    {
+        foreach ($targets as $target) {
+            if (isset($resets[$target->id])) {
+                $target->undoReset($resets[$target->id]);
+            }
+        }
+
+        // The queued jobs may have finished already, seeing these targets as still to come.
+        if ($jobsQueued) {
             $this->rollup->recompute($post);
         }
     }

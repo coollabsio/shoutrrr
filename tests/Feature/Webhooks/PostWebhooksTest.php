@@ -28,6 +28,8 @@ use App\Models\Workspace;
 use App\Notifications\PostPublishedNotification;
 use App\Services\NativeRead\ExternalIngestService;
 use App\Services\Publishing\PostStatusRollup;
+use App\Services\Publishing\PublishDispatcher;
+use App\Services\Publishing\TargetRetrier;
 use App\Services\Webhooks\WebhookDispatcher;
 use App\Support\PostView;
 use Illuminate\Events\CallQueuedListener;
@@ -168,13 +170,13 @@ dataset('retry entry points', [
         [$user, $workspace] = ownerActingIn();
 
         return [$user, $workspace, fn (PostTarget $target) => test()
-            ->postJson("/posts/{$target->post_id}/targets/{$target->id}/retry")->assertOk()];
+            ->postJson("/posts/{$target->post_id}/targets/{$target->id}/retry")];
     }],
     'REST' => [function (): array {
         [$user, $workspace, $token] = issuedKey();
 
         return [$user, $workspace, fn (PostTarget $target) => test()->withToken($token)
-            ->postJson("/api/v1/posts/{$target->post_id}/targets/{$target->id}/retry")->assertStatus(202)];
+            ->postJson("/api/v1/posts/{$target->post_id}/targets/{$target->id}/retry")];
     }],
     'MCP' => [function (): array {
         $user = User::factory()->create();
@@ -186,7 +188,7 @@ dataset('retry entry points', [
             'post_id' => $target->post_id,
             'target_id' => $target->id,
             'confirm' => true,
-        ])->assertOk()];
+        ])];
     }],
 ]);
 
@@ -219,6 +221,163 @@ test('a retried post is already publishing when its job is queued', function (Cl
 
     expect($statuses)->toBe([PostStatus::Publishing]);
 })->with('retry entry points');
+
+/** A settled post whose failed targets still carry an error, as a worker leaves them. */
+function failedPost(Workspace $workspace, int $targets, array $attributes = []): Post
+{
+    $post = publishingPost($workspace, array_fill(0, $targets, PostTargetStatus::Failed), ['status' => PostStatus::Failed, ...$attributes]);
+    $post->targets()->update(['error_kind' => ErrorKind::Validation->value, 'error_message' => 'rejected', 'next_attempt_at' => now()->subHour(), 'attempts' => 2]);
+
+    return $post;
+}
+
+/** Make the next publish job pushed throw, after running $meanwhile. */
+function failNextPublishPush(?Closure $meanwhile = null): void
+{
+    $done = false;
+    spyOnQueuePushes([DeliverWebhook::class], function (object $job) use (&$done, $meanwhile): void {
+        if ($job instanceof PublishPostTarget && ! $done) {
+            $done = true;
+            $meanwhile?->__invoke();
+
+            throw new RuntimeException('queue is down');
+        }
+    });
+}
+
+test('publishing a failed post again sends one event, after its last target', function (Closure $republish): void {
+    [$user, $workspace, $token] = issuedKey();
+    Webhook::factory()->for($workspace)->create();
+    $post = failedPost($workspace, 2, ['author_id' => $user->id]);
+    bindConnector(PublishResult::success(['111']));
+
+    $republish($post, $token);
+
+    $body = webhookBody(WebhookDelivery::query()->sole());
+    expect($body['type'])->toBe('post.published')
+        ->and(array_column($body['data']['targets'], 'status'))->toBe(['published', 'published'])
+        ->and($post->fresh()->status)->toBe(PostStatus::Published);
+})->with([
+    'through REST' => [fn (Post $post, string $token) => test()->withToken($token)->postJson("/api/v1/posts/{$post->id}/publish")->assertStatus(202)],
+    'rescheduled' => [function (Post $post): void {
+        $post->update(['status' => PostStatus::Scheduled, 'scheduled_at' => now()->subMinute()]);
+        test()->artisan('posts:dispatch-due')->assertExitCode(0);
+    }],
+]);
+
+test('a retry that cannot be queued puts everything back and can be tried again', function (Closure $entryPoint): void {
+    Exceptions::fake();
+    [$user, $workspace, $retry] = $entryPoint();
+    Webhook::factory()->for($workspace)->create();
+    $post = failedPost($workspace, 1, ['author_id' => $user->id]);
+    $target = $post->targets()->sole();
+    $before = $target->only(['status', 'error_kind', 'error_message', 'next_attempt_at', 'attempts']);
+    bindConnector(PublishResult::success(['111']));
+    failNextPublishPush();
+
+    $retry($target);
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'queue is down');
+    expect($target->fresh()->only(array_keys($before)))->toEqual($before)
+        ->and($post->fresh()->status)->toBe(PostStatus::Failed)
+        ->and(WebhookDelivery::query()->count())->toBe(0);
+
+    $retry($target->fresh());
+
+    expect($post->fresh()->status)->toBe(PostStatus::Published)
+        ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostPublished);
+})->with('retry entry points');
+
+test('a retry that ran inline and then threw keeps its own result', function (): void {
+    $workspace = Workspace::factory()->create();
+    Webhook::factory()->for($workspace)->create();
+    $post = failedPost($workspace, 1);
+    $target = $post->targets()->sole();
+    bindConnector(fn () => throw new RuntimeException('connector crashed'));
+
+    expect(fn () => app(TargetRetrier::class)->retry($post, $target))->toThrow(RuntimeException::class, 'connector crashed');
+
+    expect($target->fresh()->attempts)->toBe(3)
+        ->and($target->fresh()->error_message)->not->toBe('rejected')
+        ->and($post->fresh()->status)->toBe(PostStatus::Failed)
+        ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostFailed);
+});
+
+test('undoing a retry leaves the post publishing while another target is in flight', function (): void {
+    $workspace = Workspace::factory()->create();
+    Webhook::factory()->for($workspace)->create();
+    $post = failedPost($workspace, 2);
+    [$target, $other] = $post->targets()->orderBy('id')->get()->all();
+    failNextPublishPush(fn () => $other->update(['status' => PostTargetStatus::Publishing]));
+
+    expect(fn () => app(TargetRetrier::class)->retry($post, $target))->toThrow(RuntimeException::class, 'queue is down');
+
+    expect($target->fresh()->status)->toBe(PostTargetStatus::Failed)
+        ->and($post->fresh()->status)->toBe(PostStatus::Publishing)
+        ->and(WebhookDelivery::query()->count())->toBe(0);
+});
+
+test('undoing a retry still announces a finish another target made meanwhile', function (): void {
+    $workspace = Workspace::factory()->create();
+    Webhook::factory()->for($workspace)->create();
+    $post = failedPost($workspace, 2);
+    [$target, $other] = $post->targets()->orderBy('id')->get()->all();
+    failNextPublishPush(function () use ($post, $other): void {
+        $other->update(['status' => PostTargetStatus::Published]);
+        app(PostStatusRollup::class)->recompute($post->fresh());
+    });
+
+    expect(fn () => app(TargetRetrier::class)->retry($post, $target))->toThrow(RuntimeException::class, 'queue is down');
+
+    expect($target->fresh()->error_message)->toBe('rejected')
+        ->and($post->fresh()->status)->toBe(PostStatus::Partial)
+        ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostPartiallyPublished);
+});
+
+test('undoing a retry never brings back a post deleted meanwhile', function (): void {
+    $workspace = Workspace::factory()->create();
+    $post = failedPost($workspace, 1);
+    $target = $post->targets()->sole();
+    failNextPublishPush(function () use ($post, $target): void {
+        $target->fresh()->update(['status' => PostTargetStatus::Deleted]);
+        $post->fresh()->update(['status' => PostStatus::Deleted]);
+    });
+
+    expect(fn () => app(TargetRetrier::class)->retry($post, $target))->toThrow(RuntimeException::class, 'queue is down');
+
+    expect($target->fresh()->status)->toBe(PostTargetStatus::Deleted)
+        ->and($post->fresh()->status)->toBe(PostStatus::Deleted);
+});
+
+test('a publish that cannot be queued leaves its failed targets retryable', function (): void {
+    $workspace = Workspace::factory()->create();
+    $post = failedPost($workspace, 2, ['status' => PostStatus::Publishing]);
+    failNextPublishPush();
+
+    expect(fn () => app(PublishDispatcher::class)->dispatchForPost($post))->toThrow(RuntimeException::class, 'queue is down');
+
+    expect($post->targets()->get()->map(fn (PostTarget $target): array => [$target->status, $target->error_message])->all())
+        ->toBe([[PostTargetStatus::Failed, 'rejected'], [PostTargetStatus::Failed, 'rejected']]);
+});
+
+test('a publish that stops half way still finishes with what was queued', function (): void {
+    $workspace = Workspace::factory()->create();
+    Webhook::factory()->for($workspace)->create();
+    $post = failedPost($workspace, 2, ['status' => PostStatus::Publishing]);
+    bindConnector(PublishResult::success(['111']));
+    $pushes = 0;
+    spyOnQueuePushes([DeliverWebhook::class], function (object $job) use (&$pushes): void {
+        if ($job instanceof PublishPostTarget && ++$pushes === 2) {
+            throw new RuntimeException('queue is down');
+        }
+    });
+
+    expect(fn () => app(PublishDispatcher::class)->dispatchForPost($post))->toThrow(RuntimeException::class, 'queue is down');
+
+    expect($post->targets()->get()->map(fn (PostTarget $target): string => $target->status->value)->sort()->values()->all())->toBe(['failed', 'published'])
+        ->and($post->fresh()->status)->toBe(PostStatus::Partial)
+        ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostPartiallyPublished);
+});
 
 test('a missed post fires once', function (): void {
     $workspace = Workspace::factory()->create();

@@ -143,3 +143,23 @@ test('a post another run already claimed as missed fires nothing here', function
     expect($raced)->toBeTrue();
     Event::assertNotDispatched(PostMissed::class);
 });
+
+test('a post rescheduled before its claim is not marked missed', function () {
+    Event::fake([PostMissed::class]);
+    $post = Post::factory()->create(['status' => PostStatus::Scheduled, 'scheduled_at' => now()->subDays(3)]);
+
+    // Someone reschedules it between this run's read of the candidates and its claim.
+    $raced = false;
+    DB::listen(function (QueryExecuted $query) use ($post, &$raced): void {
+        if (! $raced && str_starts_with($query->sql, 'select') && str_contains($query->sql, 'scheduled_at')) {
+            $raced = true;
+            Post::query()->whereKey($post->id)->update(['scheduled_at' => now()->addDay()]);
+        }
+    });
+
+    $this->artisan('posts:dispatch-due')->assertExitCode(0);
+
+    expect($raced)->toBeTrue()
+        ->and($post->fresh()->status)->toBe(PostStatus::Scheduled);
+    Event::assertNotDispatched(PostMissed::class);
+});

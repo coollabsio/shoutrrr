@@ -4,14 +4,12 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
-use App\Enums\PostTargetStatus;
-use App\Jobs\PublishPostTarget;
 use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\PostTarget;
-use App\Services\Publishing\PostStatusRollup;
+use App\Services\Publishing\TargetRetrier;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -28,7 +26,7 @@ class RetryPostTargetTool extends WorkspaceTool
 {
     use WritesWorkspace;
 
-    public function handle(Request $request, PostStatusRollup $rollup): Response|ResponseFactory
+    public function handle(Request $request, TargetRetrier $retrier): Response|ResponseFactory
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
@@ -38,7 +36,7 @@ class RetryPostTargetTool extends WorkspaceTool
             return $denied;
         }
 
-        return $this->idempotent($request, function () use ($request, $rollup): array|Response {
+        return $this->idempotent($request, function () use ($request, $retrier): array|Response {
             $validated = $request->validate([
                 'post_id' => ['required', 'string'],
                 'target_id' => ['required', 'string'],
@@ -68,16 +66,7 @@ class RetryPostTargetTool extends WorkspaceTool
                 return $unconfirmed;
             }
 
-            $target->forceFill([
-                'status' => PostTargetStatus::Pending->value,
-                'error_kind' => null,
-                'error_message' => null,
-                'next_attempt_at' => null,
-            ])->save();
-
-            // Before the job is queued, so that its finish is seen as one (see PostStatusRollup).
-            $rollup->recompute($post);
-            PublishPostTarget::dispatch($target);
+            $retrier->retry($post, $target);
 
             return [
                 'status' => 'queued',

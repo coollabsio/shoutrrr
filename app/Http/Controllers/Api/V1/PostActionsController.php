@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1;
 
 use App\Enums\PostStatus;
-use App\Enums\PostTargetStatus;
 use App\Http\Controllers\Api\V1\Concerns\ResolvesWorkspacePost;
 use App\Http\Controllers\Controller;
-use App\Jobs\PublishPostTarget;
 use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\Workspace;
@@ -16,8 +14,8 @@ use App\Services\Billing\WorkspaceSubscriptionGate;
 use App\Services\Posts\NextSlotResolver;
 use App\Services\Posts\PostNotPublishableException;
 use App\Services\Posts\PostReadiness;
-use App\Services\Publishing\PostStatusRollup;
 use App\Services\Publishing\PublishDispatcher;
+use App\Services\Publishing\TargetRetrier;
 use App\Support\PostView;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -127,7 +125,7 @@ class PostActionsController extends Controller
         ], 202);
     }
 
-    public function retry(string $id, string $targetId, PostStatusRollup $rollup): JsonResponse
+    public function retry(string $id, string $targetId, TargetRetrier $retrier): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
@@ -142,16 +140,7 @@ class PostActionsController extends Controller
             abort(422, 'Only failed or skipped targets can be retried.');
         }
 
-        $postTarget->forceFill([
-            'status' => PostTargetStatus::Pending->value,
-            'error_kind' => null,
-            'error_message' => null,
-            'next_attempt_at' => null,
-        ])->save();
-
-        // Before the job is queued, so that its finish is seen as one (see PostStatusRollup).
-        $rollup->recompute($model);
-        PublishPostTarget::dispatch($postTarget);
+        $retrier->retry($model, $postTarget);
 
         return response()->json([
             'status' => 'queued',

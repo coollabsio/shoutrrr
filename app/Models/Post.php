@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Override;
 
@@ -155,6 +156,16 @@ class Post extends Model
     public function sourcePost(): BelongsTo
     {
         return $this->belongsTo(Post::class, 'source_post_id');
+    }
+
+    /**
+     * Take this row's lock for the rest of the open transaction. It is a write,
+     * because SQLite ignores lockForUpdate(). Make it the transaction's first
+     * statement: on SQLite a read before a write can end in "database is locked".
+     */
+    public function lockRow(): void
+    {
+        static::withoutGlobalScopes()->whereKey($this->getKey())->toBase()->update(['updated_at' => DB::raw('updated_at')]);
     }
 
     /**
