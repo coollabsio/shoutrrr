@@ -33,6 +33,7 @@ function sendWebhookTo(?Webhook $webhook = null): array
 
 test('sends the stored body with standard headers', function (): void {
     Http::fake(['*' => Http::response('ok', 200)]);
+    AppVersion::fake('v1.5.0');
 
     [$attempt, $webhook, $delivery] = sendWebhookTo();
 
@@ -48,7 +49,7 @@ test('sends the stored body with standard headers', function (): void {
             && $request->header('webhook-signature') === [$expected]
             && abs($timestamp - time()) < 5
             && $request->header('Content-Type') === ['application/json']
-            && str_starts_with($request->header('User-Agent')[0], 'Shoutrrr-Webhooks/');
+            && $request->header('User-Agent') === ['Shoutrrr-Webhooks/v1.5.0'];
     });
 });
 

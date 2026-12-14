@@ -65,11 +65,12 @@ test('a secret that is not valid base64 is refused', function (string $secret): 
 })->with(['whsec_!!!not base64!!!', 'whsec_', 'nonsense']);
 
 test('the private networks setting reads off and no as false', function (string $value, bool $expected): void {
-    $_ENV['WEBHOOKS_ALLOW_PRIVATE_NETWORKS'] = $_SERVER['WEBHOOKS_ALLOW_PRIVATE_NETWORKS'] = $value;
+    // Read before the value phpunit.xml pins, which is back once this is unset.
+    $_SERVER['WEBHOOKS_ALLOW_PRIVATE_NETWORKS'] = $value;
 
     try {
         expect((require base_path('config/webhooks.php'))['allow_private_networks'])->toBe($expected);
     } finally {
-        unset($_ENV['WEBHOOKS_ALLOW_PRIVATE_NETWORKS'], $_SERVER['WEBHOOKS_ALLOW_PRIVATE_NETWORKS']);
+        unset($_SERVER['WEBHOOKS_ALLOW_PRIVATE_NETWORKS']);
     }
 })->with([['off', false], ['no', false], ['0', false], ['false', false], ['on', true], ['yes', true], ['1', true], ['true', true]]);
