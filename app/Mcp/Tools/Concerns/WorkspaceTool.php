@@ -128,17 +128,19 @@ abstract class WorkspaceTool extends Tool
     }
 
     /**
-     * Guard an irreversible action behind an explicit confirm flag. Returns an error
-     * Response to return immediately when unconfirmed, or null to proceed.
+     * Guard an outward-facing or irreversible action behind an explicit confirm flag.
+     * Returns an error Response to return immediately when unconfirmed, or null to
+     * proceed. Pass `$reversible` for an action that can be undone, which leaves out
+     * the warning that it can't.
      */
-    protected function requireConfirmation(Request $request, string $consequence): ?Response
+    protected function requireConfirmation(Request $request, string $consequence, bool $reversible = false): ?Response
     {
         if ($request->get('confirm') === true) {
             return null;
         }
 
         return Response::error(
-            $consequence.' This action cannot be undone. Confirm with the human, then call again with confirm set to true.'
+            $consequence.($reversible ? ' ' : ' This action cannot be undone. ').'Confirm with the human, then call again with confirm set to true.'
         );
     }
 

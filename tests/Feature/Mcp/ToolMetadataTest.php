@@ -4,8 +4,10 @@ use App\Enums\Platform;
 use App\Enums\PostStatus;
 use App\Mcp\Servers\ShoutrrrServer;
 use App\Mcp\Tools\ArchiveConversationTool;
+use App\Mcp\Tools\CreateWebhookTool;
 use App\Mcp\Tools\DeleteCommentReplyTool;
 use App\Mcp\Tools\DeletePostTool;
+use App\Mcp\Tools\DeleteWebhookTool;
 use App\Mcp\Tools\GetAccountAnalyticsTool;
 use App\Mcp\Tools\GetAnalyticsSummaryTool;
 use App\Mcp\Tools\GetBestPostingTimesTool;
@@ -15,6 +17,7 @@ use App\Mcp\Tools\GetConversationTool;
 use App\Mcp\Tools\GetPostingScheduleTool;
 use App\Mcp\Tools\GetPostMetricsTool;
 use App\Mcp\Tools\GetPostTool;
+use App\Mcp\Tools\GetWebhookDeliveryTool;
 use App\Mcp\Tools\GetWorkspaceContextTool;
 use App\Mcp\Tools\LikeCommentTool;
 use App\Mcp\Tools\ListAccountSetsTool;
@@ -23,13 +26,19 @@ use App\Mcp\Tools\ListConnectedAccountsTool;
 use App\Mcp\Tools\ListConversationsTool;
 use App\Mcp\Tools\ListPostAnalyticsTool;
 use App\Mcp\Tools\ListPostsTool;
+use App\Mcp\Tools\ListWebhookDeliveriesTool;
+use App\Mcp\Tools\ListWebhooksTool;
 use App\Mcp\Tools\ListWorkspacesTool;
 use App\Mcp\Tools\MarkAllCommentsReadTool;
 use App\Mcp\Tools\MarkConversationReadTool;
 use App\Mcp\Tools\PublishPostTool;
 use App\Mcp\Tools\ReplyToCommentTool;
+use App\Mcp\Tools\ResendWebhookDeliveryTool;
+use App\Mcp\Tools\RotateWebhookSecretTool;
 use App\Mcp\Tools\SendDirectMessageTool;
+use App\Mcp\Tools\TestWebhookTool;
 use App\Mcp\Tools\UpdatePostTool;
+use App\Mcp\Tools\UpdateWebhookTool;
 use App\Models\AccountSet;
 use App\Models\ConnectedAccount;
 use App\Models\Conversation;
@@ -95,7 +104,16 @@ test('annotations follow the read, destructive, idempotent and open-world split'
         ->and($annotations(GetConversationTool::class))->toMatchArray(['readOnlyHint' => true])
         ->and($annotations(SendDirectMessageTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => false])
         ->and($annotations(MarkConversationReadTool::class))->toMatchArray(['idempotentHint' => true])
-        ->and($annotations(ArchiveConversationTool::class))->toMatchArray(['idempotentHint' => true]);
+        ->and($annotations(ArchiveConversationTool::class))->toMatchArray(['idempotentHint' => true])
+        ->and($annotations(ListWebhooksTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(ListWebhookDeliveriesTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(GetWebhookDeliveryTool::class))->toMatchArray(['readOnlyHint' => true])
+        ->and($annotations(DeleteWebhookTool::class))->toMatchArray(['destructiveHint' => true])
+        ->and($annotations(UpdateWebhookTool::class))->toMatchArray(['idempotentHint' => true, 'destructiveHint' => false])
+        ->and($annotations(CreateWebhookTool::class))->toMatchArray(['destructiveHint' => false])
+        ->and($annotations(RotateWebhookSecretTool::class))->toMatchArray(['destructiveHint' => false])
+        ->and($annotations(TestWebhookTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => false])
+        ->and($annotations(ResendWebhookDeliveryTool::class))->toMatchArray(['openWorldHint' => true, 'destructiveHint' => false]);
 });
 
 test('read tool results match their declared output schema', function (): void {
@@ -134,10 +152,10 @@ test('read tool results match their declared output schema', function (): void {
     }
 });
 
-test('a full connection registers all 44 tools', function (): void {
+test('a full connection registers all 53 tools', function (): void {
     [$user] = metadataActor();
 
-    expect(registeredToolClasses())->toHaveCount(44);
+    expect(registeredToolClasses())->toHaveCount(53);
 
     ShoutrrrServer::actingAs($user)->tools()->assertRegistered(registeredToolClasses());
 });
