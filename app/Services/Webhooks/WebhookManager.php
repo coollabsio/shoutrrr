@@ -58,9 +58,27 @@ final readonly class WebhookManager
             'name' => [...$presence, 'string', 'max:100'],
             'url' => [...$presence, 'string', 'max:2048'],
             'events' => [...$presence, 'array', 'min:1'],
-            'events.*' => ['string', 'distinct', Rule::in($events)],
+            'events.*' => ['required', 'string', 'distinct', Rule::in($events)],
             ...($creating ? [] : ['enabled' => [...$presence, 'boolean']]),
         ];
+    }
+
+    /**
+     * Trim what a person typed. Everything that reads a webhook's input does it
+     * first, so the URL that is compared, confirmed and stored is one string.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public static function normalize(array $input): array
+    {
+        foreach (['name', 'url'] as $field) {
+            if (isset($input[$field]) && is_string($input[$field])) {
+                $input[$field] = trim($input[$field]);
+            }
+        }
+
+        return $input;
     }
 
     /**
@@ -133,9 +151,10 @@ final readonly class WebhookManager
      */
     public function create(string $workspaceId, User $creator, array $input): array
     {
+        $input = self::normalize($input);
+
         // Checked here too, so a full workspace can't make us look up hosts.
-        $this->assertBelowLimit($workspaceId);
-        $this->assertAllowedUrl($input['url']);
+        $this->assertCanCreate($workspaceId, $input['url']);
 
         $secret = WebhookSigner::newSecret();
 
@@ -168,6 +187,7 @@ final readonly class WebhookManager
      */
     public function update(Webhook $webhook, array $input): Webhook
     {
+        $input = self::normalize($input);
         $newUrl = ($input['url'] ?? $webhook->url) === $webhook->url ? null : $input['url'];
         $enabled = isset($input['enabled']) ? (bool) $input['enabled'] : null;
 
@@ -322,7 +342,7 @@ final readonly class WebhookManager
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->cursorPaginate(
-                (int) ($input['limit'] ?? self::DEFAULT_LIMIT),
+                (int) ($input['limit'] ?? null ?: self::DEFAULT_LIMIT),
                 // Bodies can be large, so they aren't read for a list.
                 ['id', 'webhook_id', 'event', 'status', 'attempts', 'response_code', 'error', 'duration_ms', 'next_attempt_at', 'delivered_at', 'created_at'],
                 'cursor',
@@ -334,6 +354,47 @@ final readonly class WebhookManager
             'next_cursor' => $page->nextCursor()?->encode(),
             'has_more' => $page->hasMorePages(),
         ];
+    }
+
+    /**
+     * The checks that decide whether a webhook may be added at all: the
+     * workspace's limit, then the URL. Callers that ask for confirmation make
+     * them first, so nobody approves what would be refused.
+     *
+     * @throws ValidationException
+     */
+    public function assertCanCreate(string $workspaceId, string $url): void
+    {
+        $this->assertBelowLimit($workspaceId);
+        $this->assertAllowedUrl($url);
+    }
+
+    /**
+     * Events of the webhook's deliveries that are still waiting to be sent, test
+     * events left out, each once.
+     *
+     * @return list<string>
+     */
+    public function waitingEvents(Webhook $webhook): array
+    {
+        $events = WebhookDelivery::withoutGlobalScopes()
+            ->where('webhook_id', $webhook->id)
+            ->where('status', WebhookDeliveryStatus::Pending)
+            ->where('event', '!=', WebhookEvent::Test)
+            ->distinct()
+            ->orderBy('event')
+            ->pluck('event');
+
+        return array_values($events->map(static fn (WebhookEvent $event): string => $event->value)->all());
+    }
+
+    /**
+     * Whether sending this delivery again would send an event the webhook no
+     * longer asks for (a test is always fine).
+     */
+    public function isOutsideSubscription(Webhook $webhook, WebhookDelivery $delivery): bool
+    {
+        return $delivery->event !== WebhookEvent::Test && ! in_array($delivery->event->value, $webhook->events, true);
     }
 
     /**
@@ -351,7 +412,7 @@ final readonly class WebhookManager
     /**
      * @throws ValidationException
      */
-    private function assertAllowedUrl(string $url): void
+    public function assertAllowedUrl(string $url): void
     {
         try {
             $this->sender->assertAllowedUrl($url);

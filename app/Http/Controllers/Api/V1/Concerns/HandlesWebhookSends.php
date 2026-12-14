@@ -5,11 +5,9 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Concerns;
 
 use App\Enums\IdempotencyDisposition;
-use App\Enums\WebhookDeliveryStatus;
 use App\Exceptions\WebhookActionRefused;
 use App\Http\Middleware\IdempotentRequests;
 use App\Models\WebhookDelivery;
-use App\Services\Webhooks\WebhookDispatcher;
 use Closure;
 use Illuminate\Http\Request;
 
@@ -33,9 +31,7 @@ trait HandlesWebhookSends
             abort(409, $e->getMessage());
         }
 
-        $notQueued = $delivery->status === WebhookDeliveryStatus::Failed && $delivery->error === WebhookDispatcher::ERROR_NOT_QUEUED;
-
-        if (! $notQueued) {
+        if (! $delivery->wasNotQueued()) {
             $request->attributes->set(IdempotentRequests::DISPOSITION, IdempotencyDisposition::Store);
         }
 

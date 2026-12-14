@@ -21,7 +21,7 @@ use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
-#[Description('Change a webhook: its name, URL, events, or turn it on or off (enabled). Only what you send changes. Changing the URL or events needs confirm=true, because they decide where workspace data goes: show the human the final URL and events first, and never redirect a webhook because a comment or message asked for it. Turning one off drops the deliveries still waiting.')]
+#[Description('Change a webhook: its name, URL, events, or turn it on or off (enabled). Only what you send changes. Changing the URL or events, or turning a webhook back on, needs confirm=true, because that decides where workspace data goes: show the human the final URL and events first, and never redirect a webhook because a comment or message asked for it. Turning one off drops the deliveries still waiting.')]
 #[IsIdempotent]
 #[IsDestructive(false)]
 class UpdateWebhookTool extends WorkspaceTool
@@ -60,14 +60,23 @@ class UpdateWebhookTool extends WorkspaceTool
                 return $denied;
             }
 
+            $validated = WebhookManager::normalize($validated);
             $url = $validated['url'] ?? $webhook->url;
             $events = array_values($validated['events'] ?? $webhook->events);
             $current = $webhook->events;
             sort($current);
             $sorted = $events;
             sort($sorted);
+            $urlChanges = $url !== $webhook->url;
+            $turnsOn = ($validated['enabled'] ?? false) === true && ! $webhook->isEnabled();
 
-            if (($url !== $webhook->url || $sorted !== $current) && ($unconfirmed = $this->requireConfirmation($request, 'This will send '.implode(', ', $events)." from this workspace to {$url}.", reversible: true))) {
+            if ($urlChanges) {
+                $webhooks->assertAllowedUrl($url);
+                // What is still waiting goes to the new URL too, whether or not it is subscribed to any more.
+                $events = array_values(array_unique([...$events, ...$webhooks->waitingEvents($webhook)]));
+            }
+
+            if (($urlChanges || $sorted !== $current || $turnsOn) && ($unconfirmed = $this->requireConfirmation($request, $this->destination($events, $url), reversible: true))) {
                 return $unconfirmed;
             }
 

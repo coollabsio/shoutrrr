@@ -304,7 +304,7 @@ test('refusals are tool errors and are not kept against the idempotency key', fu
 
     expect(IdempotencyKey::query()->count())->toBe(0);
 
-    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'enabled' => true])->assertOk();
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'enabled' => true, 'confirm' => true])->assertOk();
 
     callWebhookTool($user, ResendWebhookDeliveryTool::class, ['webhook_id' => $webhook->id, 'delivery_id' => $waiting->id, 'idempotency_key' => 'resend-1'])
         ->assertHasErrors(['This delivery is already waiting to be sent.']);
@@ -355,7 +355,7 @@ test('the delivery log pages and filters', function (): void {
 
     expect($failed['data'])->toHaveCount(3);
 
-    callWebhookTool($user, ListWebhookDeliveriesTool::class, ['webhook_id' => $webhook->id, 'status' => 'bogus'])->assertHasErrors();
+    callWebhookTool($user, ListWebhookDeliveriesTool::class, ['webhook_id' => $webhook->id, 'status' => 'bogus'])->assertHasErrors(['selected status is invalid']);
 });
 
 test('get_webhook_delivery returns the body and response excerpt and warns they are untrusted', function (): void {
@@ -398,8 +398,147 @@ test('webhook tool results match their declared output schema', function (): voi
 test('an invalid URL or event is refused with the reason', function (): void {
     [$user] = webhookToolsActor();
 
-    callWebhookTool($user, CreateWebhookTool::class, webhookToolArguments(['events' => ['nope'], 'confirm' => true]))->assertHasErrors();
-    callWebhookTool($user, CreateWebhookTool::class, webhookToolArguments(['url' => 'http://hooks.example.com/in', 'confirm' => true]))->assertHasErrors();
+    callWebhookTool($user, CreateWebhookTool::class, webhookToolArguments(['events' => ['nope'], 'confirm' => true]))->assertHasErrors(['selected events.0 is invalid']);
+    callWebhookTool($user, CreateWebhookTool::class, webhookToolArguments(['url' => 'http://hooks.example.com/in', 'confirm' => true]))->assertHasErrors(['https']);
 
     expect(Webhook::query()->count())->toBe(0);
+});
+
+test('a refused URL or a full workspace is refused before anyone is asked to confirm', function (): void {
+    [$user, $workspace] = webhookToolsActor();
+
+    callWebhookTool($user, CreateWebhookTool::class, webhookToolArguments(['url' => 'http://hooks.example.com/in']))
+        ->assertHasErrors(['Webhook URLs must use https.'])
+        ->assertDontSee('Confirm with the human');
+
+    $webhook = Webhook::factory()->for($workspace)->create();
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'url' => 'http://hooks.example.com/in'])
+        ->assertHasErrors(['Webhook URLs must use https.']);
+    expect($webhook->fresh()->url)->toBe('https://hooks.example.com/in');
+
+    Webhook::factory()->for($workspace)->count(9)->create();
+    callWebhookTool($user, CreateWebhookTool::class, webhookToolArguments())
+        ->assertHasErrors(['A workspace can have up to 10 webhooks.'])
+        ->assertDontSee('Confirm with the human');
+});
+
+test('a logged direct message cannot go to a new URL without confirmation', function (): void {
+    [$user, $workspace] = webhookToolsActor();
+    $webhook = Webhook::factory()->for($workspace)->create(['events' => ['message.received']]);
+    $logged = WebhookDelivery::factory()->for($webhook)->delivered()->create(['event' => WebhookEvent::MessageReceived]);
+
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'url' => 'https://new.example.com/in', 'events' => ['post.published'], 'confirm' => true])->assertOk();
+    $resend = ['webhook_id' => $webhook->id, 'delivery_id' => $logged->id];
+
+    callWebhookTool($user, ResendWebhookDeliveryTool::class, $resend)
+        ->assertHasErrors(['This will send message.received from this workspace to https://new.example.com/in, although the webhook no longer subscribes to it. Confirm with the human, then call again with confirm set to true.']);
+
+    expect($logged->fresh()->status)->toBe(WebhookDeliveryStatus::Delivered);
+    Queue::assertNothingPushed();
+
+    callWebhookTool($user, ResendWebhookDeliveryTool::class, [...$resend, 'confirm' => true])->assertOk();
+
+    expect($logged->fresh()->status)->toBe(WebhookDeliveryStatus::Pending);
+    Queue::assertPushed(DeliverWebhook::class, 1);
+});
+
+test('resending needs no confirmation while the webhook subscribes to the event or for a test', function (): void {
+    [$user, $workspace] = webhookToolsActor();
+    $webhook = Webhook::factory()->for($workspace)->create(['events' => ['post.published']]);
+    $subscribed = WebhookDelivery::factory()->for($webhook)->delivered()->create(['event' => WebhookEvent::PostPublished]);
+    $test = WebhookDelivery::factory()->for($webhook)->delivered()->create(['event' => WebhookEvent::Test]);
+
+    callWebhookTool($user, ResendWebhookDeliveryTool::class, ['webhook_id' => $webhook->id, 'delivery_id' => $subscribed->id])->assertOk();
+    callWebhookTool($user, ResendWebhookDeliveryTool::class, ['webhook_id' => $webhook->id, 'delivery_id' => $test->id])->assertOk();
+});
+
+test('changing the URL names the events of deliveries still waiting', function (): void {
+    [$user, $workspace] = webhookToolsActor();
+    $webhook = Webhook::factory()->for($workspace)->create(['events' => ['post.published']]);
+    WebhookDelivery::factory()->for($webhook)->create(['event' => WebhookEvent::MessageReceived]);
+    WebhookDelivery::factory()->for($webhook)->create(['event' => WebhookEvent::MessageReceived]);
+    WebhookDelivery::factory()->for($webhook)->create(['event' => WebhookEvent::Test]);
+    WebhookDelivery::factory()->for($webhook)->delivered()->create(['event' => WebhookEvent::CommentReceived]);
+
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'url' => 'https://new.example.com/in'])
+        ->assertHasErrors(['This will send post.published, message.received from this workspace to https://new.example.com/in.']);
+});
+
+test('turning a webhook back on needs confirmation; renaming, turning off and an already-on one do not', function (): void {
+    [$user, $workspace] = webhookToolsActor();
+    $webhook = Webhook::factory()->for($workspace)->off()->create(['events' => ['post.failed']]);
+
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'enabled' => true])
+        ->assertHasErrors(['This will send post.failed from this workspace to https://hooks.example.com/in. Confirm with the human, then call again with confirm set to true.']);
+    expect($webhook->fresh()->isEnabled())->toBeFalse();
+
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'enabled' => false, 'name' => 'Still off'])->assertOk();
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'enabled' => true, 'confirm' => true])->assertOk();
+    expect($webhook->fresh()->isEnabled())->toBeTrue();
+
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'enabled' => true])->assertOk();
+});
+
+test('a blank event, name or URL is refused', function (): void {
+    [$user, $workspace] = webhookToolsActor();
+    $webhook = Webhook::factory()->for($workspace)->create();
+
+    callWebhookTool($user, CreateWebhookTool::class, webhookToolArguments(['events' => [''], 'confirm' => true]))->assertHasErrors(['events.0 field is required']);
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'events' => ['']])->assertHasErrors(['events.0 field is required']);
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'name' => ''])->assertHasErrors(['name field is required']);
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'url' => ''])->assertHasErrors(['url field is required']);
+    callWebhookTool($user, ListWebhookDeliveriesTool::class, ['webhook_id' => $webhook->id, 'limit' => ''])->assertOk();
+
+    expect($webhook->fresh()->events)->toBe(Webhook::factory()->make()->events);
+});
+
+test('URLs are trimmed before they are compared, confirmed and stored', function (): void {
+    [$user, $workspace] = webhookToolsActor();
+
+    callWebhookTool($user, CreateWebhookTool::class, webhookToolArguments(['url' => "  https://hooks.example.com/in \n"]))
+        ->assertHasErrors(['to https://hooks.example.com/in. Confirm']);
+    callWebhookTool($user, CreateWebhookTool::class, webhookToolArguments(['url' => ' https://hooks.example.com/in ', 'confirm' => true]))->assertOk();
+
+    $webhook = Webhook::query()->sole();
+
+    expect($webhook->url)->toBe('https://hooks.example.com/in');
+
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'url' => ' https://hooks.example.com/in '])->assertOk();
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'url' => ' https://new.example.com/in ', 'confirm' => true])->assertOk();
+
+    expect($webhook->fresh()->url)->toBe('https://new.example.com/in');
+});
+
+test('the same idempotency_key replays update, delete and resend', function (): void {
+    [$user, $workspace] = webhookToolsActor();
+    $webhook = Webhook::factory()->for($workspace)->create();
+    $delivery = WebhookDelivery::factory()->for($webhook)->failed()->create();
+
+    $update = ['webhook_id' => $webhook->id, 'name' => 'Once', 'idempotency_key' => 'u1'];
+    $first = structuredContentOf(callWebhookTool($user, UpdateWebhookTool::class, $update)->assertOk());
+    $webhook->forceFill(['name' => 'Changed elsewhere'])->save();
+    $second = structuredContentOf(callWebhookTool($user, UpdateWebhookTool::class, $update)->assertOk());
+
+    expect($second)->toBe($first)->and($webhook->fresh()->name)->toBe('Changed elsewhere');
+
+    $resend = ['webhook_id' => $webhook->id, 'delivery_id' => $delivery->id, 'idempotency_key' => 'r1'];
+    $first = structuredContentOf(callWebhookTool($user, ResendWebhookDeliveryTool::class, $resend)->assertOk());
+    $second = structuredContentOf(callWebhookTool($user, ResendWebhookDeliveryTool::class, $resend)->assertOk());
+
+    expect($second)->toBe($first);
+    Queue::assertPushed(DeliverWebhook::class, 1);
+
+    $delete = ['webhook_id' => $webhook->id, 'confirm' => true, 'idempotency_key' => 'd1'];
+    $first = structuredContentOf(callWebhookTool($user, DeleteWebhookTool::class, $delete)->assertOk());
+    $second = structuredContentOf(callWebhookTool($user, DeleteWebhookTool::class, $delete)->assertOk());
+
+    expect($second)->toBe($first)->and($first)->toBe(['deleted' => true, 'id' => $webhook->id]);
+});
+
+test('WebhookDelivery knows when the queue turned it away', function (): void {
+    $notQueued = WebhookDelivery::factory()->failed()->make(['error' => WebhookDispatcher::ERROR_NOT_QUEUED]);
+
+    expect($notQueued->wasNotQueued())->toBeTrue()
+        ->and(WebhookDelivery::factory()->failed()->make()->wasNotQueued())->toBeFalse()
+        ->and(WebhookDelivery::factory()->make(['error' => WebhookDispatcher::ERROR_NOT_QUEUED])->wasNotQueued())->toBeFalse();
 });

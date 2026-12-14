@@ -41,9 +41,11 @@ class CreateWebhookTool extends WorkspaceTool
             return $denied;
         }
 
-        $validated = $request->validate([...WebhookManager::rules(creating: true), 'confirm' => ['boolean']]);
+        $validated = WebhookManager::normalize($request->validate([...WebhookManager::rules(creating: true), 'confirm' => ['boolean']]));
 
-        if ($unconfirmed = $this->requireConfirmation($request, 'This will send '.implode(', ', $validated['events'])." from this workspace to {$validated['url']}.", reversible: true)) {
+        $webhooks->assertCanCreate($workspaceId, $validated['url']);
+
+        if ($unconfirmed = $this->requireConfirmation($request, $this->destination($validated['events'], $validated['url']), reversible: true)) {
             return $unconfirmed;
         }
 

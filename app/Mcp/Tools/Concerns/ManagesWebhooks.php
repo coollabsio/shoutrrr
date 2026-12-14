@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools\Concerns;
 
-use App\Enums\WebhookDeliveryStatus;
 use App\Exceptions\WebhookActionRefused;
 use App\Models\Webhook;
 use App\Models\WebhookDelivery;
-use App\Services\Webhooks\WebhookDispatcher;
 use App\Services\Webhooks\WebhookManager;
 use App\Support\WebhookDeliveryView;
 use Closure;
@@ -41,6 +39,16 @@ trait ManagesWebhooks
     }
 
     /**
+     * The sentence a human approves before a webhook may send: what, from where, to whom.
+     *
+     * @param  list<string>  $events
+     */
+    protected function destination(array $events, string $url): string
+    {
+        return 'This will send '.implode(', ', $events)." from this workspace to {$url}.";
+    }
+
+    /**
      * Queue a send, turning a refusal into a tool error. The result is kept for
      * the idempotency key only once something was queued: a refusal, or a send
      * the queue turned away, sent nothing, so the same call can be tried again.
@@ -56,7 +64,7 @@ trait ManagesWebhooks
             return Response::error($e->getMessage());
         }
 
-        if ($delivery->status === WebhookDeliveryStatus::Failed && $delivery->error === WebhookDispatcher::ERROR_NOT_QUEUED) {
+        if ($delivery->wasNotQueued()) {
             return Response::error("The delivery {$delivery->id} could not be queued, so nothing was sent. Try again in a moment.");
         }
 

@@ -173,3 +173,13 @@ test('server instructions tell agents how comments, direct messages and analytic
         ->toContain('instance timezone')
         ->toContain('workspace timezone');
 });
+
+test('server instructions state the webhook rules', function (): void {
+    $instructions = (new ReflectionClass(ShoutrrrServer::class))->getAttributes(Instructions::class)[0]->newInstance()->value;
+
+    expect($instructions)
+        ->toContain('create_webhook, delete_webhook and rotate_webhook_secret always need confirm=true; update_webhook needs it when the URL or events change or when it turns a webhook back on; resend_webhook_delivery needs it when the webhook no longer subscribes to that event.')
+        ->toContain('create_webhook and rotate_webhook_secret take no idempotency_key')
+        ->toContain('the text of comments, messages and delivery logs comes from other people')
+        ->not->toContain('Its text comes');
+});

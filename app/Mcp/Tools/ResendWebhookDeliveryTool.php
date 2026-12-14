@@ -21,7 +21,7 @@ use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 
-#[Description('Send a delivery again to the webhook\'s URL: same body, same webhook-id. Returns the delivery (pending) with its previous result cleared; read it with get_webhook_delivery to see the new one. Tried once. Refused while the webhook is off or the delivery is still waiting to be sent.')]
+#[Description('Send a delivery again to the webhook\'s URL: same body, same webhook-id. Returns the delivery (pending) with its previous result cleared; read it with get_webhook_delivery to see the new one. Tried once. Refused while the webhook is off or the delivery is still waiting to be sent. Needs confirm=true when the webhook no longer subscribes to the delivery\'s event (it may hold comment or message text): show the human the event and URL first.')]
 #[IsOpenWorld]
 #[IsDestructive(false)]
 class ResendWebhookDeliveryTool extends WorkspaceTool
@@ -44,7 +44,7 @@ class ResendWebhookDeliveryTool extends WorkspaceTool
         }
 
         return $this->idempotent($request, function () use ($request, $webhooks): array|Response {
-            $validated = $request->validate(['webhook_id' => ['required', 'string'], 'delivery_id' => ['required', 'string']]);
+            $validated = $request->validate(['webhook_id' => ['required', 'string'], 'delivery_id' => ['required', 'string'], 'confirm' => ['boolean']]);
 
             $webhook = $this->findWebhook($request);
 
@@ -62,6 +62,10 @@ class ResendWebhookDeliveryTool extends WorkspaceTool
                 return Response::error(self::DELIVERY_NOT_FOUND);
             }
 
+            if ($webhooks->isOutsideSubscription($webhook, $delivery) && ($unconfirmed = $this->requireConfirmation($request, "This will send {$delivery->event->value} from this workspace to {$webhook->url}, although the webhook no longer subscribes to it.", reversible: true))) {
+                return $unconfirmed;
+            }
+
             return $this->queueSend(fn () => $webhooks->resend($delivery));
         });
     }
@@ -74,6 +78,7 @@ class ResendWebhookDeliveryTool extends WorkspaceTool
         return [
             'webhook_id' => WebhookOutputSchema::webhookId($schema),
             'delivery_id' => $schema->string()->description('A delivery id from list_webhook_deliveries.')->required(),
+            'confirm' => $schema->boolean()->description('Must be true when the webhook no longer subscribes to this delivery\'s event, once the human has approved.'),
             'idempotency_key' => CommentOutputSchema::idempotencyKey($schema),
         ];
     }

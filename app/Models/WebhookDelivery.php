@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Concerns\HasWorkspaceScope;
 use App\Enums\WebhookDeliveryStatus;
 use App\Enums\WebhookEvent;
+use App\Services\Webhooks\WebhookDispatcher;
 use Database\Factories\WebhookDeliveryFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -74,6 +75,14 @@ class WebhookDelivery extends Model
             'next_attempt_at' => 'datetime',
             'delivered_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Whether the queue turned this delivery away, so nothing was sent.
+     */
+    public function wasNotQueued(): bool
+    {
+        return $this->status === WebhookDeliveryStatus::Failed && $this->error === WebhookDispatcher::ERROR_NOT_QUEUED;
     }
 
     /**
