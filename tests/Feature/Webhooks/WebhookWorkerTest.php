@@ -235,7 +235,9 @@ test('a worker killed by a receiver that never answers still charges, holds and 
                 ->and(DB::table('failed_jobs')->count())->toBe(0);
         }
 
-        expect((int) DB::table('jobs')->value('available_at'))->toBe($delivery->fresh()->next_attempt_at?->getTimestamp());
+        // The job is queued a moment after the row is saved, on the real clock.
+        $nextAttemptAt = (int) $delivery->fresh()->next_attempt_at?->getTimestamp();
+        expect((int) DB::table('jobs')->value('available_at'))->toBeBetween($nextAttemptAt, $nextAttemptAt + 5);
 
         // The hold is on now: the next worker puts the job back without a lookup and lives.
         $makeDue();
