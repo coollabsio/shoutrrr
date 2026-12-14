@@ -32,7 +32,7 @@ test('updateDraft re-splits base text into every target', function () {
         'base_text' => 'brand new body',
         'destination' => ['kind' => 'all'],
         'targets' => $accounts->map(fn ($a) => ['connected_account_id' => $a->id, 'auto_split' => true])->all(),
-        'expected_updated_at' => $post->updated_at->toIso8601String(),
+        'expected_updated_at' => $post->updated_at->setTimezone('+11:00')->toIso8601String(),
     ]);
 
     $updated = app(DraftService::class)->updateDraft($post, $data);

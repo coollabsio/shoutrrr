@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\StoresDatesInUtc;
 use App\Enums\MessageDirection;
 use App\Enums\SendStatus;
 use Carbon\CarbonImmutable;
@@ -38,7 +39,7 @@ use Override;
 class DirectMessage extends Model
 {
     /** @use HasFactory<DirectMessageFactory> */
-    use HasFactory, HasUuids;
+    use HasFactory, HasUuids, StoresDatesInUtc;
 
     use HasWorkspaceScope;
 
