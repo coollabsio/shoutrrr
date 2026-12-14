@@ -22,7 +22,8 @@ use Throwable;
  */
 class WebhookDispatcher
 {
-    private const string ERROR_NOT_QUEUED = 'Could not be queued.';
+    /** The error of a delivery whose job the queue refused. Nothing was sent. */
+    public const string ERROR_NOT_QUEUED = 'Could not be queued.';
 
     /**
      * @param  Closure(): array<string, mixed>  $data  The payload's `data`. Called only when a webhook wants the event.
@@ -57,12 +58,10 @@ class WebhookDispatcher
      */
     public function queue(Webhook $webhook, WebhookEvent $event, array $data, bool $manual = false): WebhookDelivery
     {
-        $runId = (string) Str::uuid();
-
         $delivery = WebhookDelivery::create([
             'webhook_id' => $webhook->id,
             'workspace_id' => $webhook->workspace_id,
-            'run_id' => $runId,
+            'run_id' => (string) Str::uuid(),
             'event' => $event,
             'body' => json_encode([
                 'type' => $event->value,
@@ -74,7 +73,18 @@ class WebhookDispatcher
             'attempts' => 0,
         ]);
 
-        $job = new DeliverWebhook($delivery, $runId, $manual);
+        $this->push($delivery, $manual);
+
+        return $delivery;
+    }
+
+    /**
+     * Queue a pending delivery's current run. When the queue refuses it the row is
+     * marked failed, so it isn't left waiting for a job that doesn't exist.
+     */
+    public function push(WebhookDelivery $delivery, bool $manual = false): void
+    {
+        $job = new DeliverWebhook($delivery, $delivery->run_id, $manual);
 
         try {
             Bus::dispatch($job);
@@ -83,7 +93,5 @@ class WebhookDispatcher
             $job->giveUp(self::ERROR_NOT_QUEUED);
             $delivery->refresh();
         }
-
-        return $delivery;
     }
 }

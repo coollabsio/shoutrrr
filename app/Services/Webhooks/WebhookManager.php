@@ -1,0 +1,363 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Webhooks;
+
+use App\Enums\WebhookDeliveryStatus;
+use App\Enums\WebhookDisabledReason;
+use App\Enums\WebhookEvent;
+use App\Exceptions\WebhookActionRefused;
+use App\Models\User;
+use App\Models\Webhook;
+use App\Models\WebhookDelivery;
+use App\Models\Workspace;
+use App\Support\ApiCursor;
+use App\Support\WebhookDeliveryView;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+
+/**
+ * The rules for managing a workspace's webhooks, shared by the settings page,
+ * the REST API and MCP. Callers check the permission and validate the input;
+ * lookups fail closed without a workspace in Context.
+ *
+ * Deliveries keep running while someone edits, so state is changed with
+ * conditional updates or under a row lock, never from the loaded model.
+ */
+final readonly class WebhookManager
+{
+    public const int DEFAULT_LIMIT = 25;
+
+    private const int OLD_SECRET_HOURS = 24;
+
+    public function __construct(
+        private WebhookSender $sender,
+        private WebhookHealth $health,
+        private WebhookDispatcher $dispatcher,
+    ) {}
+
+    /**
+     * Input rules for a webhook. On update, a field that isn't sent isn't changed.
+     *
+     * @return array<string, list<mixed>>
+     */
+    public static function rules(bool $creating): array
+    {
+        $presence = $creating ? ['required'] : ['sometimes', 'required'];
+        $events = array_map(static fn (WebhookEvent $event): string => $event->value, WebhookEvent::subscribable());
+
+        return [
+            'name' => [...$presence, 'string', 'max:100'],
+            'url' => [...$presence, 'string', 'max:2048'],
+            'events' => [...$presence, 'array', 'min:1'],
+            'events.*' => ['string', 'distinct', Rule::in($events)],
+            ...($creating ? [] : ['enabled' => [...$presence, 'boolean']]),
+        ];
+    }
+
+    /**
+     * @return array<string, list<mixed>>
+     */
+    public static function deliveryListRules(): array
+    {
+        return [
+            'status' => ['nullable', Rule::enum(WebhookDeliveryStatus::class)],
+            'event' => ['nullable', Rule::enum(WebhookEvent::class)],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'cursor' => ['nullable', 'string'],
+        ];
+    }
+
+    /**
+     * A webhook by id in the current workspace, or null.
+     */
+    public function find(string $id): ?Webhook
+    {
+        $workspaceId = $this->workspaceId();
+
+        if ($workspaceId === null || ! Str::isUuid($id)) {
+            return null;
+        }
+
+        return $this->inWorkspace($workspaceId)->find($id);
+    }
+
+    /**
+     * One of the webhook's deliveries by id, or null.
+     */
+    public function findDelivery(Webhook $webhook, string $id): ?WebhookDelivery
+    {
+        $workspaceId = $this->workspaceId();
+
+        if ($workspaceId === null || ! Str::isUuid($id)) {
+            return null;
+        }
+
+        return WebhookDelivery::withoutGlobalScopes()
+            ->where('workspace_id', $workspaceId)
+            ->where('webhook_id', $webhook->id)
+            ->find($id);
+    }
+
+    /**
+     * The current workspace's webhooks, newest first. Never paged: a workspace has at most a few.
+     *
+     * @return Collection<int, Webhook>
+     */
+    public function list(): Collection
+    {
+        $workspaceId = $this->workspaceId();
+
+        if ($workspaceId === null) {
+            return new Collection;
+        }
+
+        return $this->inWorkspace($workspaceId)->orderByDesc('created_at')->orderByDesc('id')->get();
+    }
+
+    /**
+     * Add a webhook. Returns it with its signing secret, which is shown only here.
+     *
+     * @param  array<string, mixed>  $input  validated input
+     * @return array{0: Webhook, 1: string}
+     *
+     * @throws ValidationException when the URL may not be called or the workspace has its limit of webhooks
+     */
+    public function create(string $workspaceId, User $creator, array $input): array
+    {
+        $this->assertAllowedUrl($input['url']);
+
+        $secret = WebhookSigner::newSecret();
+
+        $webhook = DB::transaction(function () use ($workspaceId, $creator, $input, $secret): Webhook {
+            // Two people adding at once wait for each other here, so neither counts the same rows.
+            $this->lock(Workspace::query()->whereKey($workspaceId));
+
+            $max = (int) config('webhooks.max_per_workspace');
+
+            if (Webhook::withoutGlobalScopes()->where('workspace_id', $workspaceId)->count() >= $max) {
+                throw ValidationException::withMessages(['name' => "A workspace can have up to {$max} webhooks."]);
+            }
+
+            return Webhook::create([
+                'workspace_id' => $workspaceId,
+                'created_by_user_id' => $creator->id,
+                'name' => $input['name'],
+                'url' => $input['url'],
+                'events' => array_values($input['events']),
+                'secret' => $secret,
+            ]);
+        });
+
+        return [$webhook, $secret];
+    }
+
+    /**
+     * Change the fields that were sent. Turning a webhook on, or giving it a new
+     * URL, forgets its failures; what failed while it was off isn't sent later.
+     *
+     * @param  array<string, mixed>  $input  validated input
+     *
+     * @throws ValidationException when a new URL may not be called
+     */
+    public function update(Webhook $webhook, array $input): Webhook
+    {
+        $newUrl = ($input['url'] ?? $webhook->url) === $webhook->url ? null : $input['url'];
+        $enabled = isset($input['enabled']) ? (bool) $input['enabled'] : null;
+
+        if ($newUrl !== null) {
+            $this->assertAllowedUrl($newUrl);
+        }
+
+        if (isset($input['events'])) {
+            $input['events'] = array_values($input['events']);
+        }
+
+        $startsClean = DB::transaction(function () use ($webhook, $input, $newUrl, $enabled): bool {
+            // Saves only the fields that differ, so it can't write back state a delivery has changed since.
+            $webhook->fill(Arr::only($input, ['name', 'events']))->save();
+
+            if ($newUrl !== null) {
+                $this->row($webhook)->update(['url' => $newUrl, 'first_failed_at' => null]);
+            }
+
+            if ($enabled === false) {
+                $this->health->disable($webhook, WebhookDisabledReason::Manual);
+            }
+
+            $turnedOn = $enabled === true && $this->row($webhook)->whereNotNull('disabled_at')->update([
+                'disabled_at' => null,
+                'disabled_reason' => null,
+                'first_failed_at' => null,
+            ]) === 1;
+
+            return $turnedOn || $newUrl !== null;
+        });
+
+        if ($startsClean) {
+            $this->health->liftHold($webhook);
+        }
+
+        return $webhook->refresh();
+    }
+
+    /**
+     * Replace the signing secret and return the new one, which is shown only
+     * here. The old one keeps signing for a day, so receivers can switch over.
+     */
+    public function rotateSecret(Webhook $webhook): string
+    {
+        $secret = WebhookSigner::newSecret();
+
+        DB::transaction(function () use ($webhook, $secret): void {
+            $this->lock($this->row($webhook));
+
+            // Read under the lock: the loaded model may hold a secret someone else has replaced.
+            $current = $this->row($webhook)->firstOrFail();
+            $current->update([
+                'previous_secret' => $current->secret,
+                'previous_secret_expires_at' => now()->addHours(self::OLD_SECRET_HOURS),
+                'secret' => $secret,
+            ]);
+        });
+
+        $webhook->refresh();
+
+        return $secret;
+    }
+
+    /**
+     * Queue a `webhook.test` delivery, whatever the webhook subscribes to.
+     *
+     * @throws WebhookActionRefused while the webhook is off
+     */
+    public function sendTest(Webhook $webhook): WebhookDelivery
+    {
+        if (! $this->isOn($webhook->id)) {
+            throw WebhookActionRefused::turnedOff();
+        }
+
+        return $this->dispatcher->queue($webhook, WebhookEvent::Test, ['message' => 'This is a test from Shoutrrr.'], manual: true);
+    }
+
+    /**
+     * Send a finished delivery again: same id, same body, same row.
+     *
+     * @throws WebhookActionRefused while the webhook is off or the delivery is still waiting
+     */
+    public function resend(WebhookDelivery $delivery): WebhookDelivery
+    {
+        // The new run_id retires every job queued for this delivery before.
+        $claim = ['status' => WebhookDeliveryStatus::Pending, 'run_id' => (string) Str::uuid(), 'next_attempt_at' => null];
+
+        // One statement claims the row, so of two clicks only one queues a job.
+        $claimed = WebhookDelivery::withoutGlobalScopes()
+            ->whereKey($delivery->id)
+            ->where('status', '!=', WebhookDeliveryStatus::Pending)
+            ->whereHas('webhook', fn (Builder $webhook) => $webhook->withoutGlobalScopes()->whereNull('disabled_at'))
+            ->update($claim);
+
+        if ($claimed === 0) {
+            throw $this->isOn($delivery->webhook_id) ? WebhookActionRefused::alreadyWaiting() : WebhookActionRefused::turnedOff();
+        }
+
+        $delivery->forceFill($claim)->syncOriginalAttributes(array_keys($claim));
+        $this->dispatcher->push($delivery, manual: true);
+
+        return $delivery;
+    }
+
+    /**
+     * One page of a webhook's deliveries, newest first (keyset on `created_at`
+     * then `id`), without what was sent or answered.
+     *
+     * @param  array<string, mixed>  $input  validated input
+     * @return array{data: list<array<string, mixed>>, next_cursor: string|null, has_more: bool}
+     *
+     * @throws ValidationException on a cursor this list did not issue
+     */
+    public function deliveries(Webhook $webhook, array $input): array
+    {
+        $cursor = $input['cursor'] ?? null;
+
+        $page = WebhookDelivery::withoutGlobalScopes()
+            ->where('workspace_id', $webhook->workspace_id)
+            ->where('webhook_id', $webhook->id)
+            ->when($input['status'] ?? null, fn (Builder $query, string $status) => $query->where('status', $status))
+            ->when($input['event'] ?? null, fn (Builder $query, string $event) => $query->where('event', $event))
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->cursorPaginate(
+                (int) ($input['limit'] ?? self::DEFAULT_LIMIT),
+                // Bodies can be large, so they aren't read for a list.
+                ['id', 'webhook_id', 'event', 'status', 'attempts', 'response_code', 'error', 'duration_ms', 'next_attempt_at', 'delivered_at', 'created_at'],
+                'cursor',
+                ApiCursor::check(is_string($cursor) ? $cursor : null, ['created_at' => ApiCursor::TIMESTAMP, 'id' => ApiCursor::UUID]),
+            );
+
+        return [
+            'data' => array_values(array_map(static fn (WebhookDelivery $delivery): array => WebhookDeliveryView::make($delivery), $page->items())),
+            'next_cursor' => $page->nextCursor()?->encode(),
+            'has_more' => $page->hasMorePages(),
+        ];
+    }
+
+    /**
+     * @throws ValidationException
+     */
+    private function assertAllowedUrl(string $url): void
+    {
+        try {
+            $this->sender->assertAllowedUrl($url);
+        } catch (RuntimeException $e) {
+            throw ValidationException::withMessages(['url' => $e->getMessage()]);
+        }
+    }
+
+    private function workspaceId(): ?string
+    {
+        $workspaceId = Context::get('workspace_id');
+
+        return is_string($workspaceId) && $workspaceId !== '' ? $workspaceId : null;
+    }
+
+    private function isOn(string $webhookId): bool
+    {
+        return Webhook::withoutGlobalScopes()->whereKey($webhookId)->whereNull('disabled_at')->exists();
+    }
+
+    /**
+     * @return Builder<Webhook>
+     */
+    private function inWorkspace(string $workspaceId): Builder
+    {
+        return Webhook::withoutGlobalScopes()->where('workspace_id', $workspaceId)->with('creator');
+    }
+
+    /**
+     * @return Builder<Webhook>
+     */
+    private function row(Webhook $webhook): Builder
+    {
+        return Webhook::withoutGlobalScopes()->whereKey($webhook->id);
+    }
+
+    /**
+     * Take a row's lock for the rest of the open transaction, as its first
+     * statement. It is a write for the reason given on Post::lockRow().
+     *
+     * @param  Builder<Webhook>|Builder<Workspace>  $row
+     */
+    private function lock(Builder $row): void
+    {
+        $row->toBase()->update(['updated_at' => DB::raw('updated_at')]);
+    }
+}

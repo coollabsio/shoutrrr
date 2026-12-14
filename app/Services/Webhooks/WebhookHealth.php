@@ -44,17 +44,23 @@ class WebhookHealth
         $this->liftHold($webhook);
     }
 
+    /**
+     * @param  Webhook  $webhook  As it was when the request was sent. If its URL has been changed since, the failure is ignored.
+     */
     public function failed(Webhook $webhook, WebhookAttempt $attempt): void
     {
         if ($attempt->gone()) {
-            $this->disable($webhook, WebhookDisabledReason::Gone);
+            $this->switchOff($webhook, WebhookDisabledReason::Gone, calledUrl: $webhook->url);
 
             return;
         }
 
-        $this->row($webhook)->whereNull('first_failed_at')->update(['first_failed_at' => now()]);
+        $this->row($webhook)
+            ->where('url', $webhook->url)
+            ->whereNull('first_failed_at')
+            ->update(['first_failed_at' => now()]);
 
-        $this->switchOff($webhook, WebhookDisabledReason::Failing, failingSince: now()->subDays(self::FAILING_DAYS));
+        $this->switchOff($webhook, WebhookDisabledReason::Failing, calledUrl: $webhook->url, failingSince: now()->subDays(self::FAILING_DAYS));
     }
 
     public function disable(Webhook $webhook, WebhookDisabledReason $reason): void
@@ -68,17 +74,19 @@ class WebhookHealth
     }
 
     /**
-     * Switch the webhook off unless another worker already did or, with
-     * $failingSince, unless its streak started later than that or has ended.
+     * Switch the webhook off unless another worker already did. With $calledUrl,
+     * only while that is still its URL; with $failingSince, only if its streak
+     * started by then and hasn't ended.
      */
-    private function switchOff(Webhook $webhook, WebhookDisabledReason $reason, ?DateTimeInterface $failingSince = null): void
+    private function switchOff(Webhook $webhook, WebhookDisabledReason $reason, ?string $calledUrl = null, ?DateTimeInterface $failingSince = null): void
     {
         $changes = ['disabled_at' => now(), 'disabled_reason' => $reason];
 
         // The first statement is a write on purpose: SQLite then takes its write lock up front.
-        $switchedOff = DB::transaction(function () use ($webhook, $changes, $failingSince): bool {
+        $switchedOff = DB::transaction(function () use ($webhook, $changes, $calledUrl, $failingSince): bool {
             $updated = $this->row($webhook)
                 ->whereNull('disabled_at')
+                ->when($calledUrl, fn (Builder $query) => $query->where('url', $calledUrl))
                 ->when($failingSince, fn (Builder $query) => $query->where('first_failed_at', '<=', $failingSince))
                 ->update($changes);
 

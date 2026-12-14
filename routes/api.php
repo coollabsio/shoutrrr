@@ -14,6 +14,8 @@ use App\Http\Controllers\Api\V1\PostActionsController;
 use App\Http\Controllers\Api\V1\PostingScheduleController;
 use App\Http\Controllers\Api\V1\PostsController;
 use App\Http\Controllers\Api\V1\SharesController;
+use App\Http\Controllers\Api\V1\WebhookDeliveriesController;
+use App\Http\Controllers\Api\V1\WebhooksController;
 use App\Http\Middleware\IdempotentRequests;
 use App\Http\Middleware\RecordApiUsage;
 use App\Http\Middleware\RequireWriteScope;
@@ -30,6 +32,10 @@ Route::middleware(['auth:api', ResolveApiWorkspace::class, 'throttle:api', Recor
         Route::get('calendar', [CalendarController::class, 'index']);
         Route::get('posting-schedule', [PostingScheduleController::class, 'show']);
         Route::get('posts/{id}/shares', [SharesController::class, 'index']);
+        Route::get('webhooks', [WebhooksController::class, 'index']);
+        Route::get('webhooks/{id}', [WebhooksController::class, 'show']);
+        Route::get('webhooks/{id}/deliveries', [WebhookDeliveriesController::class, 'index']);
+        Route::get('webhooks/{id}/deliveries/{deliveryId}', [WebhookDeliveriesController::class, 'show']);
 
         Route::middleware('metrics.enabled')->group(function (): void {
             Route::get('analytics/summary', [AnalyticsController::class, 'summary']);
@@ -70,6 +76,10 @@ Route::middleware(['auth:api', ResolveApiWorkspace::class, 'throttle:api', Recor
         // which ShareService only ever keeps hashed.
         Route::post('posts/{id}/shares', [SharesController::class, 'store'])->middleware(RequireWriteScope::class);
 
+        // Not idempotent-stored either: these responses carry the signing secret.
+        Route::post('webhooks', [WebhooksController::class, 'store'])->middleware(RequireWriteScope::class);
+        Route::post('webhooks/{id}/rotate-secret', [WebhooksController::class, 'rotateSecret'])->middleware(RequireWriteScope::class);
+
         Route::middleware([RequireWriteScope::class, IdempotentRequests::class])->group(function (): void {
             Route::post('posts', [PostsController::class, 'store']);
             Route::patch('posts/{id}', [PostsController::class, 'update']);
@@ -90,5 +100,10 @@ Route::middleware(['auth:api', ResolveApiWorkspace::class, 'throttle:api', Recor
             Route::post('account-sets', [AccountSetsController::class, 'store']);
             Route::patch('account-sets/{set}', [AccountSetsController::class, 'update']);
             Route::delete('account-sets/{set}', [AccountSetsController::class, 'destroy']);
+
+            Route::patch('webhooks/{id}', [WebhooksController::class, 'update']);
+            Route::delete('webhooks/{id}', [WebhooksController::class, 'destroy']);
+            Route::post('webhooks/{id}/test', [WebhooksController::class, 'test']);
+            Route::post('webhooks/{id}/deliveries/{deliveryId}/resend', [WebhookDeliveriesController::class, 'resend']);
         });
     });
