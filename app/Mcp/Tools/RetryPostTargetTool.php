@@ -52,6 +52,10 @@ class RetryPostTargetTool extends WorkspaceTool
                 return $denied;
             }
 
+            if ($refusal = $this->refuseDeleted($post)) {
+                return $refusal;
+            }
+
             // Scope the target to this post (and thus this workspace).
             $target = PostTarget::query()->whereKey($validated['target_id'])->where('post_id', $post->id)->first();
             if ($target === null) {

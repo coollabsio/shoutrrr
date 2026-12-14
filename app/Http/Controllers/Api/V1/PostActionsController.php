@@ -31,12 +31,17 @@ class PostActionsController extends Controller
      * Scheduling (a non-null `scheduled_at`) returns 402 when the workspace's
      * subscription does not allow publishing, and 422 with `issues`/`blocked`
      * when the post could not publish (see `GET /posts/{id}/check`).
-     * Unscheduling (`scheduled_at: null`) is never refused.
+     * Unscheduling (`scheduled_at: null`) is never refused for those reasons.
+     * Returns 409 when the post was deleted.
      */
     public function schedule(Request $request, string $id, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
+
+        if ($refusal = $this->refuseDeleted($model)) {
+            return $refusal;
+        }
 
         $validated = $request->validate([
             'scheduled_at' => ['nullable', 'date', 'after:now'],
@@ -64,12 +69,17 @@ class PostActionsController extends Controller
      * Queue a post into the next open posting slot.
      *
      * Returns 402 when the workspace's subscription does not allow publishing,
-     * and 422 with `issues`/`blocked` when the post could not publish.
+     * 409 when the post was deleted, and 422 with `issues`/`blocked` when the
+     * post could not publish.
      */
     public function queue(string $id, NextSlotResolver $resolver, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
+
+        if ($refusal = $this->refuseDeleted($model)) {
+            return $refusal;
+        }
 
         if ($refusal = $this->refuseUnpublishable($model, $readiness, $subscriptions)) {
             return $refusal;
@@ -95,14 +105,18 @@ class PostActionsController extends Controller
      *
      * Returns 202 and publishes asynchronously; poll `GET /posts/{id}` for
      * per-target status. Returns 409 when the post is already publishing or
-     * published (nothing is dispatched), 402 when the workspace's subscription
-     * does not allow publishing, and 422 with `issues`/`blocked` when the post
-     * could not publish.
+     * published, or was deleted (nothing is dispatched), 402 when the
+     * workspace's subscription does not allow publishing, and 422 with
+     * `issues`/`blocked` when the post could not publish.
      */
     public function publish(string $id, PublishDispatcher $dispatcher, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
+
+        if ($refusal = $this->refuseDeleted($model)) {
+            return $refusal;
+        }
 
         if (in_array($model->status, [PostStatus::Publishing, PostStatus::Published], true)) {
             return response()->json([
@@ -125,10 +139,20 @@ class PostActionsController extends Controller
         ], 202);
     }
 
+    /**
+     * Retry one failed or skipped target.
+     *
+     * Returns 202 and publishes asynchronously. Returns 409 when the post was
+     * deleted, and 422 when the target is neither failed nor skipped.
+     */
     public function retry(string $id, string $targetId, TargetRetrier $retrier): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
+
+        if ($refusal = $this->refuseDeleted($model)) {
+            return $refusal;
+        }
 
         $postTarget = PostTarget::query()->whereKey($targetId)->where('post_id', $model->id)->first();
 
@@ -146,6 +170,22 @@ class PostActionsController extends Controller
             'status' => 'queued',
             'post' => PostView::withReadiness($model->fresh(['targets.account', 'media'])),
         ], 202);
+    }
+
+    /**
+     * The 409 response for a deleted post, which must not be sent or turned back
+     * into a draft; null for any other post.
+     */
+    private function refuseDeleted(Post $post): ?JsonResponse
+    {
+        if ($post->status !== PostStatus::Deleted) {
+            return null;
+        }
+
+        return response()->json([
+            'message' => 'This post was deleted.',
+            'post' => PostView::withReadiness($post->fresh(['targets.account', 'media']) ?? $post),
+        ], 409);
     }
 
     /**

@@ -50,6 +50,10 @@ class QueuePostTool extends WorkspaceTool
                 return $denied;
             }
 
+            if ($refusal = $this->refuseDeleted($post)) {
+                return $refusal;
+            }
+
             if ($refusal = $this->refuseUnpublishable($post)) {
                 return $refusal;
             }

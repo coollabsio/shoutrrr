@@ -10,7 +10,6 @@ use App\Models\Post;
 use App\Services\Publishing\PublishDispatcher;
 use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Date;
 
 class DispatchDuePosts extends Command
@@ -34,7 +33,7 @@ class DispatchDuePosts extends Command
             ->all();
 
         foreach ($missedIds as $id) {
-            if (! $this->claim($id, PostStatus::Missed, $cutoff)) {
+            if (! $this->claim($id, PostStatus::Missed, '<', $cutoff)) {
                 continue;
             }
 
@@ -60,7 +59,7 @@ class DispatchDuePosts extends Command
         foreach ($candidateIds as $id) {
             // We fan out ONLY for the posts this run claimed, never picking up another
             // run's already-claimed rows.
-            if (! $this->claim($id, PostStatus::Publishing)) {
+            if (! $this->claim($id, PostStatus::Publishing, '<=', $now)) {
                 continue;
             }
 
@@ -73,16 +72,16 @@ class DispatchDuePosts extends Command
 
     /**
      * Per-row atomic claim: the conditional update flips the row only while it is
-     * still `scheduled`, so it returns true only for the run that won it. With
-     * $dueBefore, a post rescheduled since it was read is left alone too.
+     * still `scheduled`, so it returns true only for the run that won it. The time
+     * is checked again too, because the post may have been moved since it was read.
      */
-    private function claim(string $id, PostStatus $status, ?CarbonInterface $dueBefore = null): bool
+    private function claim(string $id, PostStatus $status, string $operator, CarbonInterface $time): bool
     {
         return Post::query()
             ->withoutGlobalScopes()
             ->where('id', $id)
             ->where('status', PostStatus::Scheduled->value)
-            ->when($dueBefore !== null, fn (Builder $query): Builder => $query->where('scheduled_at', '<', $dueBefore))
+            ->where('scheduled_at', $operator, $time)
             ->update(['status' => $status->value]) === 1;
     }
 }

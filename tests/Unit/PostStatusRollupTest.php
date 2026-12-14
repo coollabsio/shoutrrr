@@ -157,3 +157,14 @@ test('the rollup locks the post with a write before it reads anything', function
         ['update', $outside + 1],
     ]);
 });
+
+test('a post with no targets left rolls up to Failed', function () {
+    Event::fake([PostFinished::class]);
+    $post = rollupPost([]);
+
+    app(PostStatusRollup::class)->recompute($post);
+
+    expect($post->fresh()->status)->toBe(PostStatus::Failed)
+        ->and($post->fresh()->published_at)->toBeNull();
+    Event::assertDispatched(PostFinished::class, fn (PostFinished $event): bool => $event->post->status === PostStatus::Failed);
+});

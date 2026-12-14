@@ -51,6 +51,10 @@ class PublishPostTool extends WorkspaceTool
                 return $denied;
             }
 
+            if ($refusal = $this->refuseDeleted($post)) {
+                return $refusal;
+            }
+
             if ($unconfirmed = $this->requireConfirmation($request, 'This will publicly publish the post to its connected accounts now.')) {
                 return $unconfirmed;
             }

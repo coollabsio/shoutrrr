@@ -163,3 +163,36 @@ test('a post rescheduled before its claim is not marked missed', function () {
         ->and($post->fresh()->status)->toBe(PostStatus::Scheduled);
     Event::assertNotDispatched(PostMissed::class);
 });
+
+test('a due post moved to later before its claim is not published early', function () {
+    Bus::fake();
+    $post = Post::factory()->create(['status' => PostStatus::Scheduled, 'scheduled_at' => now()->subMinute()]);
+    PostTarget::factory()->for($post)->create();
+
+    // Someone moves it between this run's read of the due posts and its claim.
+    $raced = false;
+    DB::listen(function (QueryExecuted $query) use ($post, &$raced): void {
+        if (! $raced && str_starts_with($query->sql, 'select') && str_contains($query->sql, 'between')) {
+            $raced = true;
+            Post::query()->whereKey($post->id)->update(['scheduled_at' => now()->addDay()]);
+        }
+    });
+
+    $this->artisan('posts:dispatch-due')->assertExitCode(0);
+
+    expect($raced)->toBeTrue()
+        ->and($post->fresh()->status)->toBe(PostStatus::Scheduled);
+    Bus::assertNotDispatched(PublishPostTarget::class);
+});
+
+test('a post due at this very second is published', function () {
+    Bus::fake();
+    $this->freezeSecond();
+    $post = Post::factory()->create(['status' => PostStatus::Scheduled, 'scheduled_at' => now()]);
+    PostTarget::factory()->for($post)->create();
+
+    $this->artisan('posts:dispatch-due')->assertExitCode(0);
+
+    expect($post->fresh()->status)->toBe(PostStatus::Publishing);
+    Bus::assertDispatchedTimes(PublishPostTarget::class, 1);
+});

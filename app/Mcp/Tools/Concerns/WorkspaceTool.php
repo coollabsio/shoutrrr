@@ -6,6 +6,7 @@ namespace App\Mcp\Tools\Concerns;
 
 use App\Enums\IdempotencyAttemptKind;
 use App\Enums\McpAccess;
+use App\Enums\PostStatus;
 use App\Mcp\Support\StoredToolError;
 use App\Models\IdempotencyKey;
 use App\Models\McpGrantWorkspace;
@@ -254,6 +255,14 @@ abstract class WorkspaceTool extends Tool
         }
 
         return $result instanceof Response ? $result : Response::structured($result);
+    }
+
+    /**
+     * Refuse to send a deleted post, or to turn it back into a draft.
+     */
+    protected function refuseDeleted(Post $post): ?Response
+    {
+        return $post->status === PostStatus::Deleted ? Response::error('This post was deleted.') : null;
     }
 
     /**

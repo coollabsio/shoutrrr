@@ -52,6 +52,10 @@ class SchedulePostTool extends WorkspaceTool
                 return $denied;
             }
 
+            if ($refusal = $this->refuseDeleted($post)) {
+                return $refusal;
+            }
+
             if (($validated['scheduled_at'] ?? null) !== null) {
                 if ($refusal = $this->refuseUnpublishable($post)) {
                     return $refusal;

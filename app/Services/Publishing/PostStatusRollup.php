@@ -47,7 +47,8 @@ class PostStatusRollup
         $skipped = $statuses->filter(fn (PostTargetStatus $s): bool => $s === PostTargetStatus::Skipped)->count();
 
         $allPublished = $total > 0 && $published === $total;
-        $noneReached = $total > 0 && $published === 0 && ($failed + $skipped) === $total;
+        // Also true with no targets left, as after their accounts were disconnected.
+        $noneReached = $published === 0 && ($failed + $skipped) === $total;
 
         $status = match (true) {
             $hasInFlight => PostStatus::Publishing,
