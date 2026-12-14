@@ -64,7 +64,7 @@ final readonly class WebhookManager
     }
 
     /**
-     * Trim what a person typed. Everything that reads a webhook's input does it
+     * Trim what a person typed and make `enabled` a real boolean (the rule accepts 1 and "1"). Everything that reads a webhook's input does it
      * first, so the URL that is compared, confirmed and stored is one string.
      *
      * @param  array<string, mixed>  $input
@@ -76,6 +76,10 @@ final readonly class WebhookManager
             if (isset($input[$field]) && is_string($input[$field])) {
                 $input[$field] = trim($input[$field]);
             }
+        }
+
+        if (isset($input['enabled'])) {
+            $input['enabled'] = filter_var($input['enabled'], FILTER_VALIDATE_BOOLEAN);
         }
 
         return $input;
@@ -189,7 +193,7 @@ final readonly class WebhookManager
     {
         $input = self::normalize($input);
         $newUrl = ($input['url'] ?? $webhook->url) === $webhook->url ? null : $input['url'];
-        $enabled = isset($input['enabled']) ? (bool) $input['enabled'] : null;
+        $enabled = $input['enabled'] ?? null;
 
         if ($newUrl !== null) {
             $this->assertAllowedUrl($newUrl);
@@ -279,6 +283,23 @@ final readonly class WebhookManager
         $this->dispatcher->push($delivery, manual: true);
 
         return $delivery;
+    }
+
+    /**
+     * Refuse a resend that resend() would refuse, without changing anything, so a
+     * caller can say no before asking anyone to approve it. resend() still decides.
+     *
+     * @throws WebhookActionRefused while the webhook is off or the delivery is still waiting
+     */
+    public function assertCanResend(Webhook $webhook, WebhookDelivery $delivery): void
+    {
+        if (! $webhook->refresh()->isEnabled()) {
+            throw WebhookActionRefused::turnedOff();
+        }
+
+        if ($delivery->refresh()->status === WebhookDeliveryStatus::Pending) {
+            throw WebhookActionRefused::alreadyWaiting();
+        }
     }
 
     /**

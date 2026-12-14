@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Exceptions\WebhookActionRefused;
 use App\Mcp\Schemas\CommentOutputSchema;
 use App\Mcp\Schemas\WebhookOutputSchema;
 use App\Mcp\Tools\Concerns\ManagesWebhooks;
@@ -60,6 +61,12 @@ class ResendWebhookDeliveryTool extends WorkspaceTool
 
             if (! $delivery instanceof WebhookDelivery) {
                 return Response::error(self::DELIVERY_NOT_FOUND);
+            }
+
+            try {
+                $webhooks->assertCanResend($webhook, $delivery);
+            } catch (WebhookActionRefused $e) {
+                return Response::error($e->getMessage());
             }
 
             if ($webhooks->isOutsideSubscription($webhook, $delivery) && ($unconfirmed = $this->requireConfirmation($request, "This will send {$delivery->event->value} from this workspace to {$webhook->url}, although the webhook no longer subscribes to it.", reversible: true))) {

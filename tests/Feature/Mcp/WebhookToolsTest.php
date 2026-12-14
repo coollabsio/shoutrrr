@@ -542,3 +542,55 @@ test('WebhookDelivery knows when the queue turned it away', function (): void {
         ->and(WebhookDelivery::factory()->failed()->make()->wasNotQueued())->toBeFalse()
         ->and(WebhookDelivery::factory()->make(['error' => WebhookDispatcher::ERROR_NOT_QUEUED])->wasNotQueued())->toBeFalse();
 });
+
+test('a truthy enabled value turns a webhook on only with confirmation', function (mixed $enabled): void {
+    [$user, $workspace] = webhookToolsActor();
+    $webhook = Webhook::factory()->for($workspace)->off()->create();
+
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'enabled' => $enabled])
+        ->assertHasErrors(['Confirm with the human, then call again with confirm set to true.']);
+
+    expect($webhook->fresh()->isEnabled())->toBeFalse();
+
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'enabled' => $enabled, 'confirm' => true])->assertOk();
+
+    expect($webhook->fresh()->isEnabled())->toBeTrue();
+})->with([1, '1', true]);
+
+test('a falsy enabled value turns a webhook off without confirmation', function (mixed $enabled): void {
+    [$user, $workspace] = webhookToolsActor();
+    $webhook = Webhook::factory()->for($workspace)->create();
+
+    callWebhookTool($user, UpdateWebhookTool::class, ['webhook_id' => $webhook->id, 'enabled' => $enabled])->assertOk();
+
+    expect($webhook->fresh()->isEnabled())->toBeFalse();
+})->with([0, '0', false]);
+
+test('a resend is refused before anyone is asked to confirm', function (): void {
+    [$user, $workspace] = webhookToolsActor();
+    $webhook = Webhook::factory()->for($workspace)->off()->create(['events' => ['post.published']]);
+    $dm = WebhookDelivery::factory()->for($webhook)->delivered()->create(['event' => WebhookEvent::MessageReceived]);
+
+    callWebhookTool($user, ResendWebhookDeliveryTool::class, ['webhook_id' => $webhook->id, 'delivery_id' => $dm->id])
+        ->assertHasErrors(['This webhook is turned off. Turn it on first.'])
+        ->assertDontSee('Confirm with the human');
+
+    $webhook->forceFill(['disabled_at' => null, 'disabled_reason' => null])->save();
+    $waiting = WebhookDelivery::factory()->for($webhook)->create(['event' => WebhookEvent::MessageReceived]);
+
+    callWebhookTool($user, ResendWebhookDeliveryTool::class, ['webhook_id' => $webhook->id, 'delivery_id' => $waiting->id])
+        ->assertHasErrors(['This delivery is already waiting to be sent.'])
+        ->assertDontSee('Confirm with the human');
+
+    callWebhookTool($user, ResendWebhookDeliveryTool::class, ['webhook_id' => $webhook->id, 'delivery_id' => $dm->id])
+        ->assertHasErrors(['although the webhook no longer subscribes to it']);
+});
+
+test('update_webhook says waiting deliveries follow the URL and that turning on needs confirm', function (): void {
+    $tool = app(UpdateWebhookTool::class)->toArray();
+    $confirm = $tool['inputSchema']['properties']['confirm']['description'];
+
+    expect($tool['description'])->toContain('Deliveries still waiting also go to the new URL')
+        ->toContain('without confirm first lists every event that would be sent there')
+        ->and($confirm)->toContain('turning a webhook back on');
+});
