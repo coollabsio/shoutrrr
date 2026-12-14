@@ -580,12 +580,12 @@ test('a webhook never gets an item older than itself', function (): void {
     expect(WebhookDelivery::query()->sole()->webhook_id)->toBe($older->id);
 });
 
-test('a test event can be queued by hand, with broken characters replaced', function (): void {
+test('a delivery can be queued whatever the webhook subscribes to, with broken characters replaced', function (): void {
     $webhook = Webhook::factory()->create(['events' => ['post.failed']]);
 
-    $delivery = app(WebhookDispatcher::class)->queue($webhook, WebhookEvent::Test, ['message' => "a\xB1b"], manual: true);
+    $delivery = app(WebhookDispatcher::class)->queue($webhook, WebhookEvent::Test, ['message' => "a\xB1b"]);
 
     expect($delivery->event)->toBe(WebhookEvent::Test)
         ->and(webhookBody($delivery->fresh())['data'])->toBe(['message' => "a\u{FFFD}b"]);
-    Queue::assertPushed(DeliverWebhook::class, fn (DeliverWebhook $job): bool => $job->manual && $job->delivery->is($delivery));
+    Queue::assertPushed(DeliverWebhook::class, fn (DeliverWebhook $job): bool => ! $job->manual && $job->delivery->is($delivery));
 });

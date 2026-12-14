@@ -55,10 +55,10 @@ class WebhookDispatcher
      *
      * @param  array<string, mixed>  $data
      */
-    public function queue(Webhook $webhook, WebhookEvent $event, array $data, bool $manual = false): WebhookDelivery
+    public function queue(Webhook $webhook, WebhookEvent $event, array $data): WebhookDelivery
     {
         $delivery = $this->store($webhook, $event, $data);
-        $this->push($delivery, $manual);
+        $this->push($delivery);
 
         return $delivery;
     }
