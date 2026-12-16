@@ -29,53 +29,45 @@ test('fetches a public image and returns its bytes and mime', function (): void 
     expect($result['bytes'])->toBe($png);
 });
 
-test('pins curl resolution to the validated ip for hostnames (DNS-rebinding defense)', function (): void {
-    $fetcher = new class(app(HttpFactory::class)) extends SafeImageFetcher
-    {
-        /**
-         * @param  non-empty-list<string>  $ips
-         * @return array<int, list<string>>
-         */
-        public function exposePin(string $host, string $scheme, string $url, array $ips): array
-        {
-            return $this->pinnedResolution($host, $scheme, $url, $ips);
-        }
-    };
+test('pins curl resolution to the validated ip for hostnames (DNS-rebinding defense)', function (string $url, array $dns, array $curl): void {
+    fakeDns($dns);
+    $sent = [];
+    Http::fake(function ($request, array $options) use (&$sent) {
+        $sent[] = $options['curl'] ?? null;
 
-    // Hostname → pin to the validated IP at the scheme's default port.
-    expect($fetcher->exposePin('cdn.example.com', 'https', 'https://cdn.example.com/a.png', ['1.2.3.4']))
-        ->toBe([CURLOPT_RESOLVE => ['cdn.example.com:443:1.2.3.4']]);
+        return Http::response(transparentPng());
+    });
 
+    app(SafeImageFetcher::class)->fetch($url);
+
+    expect($sent)->toBe([$curl]);
+})->with([
+    // Hostname: pin to the validated IP at the scheme's default port.
+    'default port' => ['https://cdn.example.com/a.png', ['cdn.example.com' => ['1.2.3.4']], [CURLOPT_RESOLVE => ['cdn.example.com:443:1.2.3.4']]],
     // Explicit port is honoured.
-    expect($fetcher->exposePin('cdn.example.com', 'http', 'http://cdn.example.com:8080/a.png', ['1.2.3.4']))
-        ->toBe([CURLOPT_RESOLVE => ['cdn.example.com:8080:1.2.3.4']]);
-
+    'explicit port' => ['http://cdn.example.com:8080/a.png', ['cdn.example.com' => ['1.2.3.4']], [CURLOPT_RESOLVE => ['cdn.example.com:8080:1.2.3.4']]],
     // IP-literal host needs no pinning (no name resolution at connect time).
-    expect($fetcher->exposePin('1.2.3.4', 'http', 'http://1.2.3.4/a.png', ['1.2.3.4']))->toBe([]);
-});
+    'ip literal' => ['http://1.2.3.4/a.png', [], []],
+]);
 
-test('brackets IPv6 addresses in the curl resolution pin', function (): void {
-    $fetcher = new class(app(HttpFactory::class)) extends SafeImageFetcher
-    {
-        /**
-         * @param  non-empty-list<string>  $ips
-         * @return array<int, list<string>>
-         */
-        public function exposePin(string $host, string $scheme, string $url, array $ips): array
-        {
-            return $this->pinnedResolution($host, $scheme, $url, $ips);
-        }
-    };
+test('brackets IPv6 addresses in the curl resolution pin', function (string $ip, string $pinned): void {
+    fakeDns(['cdn.example.com' => [$ip]]);
+    $sent = [];
+    Http::fake(function ($request, array $options) use (&$sent) {
+        $sent[] = $options['curl'] ?? null;
 
-    // IPv6 addresses must be bracketed, or the CURLOPT_RESOLVE entry is unparseable
-    // and curl silently falls back to its own DNS resolution.
-    expect($fetcher->exposePin('cdn.example.com', 'https', 'https://cdn.example.com/a.png', ['2606:4700::1111']))
-        ->toBe([CURLOPT_RESOLVE => ['cdn.example.com:443:[2606:4700::1111]']]);
+        return Http::response(transparentPng());
+    });
 
-    // IPv4 addresses stay unbracketed.
-    expect($fetcher->exposePin('cdn.example.com', 'https', 'https://cdn.example.com/a.png', ['1.2.3.4']))
-        ->toBe([CURLOPT_RESOLVE => ['cdn.example.com:443:1.2.3.4']]);
-});
+    app(SafeImageFetcher::class)->fetch('https://cdn.example.com/a.png');
+
+    // Unbracketed, the CURLOPT_RESOLVE entry is unparseable and curl silently
+    // falls back to its own DNS resolution.
+    expect($sent)->toBe([[CURLOPT_RESOLVE => ["cdn.example.com:443:{$pinned}"]]]);
+})->with([
+    'ipv6 is bracketed' => ['2606:4700::1111', '[2606:4700::1111]'],
+    'ipv4 stays unbracketed' => ['1.2.3.4', '1.2.3.4'],
+]);
 
 test('a proxy environment variable cannot carry the image request past the address pin', function (): void {
     allowLoopbackMediaHost();

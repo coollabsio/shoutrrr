@@ -95,3 +95,38 @@ test('the image and video fetchers refuse carrier-grade NAT addresses', function
     expect(fn () => (new SafeVideoFetcher(new HttpFactory))->fetch('http://100.64.0.1/x'))
         ->toThrow(RuntimeException::class, $message);
 });
+
+test('request options pin the connection to the checked address and turn off what could bypass it', function (string $url, array $dns, array $curl): void {
+    fakeDns($dns);
+
+    expect(app(PublicUrlGuard::class)->requestOptions($url))->toBe([
+        'allow_redirects' => false,
+        'proxy' => '',
+        'decode_content' => false,
+        'curl' => $curl,
+    ]);
+})->with([
+    'https default port, host normalised' => ['https://CDN.Example.com/a.png', ['cdn.example.com' => ['1.2.3.4']], [CURLOPT_RESOLVE => ['cdn.example.com:443:1.2.3.4']]],
+    'http default port' => ['http://cdn.example.com/a.png', ['cdn.example.com' => ['1.2.3.4']], [CURLOPT_RESOLVE => ['cdn.example.com:80:1.2.3.4']]],
+    'explicit port' => ['http://cdn.example.com:8080/a.png', ['cdn.example.com' => ['1.2.3.4']], [CURLOPT_RESOLVE => ['cdn.example.com:8080:1.2.3.4']]],
+    'ipv6 answer is bracketed' => ['https://cdn.example.com/a.png', ['cdn.example.com' => ['2606:4700::1111']], [CURLOPT_RESOLVE => ['cdn.example.com:443:[2606:4700::1111]']]],
+    'ipv4 literal needs no pin' => ['http://1.2.3.4/a.png', [], []],
+    'ipv6 literal needs no pin' => ['http://[2606:4700::1111]/a.png', [], []],
+]);
+
+test('request options refuse a url without a host or with an internal one', function (string $url, array $dns, string $message): void {
+    fakeDns($dns);
+
+    expect(fn () => app(PublicUrlGuard::class)->requestOptions($url))->toThrow(RuntimeException::class, $message);
+})->with([
+    'no host' => ['https:/in', [], 'That host is not allowed.'],
+    'loopback name' => ['https://pinned.test/in', ['pinned.test' => ['127.0.0.1']], 'That host resolves to a private or reserved address.'],
+    'trailing dot' => ['https://example.com./in', ['example.com.' => ['93.184.216.34']], 'That host is not allowed.'],
+]);
+
+test('request options allow private networks only when asked', function (): void {
+    fakeDns(['n8n.internal' => ['10.0.0.5']]);
+
+    expect(app(PublicUrlGuard::class)->requestOptions('http://n8n.internal:5678/hook', allowPrivate: true)['curl'])
+        ->toBe([CURLOPT_RESOLVE => ['n8n.internal:5678:10.0.0.5']]);
+});

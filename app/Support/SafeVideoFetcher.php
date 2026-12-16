@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Enums\Platform;
-use App\Support\Concerns\PinsCurlResolution;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Response;
@@ -20,8 +19,6 @@ use RuntimeException;
  */
 class SafeVideoFetcher
 {
-    use PinsCurlResolution;
-
     private readonly PublicUrlGuard $guard;
 
     public function __construct(private readonly HttpFactory $http, ?PublicUrlGuard $guard = null)
@@ -116,8 +113,7 @@ class SafeVideoFetcher
             throw new RuntimeException('Video URL has no host.');
         }
 
-        $host = strtolower(trim($rawHost, '[]'));
-        $ips = $this->guard->addresses($host);
+        $transport = $this->guard->requestOptions($url);
 
         $ceiling = $this->ceiling();
         $tooLarge = false;
@@ -127,10 +123,7 @@ class SafeVideoFetcher
                 ->timeout($timeout)
                 ->connectTimeout(5)
                 ->withOptions([
-                    'allow_redirects' => false,
-                    'proxy' => '',
-                    'decode_content' => false,
-                    'curl' => $this->pinnedResolution($host, (string) $scheme, $url, $ips),
+                    ...$transport,
                     'progress' => static function (int $total, int $received) use ($ceiling, $tooLargeMessage, &$tooLarge): void {
                         if ($total > $ceiling || $received > $ceiling) {
                             $tooLarge = true;

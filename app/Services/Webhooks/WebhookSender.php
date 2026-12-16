@@ -8,7 +8,6 @@ use App\Dto\Webhooks\WebhookAttempt;
 use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Support\AppVersion;
-use App\Support\Concerns\PinsCurlResolution;
 use App\Support\PublicUrlGuard;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -29,8 +28,6 @@ use Throwable;
  */
 class WebhookSender
 {
-    use PinsCurlResolution;
-
     private const int EXCERPT_BYTES = 1024;
 
     /** Past this many received bytes the transfer is aborted; the status is already known by then. */
@@ -70,7 +67,7 @@ class WebhookSender
         $elapsedMs = static fn (): int => (int) ((hrtime(true) - $startedAt) / 1_000_000);
 
         try {
-            ['host' => $host, 'scheme' => $scheme, 'ips' => $ips] = $this->validate($webhook->url);
+            $transport = $this->validate($webhook->url);
         } catch (RuntimeException $e) {
             return new WebhookAttempt(null, null, $e->getMessage(), $elapsedMs());
         }
@@ -104,12 +101,7 @@ class WebhookSender
                     ->withoutHeader('sentry-trace')
                     ->withoutHeader('baggage'))
                 ->withOptions([
-                    'allow_redirects' => false,
-                    // An environment proxy would resolve the host itself and bypass the address pin.
-                    'proxy' => '',
-                    // Never ask for or unpack a compressed body: a small one can expand without limit.
-                    'decode_content' => false,
-                    'curl' => $this->pinnedResolution($host, $scheme, $webhook->url, $ips),
+                    ...$transport,
                     'sink' => $sink,
                     'on_headers' => static function (ResponseInterface $response) use (&$captured): void {
                         $captured = $response->getStatusCode() < 200
@@ -148,7 +140,9 @@ class WebhookSender
     }
 
     /**
-     * @return array{host: string, scheme: string, ips: non-empty-list<string>}
+     * The address-pinned transport options for an allowed URL.
+     *
+     * @return array{allow_redirects: false, proxy: '', decode_content: false, curl: array<int, list<string>>}
      *
      * @throws RuntimeException
      */
@@ -170,14 +164,11 @@ class WebhookSender
             throw new RuntimeException('Webhook URLs cannot contain a username or password.');
         }
 
-        $host = (string) ($parts['host'] ?? '');
-        if ($host === '') {
+        if ((string) ($parts['host'] ?? '') === '') {
             throw new RuntimeException('Webhook URL has no host.');
         }
 
-        $host = strtolower(trim($host, '[]'));
-
-        return ['host' => $host, 'scheme' => $scheme, 'ips' => $this->guard->addresses($host, $allowPrivate)];
+        return $this->guard->requestOptions($url, $allowPrivate);
     }
 
     private function attemptFrom(int $status, ?string $retryAfter, ?string $excerpt, int $durationMs): WebhookAttempt

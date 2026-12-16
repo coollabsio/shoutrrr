@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Support;
 
-use App\Support\Concerns\PinsCurlResolution;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use RuntimeException;
@@ -31,8 +30,6 @@ use RuntimeException;
  */
 class SafeImageFetcher
 {
-    use PinsCurlResolution;
-
     private const int MAX_BYTES = 8 * 1024 * 1024; // 8 MiB
 
     private const array ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
@@ -63,8 +60,7 @@ class SafeImageFetcher
             throw new RuntimeException('Image URL has no host.');
         }
 
-        $host = strtolower(trim($rawHost, '[]'));
-        $ips = $this->guard->addresses($host);
+        $transport = $this->guard->requestOptions($url);
 
         $tooLarge = false;
 
@@ -73,10 +69,7 @@ class SafeImageFetcher
                 ->timeout(10)
                 ->connectTimeout(5)
                 ->withOptions([
-                    'allow_redirects' => false,
-                    'proxy' => '',
-                    'decode_content' => false,
-                    'curl' => $this->pinnedResolution($host, (string) $scheme, $url, $ips),
+                    ...$transport,
                     'progress' => static function (int $total, int $received) use (&$tooLarge): void {
                         if ($total > self::MAX_BYTES || $received > self::MAX_BYTES) {
                             $tooLarge = true;

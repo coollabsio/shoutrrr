@@ -6,7 +6,6 @@ namespace App\Services\ConnectedAccounts;
 
 use App\Dto\ConnectedAccount\ConnectedAccountData;
 use App\Enums\Platform;
-use App\Support\Concerns\PinsCurlResolution;
 use App\Support\PublicUrlGuard;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\PendingRequest;
@@ -15,8 +14,6 @@ use Throwable;
 
 class BlueskyConnector
 {
-    use PinsCurlResolution;
-
     private const string DEFAULT_PDS = 'https://bsky.social';
 
     private const string APPVIEW = 'https://public.api.bsky.app';
@@ -136,7 +133,7 @@ class BlueskyConnector
      */
     public function assertSafeServiceUrl(string $url): void
     {
-        $this->serviceAddresses($url);
+        $this->serviceTransport($url);
     }
 
     /**
@@ -149,22 +146,15 @@ class BlueskyConnector
      */
     public function serviceRequest(string $url): PendingRequest
     {
-        ['host' => $host, 'ips' => $ips] = $this->serviceAddresses($url);
-
-        return $this->http->withOptions([
-            'allow_redirects' => false,
-            'proxy' => '',
-            'decode_content' => false,
-            'curl' => $this->pinnedResolution($host, 'https', $url, $ips),
-        ]);
+        return $this->http->withOptions($this->serviceTransport($url));
     }
 
     /**
-     * @return array{host: string, ips: non-empty-list<string>}
+     * @return array{allow_redirects: false, proxy: '', decode_content: false, curl: array<int, list<string>>}
      *
      * @throws RuntimeException
      */
-    private function serviceAddresses(string $url): array
+    private function serviceTransport(string $url): array
     {
         if (parse_url($url, PHP_URL_SCHEME) !== 'https') {
             throw new RuntimeException('The Bluesky service URL must use https.');
@@ -176,9 +166,7 @@ class BlueskyConnector
             throw new RuntimeException('That Bluesky service URL is not allowed.');
         }
 
-        $host = strtolower(trim($host, '[]'));
-
-        return ['host' => $host, 'ips' => $this->guard->addresses($host)];
+        return $this->guard->requestOptions($url);
     }
 
     private function resolveHandleToDid(string $handle): ?string

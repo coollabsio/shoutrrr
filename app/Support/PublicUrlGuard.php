@@ -9,11 +9,37 @@ use RuntimeException;
 /**
  * Decides whether the host of a user-supplied URL is safe to call: not a
  * local-only name, and (unless private networks are explicitly allowed) every
- * address it resolves to is publicly routable.
+ * address it resolves to is publicly routable. It is the one place that reads
+ * and normalises the host of such a URL, and builds the request options that
+ * keep the connection on the address it checked.
  */
 class PublicUrlGuard
 {
     public function __construct(private readonly DnsResolver $dns) {}
+
+    /**
+     * Check the URL's host and return the HTTP client options that keep the
+     * request on the checked address: the connection is pinned to it (no DNS
+     * rebinding between check and connect), redirects are not followed, no
+     * environment proxy is used (a proxy would resolve the host itself), and no
+     * compressed body is requested or unpacked (a small one can expand without
+     * limit, past any size cap counted on the wire).
+     *
+     * @return array{allow_redirects: false, proxy: '', decode_content: false, curl: array<int, list<string>>}
+     *
+     * @throws RuntimeException
+     */
+    public function requestOptions(string $url, bool $allowPrivate = false): array
+    {
+        $host = $this->normalise((string) parse_url($url, PHP_URL_HOST));
+
+        return [
+            'allow_redirects' => false,
+            'proxy' => '',
+            'decode_content' => false,
+            'curl' => $this->pinnedResolution($host, $url, $this->addresses($host, $allowPrivate)),
+        ];
+    }
 
     /**
      * Resolve the host and return its addresses, refusing it when it is a
@@ -28,7 +54,7 @@ class PublicUrlGuard
      */
     public function addresses(string $host, bool $allowPrivate = false): array
     {
-        $host = strtolower(trim($host, '[]'));
+        $host = $this->normalise($host);
 
         if ($host === '' || str_ends_with($host, '.')) {
             throw new RuntimeException('That host is not allowed.');
@@ -83,5 +109,36 @@ class PublicUrlGuard
         $isDocumentation = $packed[0] === "\x3f" && $packed[1] === "\xff" && (ord($packed[2]) & 0xF0) === 0;
 
         return $isGlobalUnicast && ! $isSixToFour && ! $isDocumentation;
+    }
+
+    private function normalise(string $host): string
+    {
+        return strtolower(trim($host, '[]'));
+    }
+
+    /**
+     * The curl option that pins the connection to the first checked address. An
+     * IP literal needs no pin: nothing is resolved at connect time.
+     *
+     * @param  non-empty-list<string>  $ips
+     * @return array<int, list<string>>
+     */
+    private function pinnedResolution(string $host, string $url, array $ips): array
+    {
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return [];
+        }
+
+        $port = parse_url($url, PHP_URL_PORT) ?: (strtolower((string) parse_url($url, PHP_URL_SCHEME)) === 'https' ? 443 : 80);
+
+        // CURLOPT_RESOLVE entries are HOST:PORT:ADDRESS. An IPv6 address must be
+        // bracketed here or the entry is unparseable and curl silently falls back
+        // to its own DNS resolution, voiding the rebinding protection.
+        $ip = $ips[0];
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            $ip = "[{$ip}]";
+        }
+
+        return [CURLOPT_RESOLVE => [sprintf('%s:%d:%s', $host, $port, $ip)]];
     }
 }
