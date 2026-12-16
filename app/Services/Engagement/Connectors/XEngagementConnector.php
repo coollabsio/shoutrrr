@@ -40,6 +40,8 @@ class XEngagementConnector implements BatchEngagementConnector, EngagementConnec
 
     private const int STATUS_POLL_MAX = 60;
 
+    private const int SEARCH_WINDOW_MARGIN_MINUTES = 5;
+
     public function __construct(private readonly HttpFactory $http) {}
 
     public function fetchReplies(ConnectedAccount $account, PostTarget $target, array $credentials, ?CarbonImmutable $since): ReplyFetchResult
@@ -68,7 +70,7 @@ class XEngagementConnector implements BatchEngagementConnector, EngagementConnec
         ];
 
         if ($since !== null) {
-            $params['start_time'] = $since->toIso8601ZuluString();
+            $params['start_time'] = $this->searchStartTime($since);
         }
 
         try {
@@ -187,7 +189,7 @@ class XEngagementConnector implements BatchEngagementConnector, EngagementConnec
         ];
 
         if ($since !== null) {
-            $baseParams['start_time'] = $since->toIso8601ZuluString();
+            $baseParams['start_time'] = $this->searchStartTime($since);
         }
 
         $chunkSet = array_flip($chunk);
@@ -255,6 +257,18 @@ class XEngagementConnector implements BatchEngagementConnector, EngagementConnec
         }
 
         return [$byConversation, null];
+    }
+
+    /**
+     * Recent search refuses a `start_time` older than seven days (it answers 400),
+     * and a quiet old post can have a since older than that. Replies past the
+     * window cannot be searched anyway. The margin covers clock drift against X.
+     */
+    private function searchStartTime(CarbonImmutable $since): string
+    {
+        $oldestSearchable = CarbonImmutable::now()->subDays(7)->addMinutes(self::SEARCH_WINDOW_MARGIN_MINUTES);
+
+        return $since->max($oldestSearchable)->toIso8601ZuluString();
     }
 
     private function nextToken(Response $response): ?string
