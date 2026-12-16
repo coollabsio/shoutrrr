@@ -7,15 +7,12 @@ namespace App\Services\Webhooks;
 use App\Dto\Webhooks\WebhookAttempt;
 use App\Enums\WebhookDeliveryStatus;
 use App\Enums\WebhookDisabledReason;
-use App\Models\User;
+use App\Jobs\NotifyWebhookDisabled;
 use App\Models\Webhook;
 use App\Models\WebhookDelivery;
-use App\Models\Workspace;
-use App\Notifications\WebhookDisabledNotification;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
@@ -76,14 +73,15 @@ class WebhookHealth
     /**
      * Switch the webhook off unless another worker already did. With $calledUrl,
      * only while that is still its URL; with $failingSince, only if its streak
-     * started by then and hasn't ended.
+     * started by then and hasn't ended. The notice is queued in the same
+     * transaction, so it is not lost when sending it fails.
      */
     private function switchOff(Webhook $webhook, WebhookDisabledReason $reason, ?string $calledUrl = null, ?DateTimeInterface $failingSince = null): void
     {
         $changes = ['disabled_at' => now(), 'disabled_reason' => $reason];
 
         // The first statement is a write on purpose: SQLite then takes its write lock up front.
-        $switchedOff = DB::transaction(function () use ($webhook, $changes, $calledUrl, $failingSince): bool {
+        $switchedOff = DB::transaction(function () use ($webhook, $reason, $changes, $calledUrl, $failingSince): bool {
             $updated = $this->row($webhook)
                 ->whereNull('disabled_at')
                 ->when($calledUrl, fn (Builder $query) => $query->where('url', $calledUrl))
@@ -103,6 +101,10 @@ class WebhookHealth
                     'next_attempt_at' => null,
                 ]);
 
+            if ($reason !== WebhookDisabledReason::Manual) {
+                NotifyWebhookDisabled::dispatch($webhook->id, $reason);
+            }
+
             return true;
         });
 
@@ -111,30 +113,6 @@ class WebhookHealth
         }
 
         $webhook->forceFill($changes)->syncOriginalAttributes(array_keys($changes));
-
-        if ($reason !== WebhookDisabledReason::Manual) {
-            $this->notify($webhook, $reason);
-        }
-    }
-
-    private function notify(Webhook $webhook, WebhookDisabledReason $reason): void
-    {
-        $workspace = Workspace::query()->find($webhook->workspace_id);
-
-        if ($workspace === null) {
-            return;
-        }
-
-        $creatorIsMember = $workspace->members()->where('user_id', $webhook->created_by_user_id)->exists();
-        $recipientIds = array_unique(array_filter([
-            $workspace->owner_id,
-            $creatorIsMember ? $webhook->created_by_user_id : null,
-        ]));
-
-        Notification::send(
-            User::query()->whereKey($recipientIds)->get(),
-            new WebhookDisabledNotification($workspace->id, $webhook->name, $reason),
-        );
     }
 
     /**

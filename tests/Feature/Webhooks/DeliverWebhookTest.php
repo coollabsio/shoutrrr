@@ -8,6 +8,7 @@ use App\Enums\WebhookDisabledReason;
 use App\Enums\WorkspaceRole;
 use App\Jobs\DeliverWebhook;
 use App\Jobs\Middleware\LimitsWebhookTime;
+use App\Jobs\NotifyWebhookDisabled;
 use App\Models\User;
 use App\Models\Webhook;
 use App\Models\WebhookDelivery;
@@ -17,6 +18,7 @@ use App\Notifications\WebhookDisabledNotification;
 use App\Services\Webhooks\WebhookHealth;
 use App\Support\DnsResolver;
 use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
@@ -24,6 +26,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Illuminate\Support\Testing\Fakes\NotificationFake;
 
 beforeEach(function (): void {
     fakeDns(['hooks.example.com' => ['93.184.216.34'], 'other.example.com' => ['93.184.216.35']]);
@@ -364,9 +367,9 @@ test('a run killed by the time limit can switch the webhook off', function (): v
     timeOutDelivery($delivery)->assertDeleted();
 
     Queue::assertNotPushed(DeliverWebhook::class);
+    Queue::assertPushed(NotifyWebhookDisabled::class, fn (NotifyWebhookDisabled $job): bool => $job->webhookId === $webhook->id && $job->reason === WebhookDisabledReason::Failing);
     expect($webhook->fresh()->disabled_reason)->toBe(WebhookDisabledReason::Failing)
         ->and($delivery->fresh()->status)->toBe(WebhookDeliveryStatus::Failed);
-    Notification::assertSentTimes(WebhookDisabledNotification::class, 1);
 });
 
 test('a manual run killed by the time limit ends failed and is charged', function (): void {
@@ -528,6 +531,49 @@ test('five days of failure turns it off', function (): void {
     Notification::assertSentTimes(WebhookDisabledNotification::class, 1);
     Notification::assertSentTo($owner, fn (WebhookDisabledNotification $notification): bool => $notification->toArray($owner)['body'] === '"Zap" was turned off after failing for 5 days.');
 });
+
+test('the owner is still told a webhook was turned off when the first try to tell them fails', function (): void {
+    config(['queue.default' => 'database']);
+    Exceptions::fake();
+    Http::fake(['*' => Http::response('', 500)]);
+    $notifications = new class extends NotificationFake
+    {
+        public int $faults = 1;
+
+        public function send($notifiables, $notification): void
+        {
+            if ($this->faults-- > 0) {
+                throw new RuntimeException('The queue is down.');
+            }
+
+            parent::send($notifiables, $notification);
+        }
+    };
+    Notification::swap($notifications);
+    $webhook = Webhook::factory()->failingSince(now()->subDays(5)->subMinute())->create(['name' => 'Zap']);
+
+    runDelivery(pendingDeliveryFor($webhook));
+    foreach (range(1, 3) as $ignored) {
+        Artisan::call('queue:work', ['connection' => 'database', '--once' => true, '--sleep' => 0]);
+        $this->travel(1)->hour();
+    }
+
+    expect($webhook->fresh()->disabled_reason)->toBe(WebhookDisabledReason::Failing)
+        ->and($notifications->faults)->toBeLessThan(0);
+    $notifications->assertSentTimes(WebhookDisabledNotification::class, 1);
+    $notifications->assertSentTo($webhook->workspace->owner, WebhookDisabledNotification::class);
+});
+
+test('no one is told a webhook was turned off once it is back on or off for another reason', function (?WebhookDisabledReason $now): void {
+    $webhook = Webhook::factory()->create(['disabled_at' => $now === null ? null : now(), 'disabled_reason' => $now]);
+
+    (new NotifyWebhookDisabled($webhook->id, WebhookDisabledReason::Failing))->handle();
+
+    Notification::assertNothingSent();
+})->with([
+    'back on' => [null],
+    'turned off by hand since' => [WebhookDisabledReason::Manual],
+]);
 
 test('four days of failure leaves it on', function (): void {
     Http::fake(['*' => Http::response('', 500)]);
