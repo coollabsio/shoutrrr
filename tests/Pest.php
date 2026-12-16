@@ -838,6 +838,18 @@ function wipeDatabaseAfterSchemaChange(): void
         $restore();
     }
 
+    if (DB::getDriverName() === 'pgsql') {
+        foreach (DB::select("select tgrelid::regclass::text as name from pg_trigger where tgname = 'forced_fault'") as $trigger) {
+            DB::unprepared("drop trigger forced_fault on {$trigger->name}");
+        }
+
+        $tables = array_diff(Schema::getTableListing(schemaQualified: false), ['migrations']);
+        DB::unprepared('truncate table '.implode(', ', array_map(DB::getQueryGrammar()->wrapTable(...), $tables)).' restart identity cascade');
+        $pdo->beginTransaction();
+
+        return;
+    }
+
     DB::unprepared('drop trigger if exists forced_fault');
     Schema::withoutForeignKeyConstraints(function (): void {
         foreach (Schema::getTableListing(schemaQualified: false) as $table) {
@@ -847,6 +859,23 @@ function wipeDatabaseAfterSchemaChange(): void
         }
     });
     $pdo->beginTransaction();
+}
+
+/**
+ * On Postgres a fault aborts the whole transaction it happens in, so a test that
+ * forces one and then reads the database can't run in the transaction
+ * RefreshDatabase rolls back. Leave it: the rest of the test commits as the app
+ * does in production, and the database is wiped after the test. Call it before
+ * the test writes anything. Other databases recover from the fault in place.
+ */
+function leaveTestTransactionOnPostgres(): void
+{
+    if (DB::getDriverName() !== 'pgsql') {
+        return;
+    }
+
+    DB::rollBack(0);
+    app()->instance('tests.schema-changed', true);
 }
 
 /**

@@ -103,6 +103,7 @@ test('a fault while changing the URL is a plain server error and hides both URLs
 });
 
 test('a fault while keeping the answer for an Idempotency-Key hides the URL in it', function (): void {
+    leaveTestTransactionOnPostgres();
     Exceptions::fake();
     [, $workspace, $token] = issuedKey();
     $webhook = Webhook::factory()->for($workspace)->create();
@@ -118,7 +119,7 @@ test('a fault while keeping the answer for an Idempotency-Key hides the URL in i
 
     Exceptions::assertReportedCount(1);
     expectWebhookFaultHidesValues(renderWebhookFault(Exceptions::reported()[0]), 'api_idempotency_keys');
-})->skip(fn (): bool => DB::getDriverName() === 'pgsql', 'The fault ends the transaction of the test, so what reads the database after it fails too.');
+});
 
 test('a fault while storing a delivery is swallowed and hides its body', function (): void {
     Exceptions::fake();
@@ -132,6 +133,7 @@ test('a fault while storing a delivery is swallowed and hides its body', functio
 });
 
 test('a failed job keeps no values either', function (): void {
+    leaveTestTransactionOnPostgres();
     config(['queue.default' => 'database']);
     Http::fake(['*' => Http::response(FAULT_TEXT, 500)]);
     $webhook = Webhook::factory()->create(['url' => FAULT_URL]);
@@ -146,7 +148,7 @@ test('a failed job keeps no values either', function (): void {
 
     $failed = DB::table('failed_jobs')->sole();
     expectWebhookFaultHidesValues($failed->exception.$failed->payload, $webhook->id);
-})->skip(fn (): bool => DB::getDriverName() === 'pgsql', 'The worker shares the transaction of the test, which the fault ends.');
+});
 
 test('a fault keeps the type and the words other code recognises it by', function (): void {
     $key = ['scope' => 's', 'key' => 'url-secret', 'method' => 'POST', 'path' => 'p', 'request_hash' => 'h', 'state' => 'completed', 'expires_at' => now()];
