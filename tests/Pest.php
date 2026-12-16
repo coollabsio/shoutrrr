@@ -70,7 +70,10 @@ const FAKE_PUBLIC_ADDRESS = '93.184.216.34';
 
 pest()->extend(TestCase::class)
     ->use(RefreshDatabase::class)
-    ->beforeEach(fn () => fakeDns([], othersPublic: true))
+    ->beforeEach(function (): void {
+        DnsResolver::forget();
+        fakeDns([], othersPublic: true);
+    })
     ->in('Feature', 'Unit');
 
 /*
@@ -162,12 +165,14 @@ function fakeBlueskyDiscovery(array $hosts = []): void
 
 /**
  * Let the media fetchers reach a local test server: `media.test` resolves to
- * 127.0.0.1 and the guard treats every address as public, so only the transport
- * (pinning, proxies, redirects, size caps) is under test.
+ * $addresses and the guard treats every address as public, so only the
+ * transport (pinning, proxies, redirects, size caps) is under test.
+ *
+ * @param  list<string>  $addresses
  */
-function allowLoopbackMediaHost(): void
+function allowLoopbackMediaHost(array $addresses = ['127.0.0.1']): void
 {
-    fakeDns(['media.test' => ['127.0.0.1']]);
+    fakeDns(['media.test' => $addresses]);
 
     app()->instance(PublicUrlGuard::class, new class(app(DnsResolver::class)) extends PublicUrlGuard
     {

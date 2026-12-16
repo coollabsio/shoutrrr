@@ -157,3 +157,17 @@ test('an image in an encoding that cannot be unpacked is refused', function (str
     'corrupt gzip' => ['gzip', 'not gzip at all'],
     'truncated gzip' => ['gzip', substr((string) gzencode(str_repeat('x', 4096)), 0, 20)],
 ]);
+
+test('curl falls back to the next checked address when the first does not answer', function (): void {
+    allowLoopbackMediaHost(['127.0.0.2', '127.0.0.1']);
+    $png = (string) tempnam(sys_get_temp_dir(), 'png');
+    file_put_contents($png, transparentPng());
+    $server = startLocalHttpServer('header("Content-Type: image/png"); readfile('.var_export($png, true).');');
+
+    try {
+        expect(app(SafeImageFetcher::class)->fetch("http://media.test:{$server['port']}/a.png")['mime'])->toBe('image/png');
+    } finally {
+        ($server['stop'])();
+        @unlink($png);
+    }
+});

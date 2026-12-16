@@ -117,8 +117,9 @@ class PublicUrlGuard
     }
 
     /**
-     * The curl option that pins the connection to the first checked address. An
-     * IP literal needs no pin: nothing is resolved at connect time.
+     * The curl option that pins the connection to every checked address, IPv4
+     * first, so curl can fall back to the next one when an address does not
+     * answer. An IP literal needs no pin: nothing is resolved at connect time.
      *
      * @param  non-empty-list<string>  $ips
      * @return array<int, list<string>>
@@ -131,14 +132,13 @@ class PublicUrlGuard
 
         $port = parse_url($url, PHP_URL_PORT) ?: (strtolower((string) parse_url($url, PHP_URL_SCHEME)) === 'https' ? 443 : 80);
 
-        // CURLOPT_RESOLVE entries are HOST:PORT:ADDRESS. An IPv6 address must be
-        // bracketed here or the entry is unparseable and curl silently falls back
-        // to its own DNS resolution, voiding the rebinding protection.
-        $ip = $ips[0];
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
-            $ip = "[{$ip}]";
-        }
+        // CURLOPT_RESOLVE entries are HOST:PORT:ADDRESS[,ADDRESS]. An IPv6 address
+        // must be bracketed here or the entry is unparseable and curl silently falls
+        // back to its own DNS resolution, voiding the rebinding protection.
+        $isIpv6 = static fn (string $ip): bool => filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
+        $ipv4 = array_filter($ips, static fn (string $ip): bool => ! $isIpv6($ip));
+        $ipv6 = array_map(static fn (string $ip): string => "[{$ip}]", array_filter($ips, $isIpv6));
 
-        return [CURLOPT_RESOLVE => [sprintf('%s:%d:%s', $host, $port, $ip)]];
+        return [CURLOPT_RESOLVE => [sprintf('%s:%d:%s', $host, $port, implode(',', [...$ipv4, ...$ipv6]))]];
     }
 }

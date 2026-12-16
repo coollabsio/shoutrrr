@@ -130,3 +130,10 @@ test('request options allow private networks only when asked', function (): void
     expect(app(PublicUrlGuard::class)->requestOptions('http://n8n.internal:5678/hook', allowPrivate: true)['curl'])
         ->toBe([CURLOPT_RESOLVE => ['n8n.internal:5678:10.0.0.5']]);
 });
+
+test('request options pin every checked address, ipv4 first, so curl can fall back', function (): void {
+    fakeDns(['cdn.example.com' => ['2606:4700::1111', '1.2.3.4', '1.2.3.5']]);
+
+    expect(app(PublicUrlGuard::class)->requestOptions('https://cdn.example.com/a.png')['curl'])
+        ->toBe([CURLOPT_RESOLVE => ['cdn.example.com:443:1.2.3.4,1.2.3.5,[2606:4700::1111]']]);
+});
