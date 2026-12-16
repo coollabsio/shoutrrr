@@ -9,6 +9,7 @@ use App\Models\Workspace;
 use App\Services\Auth\Socialite\ThreadsProvider;
 use App\Services\Media\ImageCompressor;
 use App\Services\Media\ImageToJpegConverter;
+use App\Support\ValueHidingDatabaseSessionHandler;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Middleware\TrustProxies;
@@ -19,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Session;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Inertia\ExceptionResponse;
@@ -61,6 +63,15 @@ class AppServiceProvider extends ServiceProvider
         $this->guardAgainstMisconfiguredStripe();
         Cashier::useCustomerModel(Workspace::class);
         Cashier::calculateTaxes();
+
+        // The database session driver, whose query faults would otherwise carry the
+        // session, and with it a secret flashed for one-time display, into the logs.
+        Session::extend('database', fn ($app) => new ValueHidingDatabaseSessionHandler(
+            $app['db']->connection(config('session.connection')),
+            (string) config('session.table'),
+            (int) config('session.lifetime'),
+            $app,
+        ));
 
         // Threads has no first-party Socialite driver (separate OAuth surface
         // from the rest of Meta — authorizes at threads.net, token/API at

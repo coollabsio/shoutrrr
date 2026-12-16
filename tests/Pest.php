@@ -654,3 +654,33 @@ function collectSentryEvents(): ArrayObject
 
     return $events;
 }
+
+/**
+ * Make the database refuse every insert or update of a table from now on, with a
+ * message that quotes the row, as Postgres does for a broken constraint.
+ */
+function refuseWebhookWrites(string $table, string $operation, string $quoted): void
+{
+    if (DB::getDriverName() === 'pgsql') {
+        DB::unprepared("alter table {$table} add constraint forced_fault check (false) not valid");
+
+        return;
+    }
+
+    DB::unprepared("create trigger forced_fault before {$operation} on {$table} begin select raise(abort, 'Failing row contains ({$quoted}).'); end");
+}
+
+/** Everything a log, Sentry or the failed_jobs table could take from an exception. */
+function renderWebhookFault(Throwable $fault): string
+{
+    $text = (string) $fault;
+
+    for ($e = $fault; $e !== null; $e = $e->getPrevious()) {
+        $text .= "\n".$e->getMessage().json_encode([
+            $e instanceof PDOException ? $e->errorInfo : null,
+            $e instanceof QueryException ? [$e->getSql(), $e->getRawSql(), $e->getBindings()] : null,
+        ], JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    }
+
+    return $text;
+}
