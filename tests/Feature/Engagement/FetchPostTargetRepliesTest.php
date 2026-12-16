@@ -330,3 +330,29 @@ test('a bluesky reply import that fails part way leaves the next poll able to fe
         'at://did:fan/app.bsky.feed.post/older',
     ]);
 });
+
+test('a reply whose name, avatar, text or date do not fit their columns is stored made to fit', function () {
+    $this->freezeSecond();
+    $target = targetWithPost();
+
+    fakeFetch([new FetchedReply(
+        remoteReplyId: 'at://r1',
+        remoteCid: 'c1',
+        parentRemoteId: 'at://root',
+        authorHandle: str_repeat('h', 300),
+        authorName: 'Z'.str_repeat("\u{0301}", 300),
+        authorAvatarUrl: 'https://cdn.example/'.str_repeat('a', 300),
+        text: str_repeat('é', 40_000),
+        remoteCreatedAt: CarbonImmutable::parse('2099-01-01T00:00:00Z'),
+    )]);
+
+    (new FetchPostTargetReplies($target))->handle(app(EngagementConnectorRegistry::class), app(TokenManager::class), app(ReplyPersister::class), app(InstanceSettings::class), app(WorkspaceSubscriptionGate::class));
+
+    $reply = PostTargetReply::withoutGlobalScopes()->sole();
+    expect(mb_strlen($reply->author_handle))->toBe(255);
+    expect(mb_strlen((string) $reply->author_name))->toBe(255);
+    expect($reply->author_avatar_url)->toBeNull();
+    expect(strlen($reply->text))->toBeLessThanOrEqual(65_535);
+    expect(mb_check_encoding($reply->text, 'UTF-8'))->toBeTrue();
+    expect($reply->remote_created_at->toIso8601String())->toBe(now()->toIso8601String());
+});

@@ -12,6 +12,7 @@ use App\Services\Atproto\DPoP;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 beforeEach(fn () => config()->set('messages.enabled', true));
 
@@ -146,6 +147,8 @@ test('a dm import that fails part way leaves the next poll able to fetch what it
 
     expect(fn () => FetchAccountMessages::dispatchSync($account))->toThrow(RuntimeException::class, 'insert 2 failed');
     expect(DirectMessage::withoutGlobalScopes()->pluck('remote_message_id')->all())->toBe(['newer']);
+    // Left unstamped, so the account stays due and the next tick tries again.
+    expect(Conversation::withoutGlobalScopes()->whereNotNull('last_synced_at')->count())->toBe(0);
 
     $this->travel(31)->minutes();
     FetchAccountMessages::dispatchSync($account);
@@ -178,4 +181,26 @@ test('a dm sent while a poll is under way is fetched by the next poll', function
     FetchAccountMessages::dispatchSync($account);
 
     expect(DirectMessage::withoutGlobalScopes()->pluck('remote_message_id')->sort()->values()->all())->toBe(['before', 'during']);
+});
+
+test('a dm that can never be stored is skipped and the rest of the inbox still arrives', function () {
+    $this->freezeSecond();
+    Log::spy();
+    $account = dmPolledXAccount();
+
+    serveXDmEvents(new ArrayObject([
+        ['id' => 'unstorable', 'conversation' => '999-123', 'at' => CarbonImmutable::now()->subMinutes(10)],
+        ['id' => 'after-it', 'conversation' => '999-123', 'at' => CarbonImmutable::now()->subMinutes(7)],
+        ['id' => 'elsewhere', 'conversation' => '123-888', 'at' => CarbonImmutable::now()->subMinutes(5)],
+    ]));
+    failInsertsWithDataError(DirectMessage::class, 'remote_message_id', 'unstorable');
+
+    FetchAccountMessages::dispatchSync($account);
+
+    expect(DirectMessage::withoutGlobalScopes()->pluck('remote_message_id')->sort()->values()->all())->toBe(['after-it', 'elsewhere']);
+    expect(Conversation::withoutGlobalScopes()->whereNull('last_synced_at')->count())->toBe(0);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => $message === 'messages.fetch.skipped'
+        && $context['remote_message_id'] === 'unstorable'
+        && $context['sqlstate'] === '22001'
+        && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR), 'text of'));
 });

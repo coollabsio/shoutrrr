@@ -17,6 +17,7 @@ use App\Services\Publishing\TokenManager;
 use App\Support\InstanceSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Log;
 
 function runAccountFetch(ConnectedAccount $account): void
 {
@@ -153,6 +154,8 @@ test('a reply import that fails part way leaves the next poll able to fetch what
 
     expect(fn () => runAccountFetch($account))->toThrow(RuntimeException::class, 'insert 2 failed');
     expect(PostTargetReply::withoutGlobalScopes()->count())->toBe(1);
+    // Left unstamped, so the post stays due and the next tick tries again.
+    expect($target->fresh()->reply_fetched_at)->toBeNull();
 
     $this->travel(3)->days();
     runAccountFetch($account);
@@ -185,4 +188,29 @@ test('a reply posted while a poll of an empty post is under way is fetched by th
     runAccountFetch($account);
 
     expect(PostTargetReply::withoutGlobalScopes()->where('post_target_id', $target->id)->pluck('remote_reply_id')->all())->toBe(['901']);
+});
+
+test('a reply that can never be stored is skipped and the rest of the account still arrives', function () {
+    $this->freezeSecond();
+    Log::spy();
+    $account = xBatchAccountWithToken();
+    $first = xTargetFor($account, '500');
+    $second = xTargetFor($account, '501');
+
+    serveXReplySearch(new ArrayObject([
+        ['id' => '901', 'conversation' => '500', 'at' => CarbonImmutable::now()->subMinutes(10)],
+        ['id' => '902', 'conversation' => '500', 'at' => CarbonImmutable::now()->subMinutes(5)],
+        ['id' => '903', 'conversation' => '501', 'at' => CarbonImmutable::now()->subMinutes(3)],
+    ]));
+    failInsertsWithDataError(PostTargetReply::class, 'remote_reply_id', '901');
+
+    runAccountFetch($account);
+
+    expect(PostTargetReply::withoutGlobalScopes()->pluck('remote_reply_id')->sort()->values()->all())->toBe(['902', '903']);
+    expect($first->fresh()->reply_fetched_at)->not->toBeNull();
+    expect($second->fresh()->reply_fetched_at)->not->toBeNull();
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => $message === 'engagement.fetch.skipped'
+        && $context['remote_reply_id'] === '901'
+        && $context['sqlstate'] === '22001'
+        && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR), 'text of'));
 });

@@ -23,6 +23,7 @@ use App\Services\Publishing\PublishConnectorRegistry;
 use App\Support\DnsResolver;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Pipeline\Pipeline;
 use Illuminate\Support\Facades\Artisan;
@@ -226,6 +227,25 @@ function failNthInsert(string $model, int $nth): void
     $model::creating(function () use (&$inserts, $nth): void {
         if (++$inserts === $nth) {
             throw new RuntimeException("insert {$nth} failed");
+        }
+    });
+}
+
+/**
+ * Make every insert of $model whose $column holds $value fail, on every run, the way
+ * Postgres and MySQL refuse a value that does not fit its column (SQLSTATE 22001).
+ * SQLite enforces no column lengths, so the suite cannot provoke it for real.
+ *
+ * @param  class-string<Model>  $model
+ */
+function failInsertsWithDataError(string $model, string $column, string $value): void
+{
+    $model::creating(function (Model $row) use ($column, $value): void {
+        if ($row->getAttribute($column) === $value) {
+            $driverError = new PDOException('SQLSTATE[22001]: String data, right truncated');
+            $driverError->errorInfo = ['22001', 1406, 'Data too long'];
+
+            throw new QueryException('testing', 'insert', [], $driverError);
         }
     });
 }

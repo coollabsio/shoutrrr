@@ -156,3 +156,27 @@ test('an undated message never becomes the latest one', function () {
         // SQLite and MySQL sort nulls last here anyway; Postgres needs to be told.
         ->and($orders)->toBe(['remote_created_at is null, "remote_created_at" desc']);
 });
+
+test('a conversation and message whose fields do not fit their columns are stored made to fit', function () {
+    $this->freezeSecond();
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Bluesky]);
+
+    app(MessagePersister::class)->persist($account, [new FetchedConversation(
+        remoteConversationId: 'convo-1',
+        counterpartHandle: '@'.str_repeat('h', 300),
+        counterpartName: 'Z'.str_repeat("\u{0301}", 300),
+        counterpartAvatarUrl: 'https://cdn.example/'.str_repeat('a', 300),
+        counterpartRemoteId: 'did:alice',
+        messagingWindowExpiresAt: null,
+        messages: [new FetchedMessage('m1', MessageDirection::Inbound, 'did:alice', str_repeat('é', 40_000), [], CarbonImmutable::parse('2099-01-01T00:00:00Z'))],
+    )]);
+
+    $conversation = Conversation::withoutGlobalScopes()->sole();
+    expect(mb_strlen((string) $conversation->counterpart_handle))->toBe(255);
+    expect(mb_strlen((string) $conversation->counterpart_name))->toBe(255);
+    expect($conversation->counterpart_avatar_url)->toBeNull();
+
+    $message = DirectMessage::withoutGlobalScopes()->sole();
+    expect(strlen((string) $message->text))->toBeLessThanOrEqual(65_535);
+    expect($message->remote_created_at->toIso8601String())->toBe(now()->toIso8601String());
+});

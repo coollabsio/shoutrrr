@@ -9,12 +9,16 @@ use App\Dto\Engagement\ReplyFetchResult;
 use App\Events\CommentReceived;
 use App\Jobs\FetchAccountReplies;
 use App\Jobs\FetchPostTargetReplies;
+use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
 use App\Notifications\NewRepliesNotification;
+use App\Support\StorableValue;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -35,6 +39,9 @@ class ReplyPersister
      * missed, and the next poll fetches that again. Already stored ones match by
      * remote id.
      *
+     * A reply the database refuses (a data error, which every run would repeat) is
+     * skipped and logged instead, so it cannot hold back the replies after it.
+     *
      * @param  CarbonInterface|null  $fetchedAt  when the platform was asked; a reply posted after it is not in $result
      * @return list<PostTargetReply> the freshly-inserted inbound replies
      */
@@ -46,29 +53,16 @@ class ReplyPersister
             return [];
         }
 
+        $fetchedAt ??= Date::now();
         $inserted = [];
         $oldestFirst = $result->replies;
         usort($oldestFirst, fn (FetchedReply $a, FetchedReply $b): int => $a->remoteCreatedAt <=> $b->remoteCreatedAt);
 
         try {
             foreach ($oldestFirst as $fetched) {
-                $reply = PostTargetReply::withoutGlobalScopes()->updateOrCreate(
-                    ['post_target_id' => $target->id, 'remote_reply_id' => $fetched->remoteReplyId],
-                    [
-                        'workspace_id' => $post->workspace_id,
-                        'platform' => $target->platform,
-                        'remote_cid' => $fetched->remoteCid,
-                        'parent_remote_id' => $fetched->parentRemoteId,
-                        'author_handle' => $fetched->authorHandle,
-                        'author_name' => $fetched->authorName,
-                        'author_avatar_url' => $fetched->authorAvatarUrl,
-                        'text' => $fetched->text,
-                        'remote_created_at' => $fetched->remoteCreatedAt,
-                        'fetched_at' => Date::now(),
-                    ],
-                );
+                $reply = $this->store($target, $post, $fetched, $fetchedAt);
 
-                if ($reply->wasRecentlyCreated) {
+                if ($reply?->wasRecentlyCreated) {
                     $inserted[] = $reply;
                 }
             }
@@ -78,7 +72,7 @@ class ReplyPersister
             // empty-streak update into one write: grow the streak when a poll comes back
             // dry (cadence backs off), reset it to the fast cadence on any fresh reply.
             $target->forceFill([
-                'reply_fetched_at' => $fetchedAt ?? Date::now(),
+                'reply_fetched_at' => $fetchedAt,
                 'reply_fetch_empty_streak' => $inserted === [] ? $target->reply_fetch_empty_streak + 1 : 0,
             ])->save();
 
@@ -96,6 +90,45 @@ class ReplyPersister
         $this->notify($target, $inserted);
 
         return $inserted;
+    }
+
+    /**
+     * @return PostTargetReply|null null when the database refused the reply's data
+     */
+    private function store(PostTarget $target, Post $post, FetchedReply $fetched, CarbonInterface $fetchedAt): ?PostTargetReply
+    {
+        try {
+            return PostTargetReply::withoutGlobalScopes()->updateOrCreate(
+                ['post_target_id' => $target->id, 'remote_reply_id' => $fetched->remoteReplyId],
+                [
+                    'workspace_id' => $post->workspace_id,
+                    'platform' => $target->platform,
+                    'remote_cid' => $fetched->remoteCid,
+                    'parent_remote_id' => $fetched->parentRemoteId,
+                    'author_handle' => StorableValue::string($fetched->authorHandle),
+                    'author_name' => StorableValue::string($fetched->authorName),
+                    'author_avatar_url' => StorableValue::url($fetched->authorAvatarUrl),
+                    'text' => StorableValue::text($fetched->text),
+                    'remote_created_at' => StorableValue::timestamp($fetched->remoteCreatedAt, $fetchedAt),
+                    'fetched_at' => Date::now(),
+                ],
+            );
+        } catch (QueryException $e) {
+            if (! StorableValue::isRefusedData($e)) {
+                throw $e;
+            }
+
+            // Not report(): the exception's message quotes the row, comment text included.
+            Log::warning('engagement.fetch.skipped', [
+                'platform' => $target->platform->value,
+                'post_target_id' => $target->id,
+                'remote_reply_id' => $fetched->remoteReplyId,
+                'sqlstate' => StorableValue::sqlState($e),
+                'driver_code' => $e->errorInfo[1] ?? null,
+            ]);
+
+            return null;
+        }
     }
 
     private function recalculateConversations(PostTarget $target): void
