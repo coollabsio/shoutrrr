@@ -5,6 +5,8 @@ use App\Enums\PostStatus;
 use App\Models\ConnectedAccount;
 use App\Models\Post;
 use App\Models\PostTarget;
+use App\Services\Posts\PostReadiness;
+use App\Services\Posts\PublishPrecheck;
 use Illuminate\Support\Facades\Queue;
 
 test('rest schedule refuses a post with no targets', function (): void {
@@ -114,6 +116,30 @@ test('publishing an already published post returns 409 and dispatches nothing', 
 
     Queue::assertNothingPushed();
 })->with(['publishing', 'published']);
+
+test('rest publish refuses when another call publishes or deletes the post first', function (PostStatus $meanwhile, string $message): void {
+    Queue::fake();
+    [$user, $workspace, $token] = issuedKey();
+    $post = Post::factory()->for($workspace)->create(['author_id' => $user->id]);
+    addPublishableTarget($post);
+
+    // The other call lands after this one read the post as a draft.
+    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class)])->makePartial();
+    $readiness->shouldReceive('ensurePublishable')->andReturnUsing(function () use ($post, $meanwhile): void {
+        Post::query()->whereKey($post->id)->toBase()->update(['status' => $meanwhile->value]);
+    });
+    app()->instance(PostReadiness::class, $readiness);
+
+    $this->withToken($token)->postJson("/api/v1/posts/{$post->id}/publish")
+        ->assertStatus(409)
+        ->assertJsonPath('message', $message);
+
+    expect($post->fresh()->status)->toBe($meanwhile);
+    Queue::assertNothingPushed();
+})->with([
+    'publishing' => [PostStatus::Publishing, 'This post is already publishing or published.'],
+    'deleted' => [PostStatus::Deleted, 'This post was deleted.'],
+]);
 
 test('a publishable post still schedules and queues', function (): void {
     [$user, $workspace, $token] = issuedKey();

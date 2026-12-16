@@ -30,6 +30,16 @@ enum PostStatus: string
     }
 
     /**
+     * Whether a publish may start from this status. Sending a post that is
+     * publishing or published again would post twice, and a deleted one must
+     * stay gone.
+     */
+    public function canStartPublishing(): bool
+    {
+        return ! in_array($this, [self::Publishing, self::Published, self::Deleted], true);
+    }
+
+    /**
      * Only drafts (and scheduled posts, in M3) may be edited in the composer.
      */
     public function isEditable(): bool

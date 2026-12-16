@@ -12,6 +12,8 @@ use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Posts\PostReadiness;
+use App\Services\Posts\PublishPrecheck;
 use Illuminate\Support\Facades\Queue;
 
 /**
@@ -97,3 +99,26 @@ test('publish_post_now refuses an already published post', function (): void {
 
     Queue::assertNotPushed(PublishPostTarget::class);
 });
+
+test('publish_post_now refuses when another call publishes or deletes the post first', function (PostStatus $meanwhile, string $message): void {
+    Queue::fake();
+    [$user, $workspace] = mcpActor();
+    $post = Post::factory()->for($workspace)->create();
+    addPublishableTarget($post);
+
+    // The other call lands after this one read the post as a draft.
+    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class)])->makePartial();
+    $readiness->shouldReceive('ensurePublishable')->andReturnUsing(function () use ($post, $meanwhile): void {
+        Post::query()->whereKey($post->id)->toBase()->update(['status' => $meanwhile->value]);
+    });
+    app()->instance(PostReadiness::class, $readiness);
+
+    ShoutrrrServer::actingAs($user)->tool(PublishPostTool::class, ['post_id' => $post->id, 'confirm' => true])
+        ->assertHasErrors([$message]);
+
+    expect($post->fresh()->status)->toBe($meanwhile);
+    Queue::assertNotPushed(PublishPostTarget::class);
+})->with([
+    'publishing' => [PostStatus::Publishing, 'This post is already publishing or published.'],
+    'deleted' => [PostStatus::Deleted, 'This post was deleted.'],
+]);

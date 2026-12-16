@@ -380,8 +380,12 @@ test('a first publish that cannot be queued fails the post with a reason instead
     Webhook::factory()->for($workspace)->create();
     $post = publishingPost($workspace, [PostTargetStatus::Pending, PostTargetStatus::Pending], ['author_id' => $user->id, 'status' => PostStatus::Draft]);
     failNextPublishPush();
+    config(['app.debug' => false]);
 
-    $this->postJson("/posts/{$post->id}/publish")->assertServerError();
+    // What the composer shows in its error toast.
+    $this->postJson("/posts/{$post->id}/publish")
+        ->assertStatus(500)
+        ->assertExactJson(['message' => 'Server Error']);
 
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'queue is down');
     expect($post->targets()->get()->map(fn (PostTarget $target): array => [$target->status, $target->error_kind, $target->error_message])->all())

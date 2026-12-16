@@ -159,6 +159,31 @@ class Post extends Model
     }
 
     /**
+     * Flip the post to `publishing` only while its stored status still allows a
+     * publish to start, so of two clicks, tabs or API calls only one sends it.
+     * Returns whether this call did.
+     */
+    public function claimForPublishing(): bool
+    {
+        $refused = array_values(array_map(
+            fn (PostStatus $status): string => $status->value,
+            array_filter(PostStatus::cases(), fn (PostStatus $status): bool => ! $status->canStartPublishing()),
+        ));
+
+        $claimed = static::withoutGlobalScopes()
+            ->whereKey($this->getKey())
+            ->whereNotIn('status', $refused)
+            ->update(['status' => PostStatus::Publishing->value]) === 1;
+
+        if ($claimed) {
+            $this->status = PostStatus::Publishing;
+            $this->syncOriginalAttribute('status');
+        }
+
+        return $claimed;
+    }
+
+    /**
      * Take this row's lock for the rest of the open transaction. It is a write,
      * because SQLite ignores lockForUpdate(). Make it the transaction's first
      * statement: on SQLite a read before a write can end in "database is locked".

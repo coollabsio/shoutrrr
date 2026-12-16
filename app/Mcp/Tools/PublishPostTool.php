@@ -68,7 +68,11 @@ class PublishPostTool extends WorkspaceTool
                 return $refusal;
             }
 
-            $post->forceFill(['status' => PostStatus::Publishing->value])->save();
+            if (! $post->claimForPublishing()) {
+                // Another call published or deleted it since it was read above.
+                return $this->refuseDeleted($post->fresh() ?? $post) ?? Response::error('This post is already publishing or published.');
+            }
+
             $dispatcher->dispatchForPost($post);
 
             return [

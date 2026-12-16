@@ -120,17 +120,18 @@ class PostActionsController extends Controller
         }
 
         if (in_array($model->status, [PostStatus::Publishing, PostStatus::Published], true)) {
-            return response()->json([
-                'message' => 'This post is already publishing or published.',
-                'post' => PostView::withReadiness($model->fresh(['targets.account', 'media']) ?? $model),
-            ], 409);
+            return $this->refuseAlreadySent($model);
         }
 
         if ($refusal = $this->refuseUnpublishable($model, $readiness, $subscriptions)) {
             return $refusal;
         }
 
-        $model->forceFill(['status' => PostStatus::Publishing->value])->save();
+        if (! $model->claimForPublishing()) {
+            // Another call published or deleted it since it was read above.
+            return $this->refuseDeleted($model->fresh() ?? $model) ?? $this->refuseAlreadySent($model);
+        }
+
         $dispatcher->dispatchForPost($model);
 
         return response()->json([
@@ -171,6 +172,17 @@ class PostActionsController extends Controller
             'status' => 'queued',
             'post' => PostView::withReadiness($model->fresh(['targets.account', 'media'])),
         ], 202);
+    }
+
+    /**
+     * The 409 response for a post that is already publishing or published.
+     */
+    private function refuseAlreadySent(Post $post): JsonResponse
+    {
+        return response()->json([
+            'message' => 'This post is already publishing or published.',
+            'post' => PostView::withReadiness($post->fresh(['targets.account', 'media']) ?? $post),
+        ], 409);
     }
 
     /**
