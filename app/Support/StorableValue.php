@@ -53,19 +53,25 @@ final class StorableValue
     }
 
     /**
-     * A platform date in UTC, the zone the timestamp columns are written in. One no
-     * timestamp column can hold, such as a device-set 2099, is replaced with $instead.
+     * A platform date in UTC, the zone the timestamp columns are written in. One
+     * later than $fetchedAt (a device clock running ahead, a device-set 2099) or one
+     * no timestamp column can hold becomes $fetchedAt, so it neither sits at the top
+     * of an inbox forever nor fails the row. Meant for a new row: a stored row keeps
+     * the date it got then.
      */
-    public static function timestamp(?CarbonInterface $value, CarbonInterface $instead): ?CarbonImmutable
+    public static function timestamp(?CarbonInterface $value, CarbonInterface $fetchedAt): ?CarbonImmutable
     {
         if ($value === null) {
             return null;
         }
 
         $utc = $value->toImmutable()->utc();
+        $fetchedAtUtc = $fetchedAt->toImmutable()->utc();
 
-        return $utc->lt(CarbonImmutable::parse(self::EARLIEST_TIMESTAMP, 'UTC')) || $utc->gt(CarbonImmutable::parse(self::LATEST_TIMESTAMP, 'UTC'))
-            ? $instead->toImmutable()->utc()
+        return $utc->gt($fetchedAtUtc)
+            || $utc->lt(CarbonImmutable::parse(self::EARLIEST_TIMESTAMP, 'UTC'))
+            || $utc->gt(CarbonImmutable::parse(self::LATEST_TIMESTAMP, 'UTC'))
+            ? $fetchedAtUtc
             : $utc;
     }
 

@@ -11,6 +11,7 @@ use App\Services\Messaging\MessagePersister;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 function fetchedConvo(array $overrides = []): FetchedConversation
 {
@@ -180,3 +181,62 @@ test('a conversation and message whose fields do not fit their columns are store
     expect(strlen((string) $message->text))->toBeLessThanOrEqual(65_535);
     expect($message->remote_created_at->toIso8601String())->toBe(now()->toIso8601String());
 });
+
+test('a message dated in the future is stored at the fetch time and keeps that date on later polls', function () {
+    $this->freezeSecond();
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Bluesky]);
+    $persister = app(MessagePersister::class);
+    $firstFetch = CarbonImmutable::now();
+    $convo = fn (): FetchedConversation => fetchedConvo(['messages' => [
+        new FetchedMessage('m1', MessageDirection::Inbound, 'did:alice', 'hi', [], CarbonImmutable::parse('2030-01-01T00:00:00Z')),
+    ]]);
+
+    $persister->persist($account, [$convo()], $firstFetch);
+    expect(DirectMessage::withoutGlobalScopes()->sole()->remote_created_at->toIso8601String())->toBe($firstFetch->toIso8601String());
+
+    $persister->persist($account, [$convo()], $firstFetch->addHour());
+
+    expect(DirectMessage::withoutGlobalScopes()->sole()->remote_created_at->toIso8601String())->toBe($firstFetch->toIso8601String());
+});
+
+test('a conversation the database refuses is skipped with its messages, and the others are stored and stamped', function () {
+    Log::spy();
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Bluesky]);
+    failInsertsWithDataError(Conversation::class, 'remote_conversation_id', 'refused');
+
+    app(MessagePersister::class)->persist($account, [
+        fetchedConvo(['id' => 'refused']),
+        fetchedConvo(['id' => 'fine', 'messages' => [new FetchedMessage('m2', MessageDirection::Inbound, 'did:alice', 'hey', [], now()->toImmutable())]]),
+    ]);
+
+    expect(Conversation::withoutGlobalScopes()->pluck('remote_conversation_id')->all())->toBe(['fine'])
+        ->and(Conversation::withoutGlobalScopes()->sole()->last_synced_at)->not->toBeNull()
+        ->and(DirectMessage::withoutGlobalScopes()->pluck('remote_message_id')->all())->toBe(['m2']);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => $message === 'messages.fetch.skipped'
+        && $context['remote_conversation_id'] === 'refused');
+});
+
+test('a conversation refused by the real column limit is skipped with its messages', function () {
+    Log::spy();
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Bluesky]);
+    $tooLong = new FetchedConversation(
+        remoteConversationId: 'refused',
+        counterpartHandle: '@alice',
+        counterpartName: 'Alice',
+        counterpartAvatarUrl: null,
+        counterpartRemoteId: 'did:'.str_repeat('a', 300),
+        messagingWindowExpiresAt: null,
+        messages: [new FetchedMessage('m1', MessageDirection::Inbound, 'did:alice', 'hi', [], now()->toImmutable())],
+    );
+
+    app(MessagePersister::class)->persist($account, [
+        $tooLong,
+        fetchedConvo(['id' => 'fine', 'messages' => [new FetchedMessage('m2', MessageDirection::Inbound, 'did:alice', 'hey', [], now()->toImmutable())]]),
+    ]);
+
+    expect(Conversation::withoutGlobalScopes()->pluck('remote_conversation_id')->all())->toBe(['fine'])
+        ->and(DirectMessage::withoutGlobalScopes()->pluck('remote_message_id')->all())->toBe(['m2']);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => $message === 'messages.fetch.skipped'
+        && $context['remote_conversation_id'] === 'refused'
+        && $context['sqlstate'] === '22001');
+})->skip(fn (): bool => DB::getDriverName() === 'sqlite', 'SQLite enforces no column length and raises no SQLSTATE class 22 at all.');

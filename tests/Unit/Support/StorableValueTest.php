@@ -33,6 +33,7 @@ test('a date no timestamp column can hold is replaced, others are kept', functio
     expect(StorableValue::timestamp(CarbonImmutable::parse('1960-01-01'), $instead))->toEqual($instead);
     expect(StorableValue::timestamp(CarbonImmutable::parse('2026-06-01 10:00:00'), $instead))->toEqual(CarbonImmutable::parse('2026-06-01 10:00:00'));
     expect(StorableValue::timestamp(null, $instead))->toBeNull();
+    expect(StorableValue::timestamp(CarbonImmutable::parse('2026-12-16 12:05:00'), $instead))->toEqual($instead);
 });
 
 test('text is cut at a character boundary within 64 KiB', function () {

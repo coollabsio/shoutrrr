@@ -58,9 +58,16 @@ class ReplyPersister
         $oldestFirst = $result->replies;
         usort($oldestFirst, fn (FetchedReply $a, FetchedReply $b): int => $a->remoteCreatedAt <=> $b->remoteCreatedAt);
 
+        // One read of what is stored, so a platform that returns the whole thread on
+        // every poll costs no query per reply it already has.
+        $stored = PostTargetReply::withoutGlobalScopes()
+            ->where('post_target_id', $target->id)
+            ->get()
+            ->keyBy('remote_reply_id');
+
         try {
             foreach ($oldestFirst as $fetched) {
-                $reply = $this->store($target, $post, $fetched, $fetchedAt);
+                $reply = $this->store($target, $post, $fetched, $stored->get($fetched->remoteReplyId), $fetchedAt);
 
                 if ($reply?->wasRecentlyCreated) {
                     $inserted[] = $reply;
@@ -93,26 +100,43 @@ class ReplyPersister
     }
 
     /**
+     * Inserts a new reply, or writes a stored one only when the platform changed it
+     * (an edited text, say). A stored reply keeps its date: a replaced one would
+     * otherwise move to each new fetch time. Each write runs in a savepoint when a
+     * transaction is open, so a refused row does not abort it on Postgres.
+     *
      * @return PostTargetReply|null null when the database refused the reply's data
      */
-    private function store(PostTarget $target, Post $post, FetchedReply $fetched, CarbonInterface $fetchedAt): ?PostTargetReply
+    private function store(PostTarget $target, Post $post, FetchedReply $fetched, ?PostTargetReply $stored, CarbonInterface $fetchedAt): ?PostTargetReply
     {
+        $values = [
+            'workspace_id' => $post->workspace_id,
+            'platform' => $target->platform,
+            'remote_cid' => $fetched->remoteCid,
+            'parent_remote_id' => $fetched->parentRemoteId,
+            'author_handle' => StorableValue::string($fetched->authorHandle),
+            'author_name' => StorableValue::string($fetched->authorName),
+            'author_avatar_url' => StorableValue::url($fetched->authorAvatarUrl),
+            'text' => StorableValue::text($fetched->text),
+        ];
+
         try {
-            return PostTargetReply::withoutGlobalScopes()->updateOrCreate(
-                ['post_target_id' => $target->id, 'remote_reply_id' => $fetched->remoteReplyId],
-                [
-                    'workspace_id' => $post->workspace_id,
-                    'platform' => $target->platform,
-                    'remote_cid' => $fetched->remoteCid,
-                    'parent_remote_id' => $fetched->parentRemoteId,
-                    'author_handle' => StorableValue::string($fetched->authorHandle),
-                    'author_name' => StorableValue::string($fetched->authorName),
-                    'author_avatar_url' => StorableValue::url($fetched->authorAvatarUrl),
-                    'text' => StorableValue::text($fetched->text),
-                    'remote_created_at' => StorableValue::timestamp($fetched->remoteCreatedAt, $fetchedAt),
-                    'fetched_at' => Date::now(),
-                ],
-            );
+            return PostTargetReply::withoutGlobalScopes()->withSavepointIfNeeded(function () use ($target, $fetched, $stored, $fetchedAt, $values): PostTargetReply {
+                $reply = $stored ?? PostTargetReply::withoutGlobalScopes()->createOrFirst(
+                    ['post_target_id' => $target->id, 'remote_reply_id' => $fetched->remoteReplyId],
+                    [
+                        ...$values,
+                        'remote_created_at' => StorableValue::timestamp($fetched->remoteCreatedAt, $fetchedAt),
+                        'fetched_at' => Date::now(),
+                    ],
+                );
+
+                if (! $reply->wasRecentlyCreated && $reply->fill($values)->isDirty()) {
+                    $reply->forceFill(['fetched_at' => Date::now()])->save();
+                }
+
+                return $reply;
+            });
         } catch (QueryException $e) {
             if (! StorableValue::isRefusedData($e)) {
                 throw $e;

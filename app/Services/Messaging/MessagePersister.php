@@ -99,7 +99,7 @@ class MessagePersister
             // null. Don't let that wipe out the counterpart identity we already
             // stored from an earlier inbound message — only overwrite when the
             // freshly fetched value is non-null.
-            return Conversation::withoutGlobalScopes()->updateOrCreate(
+            return Conversation::withoutGlobalScopes()->withSavepointIfNeeded(fn (): Conversation => Conversation::withoutGlobalScopes()->updateOrCreate(
                 [
                     'connected_account_id' => $account->id,
                     'remote_conversation_id' => $fetched->remoteConversationId,
@@ -113,7 +113,7 @@ class MessagePersister
                     'counterpart_remote_id' => $fetched->counterpartRemoteId ?? $existing?->counterpart_remote_id,
                     'messaging_window_expires_at' => $fetched->messagingWindowExpiresAt,
                 ]
-            );
+            ));
         } catch (QueryException $e) {
             $this->skipped($e, $account, ['remote_conversation_id' => $fetched->remoteConversationId]);
 
@@ -122,31 +122,44 @@ class MessagePersister
     }
 
     /**
+     * A stored message keeps its date: a replaced one would otherwise move to each
+     * new fetch time and count as unread again. Each write runs in a savepoint when
+     * a transaction is open, so a refused row does not abort it on Postgres.
+     *
      * @return DirectMessage|null null when the database refused the message's data
      */
     private function storeMessage(ConnectedAccount $account, Conversation $conversation, FetchedMessage $message, CarbonInterface $fetchedAt): ?DirectMessage
     {
+        $values = [
+            'workspace_id' => $account->workspace_id,
+            'direction' => $message->direction,
+            'author_remote_id' => $message->authorRemoteId,
+            'text' => StorableValue::text($message->text),
+            'is_ours' => $message->direction === MessageDirection::Outbound,
+            // Only overwrite attachments when the fetch actually parsed
+            // some. No connector does yet, so writing the empty list
+            // unconditionally would wipe the attachments we recorded for
+            // a message we sent ourselves — the next sync returns that
+            // same remote id and matches this lookup.
+            ...($message->attachments === [] ? [] : ['attachments' => $message->attachments]),
+        ];
+
         try {
-            return DirectMessage::withoutGlobalScopes()->updateOrCreate(
-                [
-                    'conversation_id' => $conversation->id,
-                    'remote_message_id' => $message->remoteMessageId,
-                ],
-                [
-                    'workspace_id' => $account->workspace_id,
-                    'direction' => $message->direction,
-                    'author_remote_id' => $message->authorRemoteId,
-                    'text' => StorableValue::text($message->text),
-                    'remote_created_at' => StorableValue::timestamp($message->remoteCreatedAt, $fetchedAt),
-                    'is_ours' => $message->direction === MessageDirection::Outbound,
-                    // Only overwrite attachments when the fetch actually parsed
-                    // some. No connector does yet, so writing the empty list
-                    // unconditionally would wipe the attachments we recorded for
-                    // a message we sent ourselves — the next sync returns that
-                    // same remote id and matches this updateOrCreate.
-                    ...($message->attachments === [] ? [] : ['attachments' => $message->attachments]),
-                ]
-            );
+            return DirectMessage::withoutGlobalScopes()->withSavepointIfNeeded(function () use ($conversation, $message, $fetchedAt, $values): DirectMessage {
+                $row = DirectMessage::withoutGlobalScopes()->firstOrCreate(
+                    [
+                        'conversation_id' => $conversation->id,
+                        'remote_message_id' => $message->remoteMessageId,
+                    ],
+                    [...$values, 'remote_created_at' => StorableValue::timestamp($message->remoteCreatedAt, $fetchedAt)],
+                );
+
+                if (! $row->wasRecentlyCreated) {
+                    $row->fill($values)->save();
+                }
+
+                return $row;
+            });
         } catch (QueryException $e) {
             $this->skipped($e, $account, ['conversation_id' => $conversation->id, 'remote_message_id' => $message->remoteMessageId]);
 

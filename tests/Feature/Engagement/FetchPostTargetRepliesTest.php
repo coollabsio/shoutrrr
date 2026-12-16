@@ -20,6 +20,8 @@ use App\Services\Engagement\ReplyPersister;
 use App\Services\Publishing\TokenManager;
 use App\Support\InstanceSettings;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -400,3 +402,86 @@ test('a bluesky reply dated before one already stored still arrives, and old one
     Event::assertDispatched(CommentReceived::class, fn (CommentReceived $event): bool => $event->comment->remote_reply_id === 'at://did:fan/app.bsky.feed.post/slow-clock');
     Notification::assertSentTimes(NewRepliesNotification::class, 2);
 });
+
+function fetchTargetReplies(PostTarget $target): void
+{
+    (new FetchPostTargetReplies($target))->handle(app(EngagementConnectorRegistry::class), app(TokenManager::class), app(ReplyPersister::class), app(InstanceSettings::class), app(WorkspaceSubscriptionGate::class));
+}
+
+function fanReply(string $id, CarbonImmutable $at, string $text = 'nice', ?string $parent = 'at://root'): FetchedReply
+{
+    return new FetchedReply($id, 'c1', $parent, 'fan', 'Fan', null, $text, $at);
+}
+
+test('a reply dated in the future is stored at the fetch time and keeps that date on later polls', function () {
+    $this->freezeSecond();
+    $target = targetWithPost();
+    $firstFetch = CarbonImmutable::now();
+
+    // createdAt is set by the replier's device. 2030 fits every timestamp column.
+    fakeFetch([fanReply('at://r1', CarbonImmutable::parse('2030-01-01T00:00:00Z'))]);
+    fetchTargetReplies($target);
+    expect(PostTargetReply::withoutGlobalScopes()->sole()->remote_created_at->toIso8601String())->toBe($firstFetch->toIso8601String());
+
+    $this->travel(1)->hour();
+    fakeFetch([fanReply('at://r1', CarbonImmutable::parse('2030-01-01T00:00:00Z'))]);
+    fetchTargetReplies($target);
+
+    expect(PostTargetReply::withoutGlobalScopes()->sole()->remote_created_at->toIso8601String())->toBe($firstFetch->toIso8601String());
+});
+
+test('a poll that finds nothing new writes no reply, and an edited reply is the only one written', function () {
+    $this->freezeSecond();
+    $target = targetWithPost();
+    $replies = fn (string $editedText): array => [
+        fanReply('at://r1', CarbonImmutable::now()->subMinutes(3), $editedText),
+        fanReply('at://r2', CarbonImmutable::now()->subMinutes(2)),
+        fanReply('at://r3', CarbonImmutable::now()->subMinute()),
+    ];
+    fakeFetch($replies('first words'));
+    fetchTargetReplies($target);
+
+    $replyQueries = [];
+    DB::listen(function (QueryExecuted $query) use (&$replyQueries): void {
+        if (str_contains($query->sql, 'post_target_replies')) {
+            $replyQueries[] = strtok($query->sql, ' ');
+        }
+    });
+
+    $this->travel(1)->hour();
+    fakeFetch($replies('first words'));
+    fetchTargetReplies($target);
+    $unchanged = $replyQueries;
+
+    $replyQueries = [];
+    fakeFetch($replies('edited words'));
+    fetchTargetReplies($target);
+
+    expect(array_count_values($unchanged))->not->toHaveKeys(['update', 'insert'])
+        ->and(array_count_values($replyQueries)['update'] ?? 0)->toBe(1)
+        ->and(PostTargetReply::withoutGlobalScopes()->where('remote_reply_id', 'at://r1')->value('text'))->toBe('edited words');
+    // The job's since, one read of the stored replies, the threading pass: not one per reply.
+    expect(array_count_values($unchanged)['select'] ?? 0)->toBe(3);
+});
+
+test('a refused update of a stored reply is skipped and the rest still arrive', function () {
+    Log::spy();
+    $target = targetWithPost();
+
+    fakeFetch([fanReply('at://r1', CarbonImmutable::now()->subMinutes(5))]);
+    fetchTargetReplies($target);
+
+    // The platform now names a parent id longer than its column.
+    fakeFetch([
+        fanReply('at://r1', CarbonImmutable::now()->subMinutes(5), 'edited', 'at://'.str_repeat('p', 300)),
+        fanReply('at://r2', CarbonImmutable::now()->subMinute()),
+    ]);
+    fetchTargetReplies($target);
+
+    expect(PostTargetReply::withoutGlobalScopes()->pluck('remote_reply_id')->sort()->values()->all())->toBe(['at://r1', 'at://r2'])
+        ->and(PostTargetReply::withoutGlobalScopes()->where('remote_reply_id', 'at://r1')->value('text'))->toBe('nice')
+        ->and($target->fresh()->reply_fetched_at)->not->toBeNull();
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => $message === 'engagement.fetch.skipped'
+        && $context['remote_reply_id'] === 'at://r1'
+        && $context['sqlstate'] === '22001');
+})->skip(fn (): bool => DB::getDriverName() === 'sqlite', 'SQLite enforces no column length and raises no SQLSTATE class 22 at all.');
