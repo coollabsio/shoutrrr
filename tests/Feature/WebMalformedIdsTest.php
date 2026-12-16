@@ -130,3 +130,12 @@ test('a malformed id in a web filter finds nothing', function (string $path): vo
     'usage by workspace' => ['/settings/instance/usage?workspace=not-a-uuid'],
     'a delivery' => ['/settings/workspace/webhooks?webhook={webhook}&delivery=not-a-uuid'],
 ]);
+
+test('switching to a malformed workspace id is refused like a workspace of someone else', function (): void {
+    webMalformedIdsFixtures();
+    $queries = queriesBinding('not-a-uuid');
+
+    $this->post('/workspaces/switch', ['workspace_id' => 'not-a-uuid'])->assertSessionHasErrors(['workspace_id' => 'You do not have access to this workspace.']);
+
+    expect($queries->getArrayCopy())->toBe([]);
+});
