@@ -20,6 +20,13 @@ use RuntimeException;
  */
 class SafeVideoFetcher
 {
+    /**
+     * The most fetch() holds in memory. The video ceiling (1 GiB by default)
+     * is far above memory_limit, and fetch() keeps the whole body as a string,
+     * so it is capped lower; larger videos go through fetchToFile().
+     */
+    public const int IN_MEMORY_MAX_BYTES = 32 * 1024 * 1024;
+
     private readonly PublicUrlGuard $guard;
 
     private readonly BoundedContentDecoder $decoder;
@@ -31,15 +38,18 @@ class SafeVideoFetcher
     }
 
     /**
+     * Download a short clip into memory, up to the video ceiling or
+     * IN_MEMORY_MAX_BYTES, whichever is lower.
+     *
      * @return array{bytes: string, mime: string}
      *
      * @throws RuntimeException if the URL is blocked or the response is not an MP4.
      */
     public function fetch(string $url): array
     {
-        $response = $this->get($url, 20, 'Clip exceeds the maximum allowed video size.');
+        $ceiling = min($this->ceiling(), self::IN_MEMORY_MAX_BYTES);
 
-        $ceiling = $this->ceiling();
+        $response = $this->get($url, 20, 'Clip exceeds the maximum allowed video size.', $ceiling);
 
         // Check the advertised length BEFORE materialising the body. body()
         // buffers the whole response into a PHP string, so a clip larger than
@@ -79,7 +89,7 @@ class SafeVideoFetcher
     {
         $ceiling = $this->ceiling();
 
-        $response = $this->get($url, 300, 'Video exceeds the maximum allowed video size.', ['sink' => $path]);
+        $response = $this->get($url, 300, 'Video exceeds the maximum allowed video size.', $ceiling, ['sink' => $path]);
         $this->decoder->decodeFile($path, $response->header('Content-Encoding'), $ceiling, 'Video exceeds the maximum allowed video size.');
 
         if ((int) filesize($path) > $ceiling) {
@@ -107,7 +117,7 @@ class SafeVideoFetcher
      *
      * @throws RuntimeException
      */
-    private function get(string $url, int $timeout, string $tooLargeMessage, array $options = []): Response
+    private function get(string $url, int $timeout, string $tooLargeMessage, int $ceiling, array $options = []): Response
     {
         $scheme = parse_url($url, PHP_URL_SCHEME);
         if (! in_array($scheme, ['http', 'https'], true)) {
@@ -121,7 +131,6 @@ class SafeVideoFetcher
 
         $transport = $this->guard->requestOptions($url);
 
-        $ceiling = $this->ceiling();
         $tooLarge = false;
 
         try {

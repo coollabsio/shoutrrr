@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\Platform;
 use App\Support\SafeVideoFetcher;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -181,6 +182,21 @@ test('fetch stops a clip past the cap while streaming, compressed or not', funct
     'gzip, unpacked past the cap' => [true, 'Clip exceeds the maximum allowed video size.'],
     'plain, aborted at the cap' => [false, 'Clip exceeds the maximum allowed video size.'],
 ]);
+
+test('fetch keeps a clip in memory only up to its in-memory cap, whatever the video ceiling', function (): void {
+    allowLoopbackMediaHost();
+    $server = startLocalHttpServer('echo "\x00\x00\x00\x20ftypisom"; $chunk = str_repeat("\0", 1024 * 1024); for ($i = 0; $i < 40; $i++) { echo $chunk; }');
+
+    try {
+        $fetch = fn () => app(SafeVideoFetcher::class)->fetch("http://media.test:{$server['port']}/clip.mp4");
+
+        expect(config('media.max_video_bytes', Platform::maxVideoBytesCeiling()))->toBeGreaterThan(40 * 1024 * 1024)
+            ->and($fetch)->toThrow(RuntimeException::class, 'Clip exceeds the maximum allowed video size.')
+            ->and(peakMemoryDuring($fetch))->toBeLessThan(40 * 1024 * 1024);
+    } finally {
+        ($server['stop'])();
+    }
+});
 
 test('fetchToFile never writes more than the cap for a compressed clip', function (): void {
     allowLoopbackMediaHost();
