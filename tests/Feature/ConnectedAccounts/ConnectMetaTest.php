@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\AbstractProvider;
@@ -207,6 +208,22 @@ test('callback surfaces a friendly message when the graph api fails', function (
 
     expect(session('accounts.meta.connect'))->toBeNull()
         ->and(ConnectedAccount::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('a failed callback logs no session id', function () {
+    metaOwnerActingIn();
+    fakeFacebookOAuthUser();
+    config()->set('services.facebook.graph_version', 'v25.0');
+    Http::fake(['*/oauth/access_token*' => Http::response(['error' => ['message' => 'rate limited']], 429)]);
+    $logged = [];
+    Log::listen(function ($message) use (&$logged): void {
+        $logged[] = $message->message.json_encode($message->context);
+    });
+
+    test()->get(route('accounts.meta.callback', ['code' => 'fb-auth-code']))->assertRedirect(route('accounts.index'));
+
+    expect(implode("\n", $logged))->toContain('Meta OAuth callback failed.')
+        ->not->toContain(session()->getId());
 });
 
 test('store rejects instagram for a page with no linked instagram account', function () {

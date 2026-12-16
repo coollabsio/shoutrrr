@@ -132,7 +132,8 @@ class MetaConnectionController extends Controller
             Log::warning('Meta OAuth callback failed.', [
                 'exception' => $exception::class,
                 'message' => $exception->getMessage(),
-                'session_id' => $request->session()->getId(),
+                // The session id is a credential: a hash still ties parallel callbacks together.
+                'session_hash' => substr(hash('sha256', $request->session()->getId()), 0, 12),
                 'has_code' => $request->filled('code'),
             ]);
 
