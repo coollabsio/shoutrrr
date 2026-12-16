@@ -251,61 +251,95 @@ function gzipBombFile(int $inflatedBytes): string
  * PHP file, without the opening tag). The router can append to the file named
  * by getenv('ROUTER_LOG'). Call the returned `stop` closure in a `finally`.
  *
+ * A free port can be taken by another process (a parallel test) before the
+ * server binds it, so the server counts as started only once it says so, and
+ * it is tried again on a fresh port when it can't bind. $firstPort is the port
+ * of the first try.
+ *
  * @return array{port: int, log: string, stop: Closure(): void, requests: Closure(): list<array<string, string>>}
  */
-function startLocalHttpServer(string $router): array
+function startLocalHttpServer(string $router, ?int $firstPort = null): array
 {
     $routerPath = tempnam(sys_get_temp_dir(), 'router');
     $log = tempnam(sys_get_temp_dir(), 'routerlog');
+    $output = tempnam(sys_get_temp_dir(), 'routerout');
     file_put_contents($routerPath, '<?php '.$router);
 
+    for ($attempt = 1; $attempt <= 5; $attempt++) {
+        $port = $attempt === 1 && $firstPort !== null ? $firstPort : freeLocalPort();
+        file_put_contents($output, '');
+
+        $process = proc_open(
+            [PHP_BINARY, '-S', "127.0.0.1:{$port}", $routerPath],
+            [1 => ['file', '/dev/null', 'w'], 2 => ['file', $output, 'w']],
+            $pipes,
+            null,
+            [...getenv(), 'ROUTER_LOG' => $log],
+        );
+
+        if (localHttpServerStarted($process, $output, $port)) {
+            return [
+                'port' => $port,
+                'log' => $log,
+                'stop' => function () use ($process, $routerPath, $log, $output): void {
+                    proc_terminate($process);
+                    proc_close($process);
+                    @unlink($routerPath);
+                    @unlink($log);
+                    @unlink($output);
+                },
+                'requests' => fn (): array => array_map(
+                    static fn (string $line): array => array_change_key_case(json_decode($line, true), CASE_LOWER),
+                    array_values(array_filter(explode("\n", (string) file_get_contents($log)))),
+                ),
+            ];
+        }
+
+        proc_terminate($process);
+        proc_close($process);
+    }
+
+    $reason = trim((string) file_get_contents($output));
+    @unlink($routerPath);
+    @unlink($log);
+    @unlink($output);
+
+    throw new RuntimeException("The local test server did not start: {$reason}");
+}
+
+/** A local port no one listens on right now. */
+function freeLocalPort(): int
+{
     $socket = stream_socket_server('tcp://127.0.0.1:0');
     $name = (string) stream_socket_get_name($socket, false);
     fclose($socket);
-    $port = (int) substr($name, strrpos($name, ':') + 1);
 
-    $process = proc_open(
-        [PHP_BINARY, '-S', "127.0.0.1:{$port}", $routerPath],
-        [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
-        $pipes,
-        null,
-        [...getenv(), 'ROUTER_LOG' => $log],
-    );
+    return (int) substr($name, strrpos($name, ':') + 1);
+}
 
-    $started = false;
-    for ($i = 0; $i < 150 && ! $started; $i++) {
-        $probe = @fsockopen('127.0.0.1', $port);
-        if ($probe !== false) {
-            fclose($probe);
-            $started = true;
-        } else {
-            usleep(20_000);
+/**
+ * Wait until `php -S` says it listens on $port (true), exits because it can't
+ * bind it (false), or 10 seconds pass (false).
+ *
+ * @param  resource  $process
+ */
+function localHttpServerStarted(mixed $process, string $output, int $port): bool
+{
+    $deadline = microtime(true) + 10;
+
+    while (microtime(true) < $deadline) {
+        if (str_contains((string) file_get_contents($output), "(http://127.0.0.1:{$port}) started")) {
+            return true;
         }
+
+        if (! proc_get_status($process)['running']) {
+            return false;
+        }
+
+        usleep(10_000);
     }
 
-    if (! $started) {
-        proc_terminate($process);
-        proc_close($process);
-        @unlink($routerPath);
-        @unlink($log);
-
-        throw new RuntimeException("The local test server did not start on port {$port}.");
-    }
-
-    return [
-        'port' => $port,
-        'log' => $log,
-        'stop' => function () use ($process, $routerPath, $log): void {
-            proc_terminate($process);
-            proc_close($process);
-            @unlink($routerPath);
-            @unlink($log);
-        },
-        'requests' => fn (): array => array_map(
-            static fn (string $line): array => array_change_key_case(json_decode($line, true), CASE_LOWER),
-            array_values(array_filter(explode("\n", (string) file_get_contents($log)))),
-        ),
-    ];
+    return false;
 }
 
 /**
