@@ -178,7 +178,7 @@ test('fetch stops a clip past the cap while streaming, compressed or not', funct
         @unlink($file);
     }
 })->with([
-    'gzip, kept compressed so not an mp4' => [true, 'not a valid MP4'],
+    'gzip, unpacked past the cap' => [true, 'Clip exceeds the maximum allowed video size.'],
     'plain, aborted at the cap' => [false, 'Clip exceeds the maximum allowed video size.'],
 ]);
 
@@ -191,7 +191,7 @@ test('fetchToFile never writes more than the cap for a compressed clip', functio
 
     try {
         expect(fn () => app(SafeVideoFetcher::class)->fetchToFile("http://media.test:{$server['port']}/clip.mp4", $path))
-            ->toThrow(RuntimeException::class);
+            ->toThrow(RuntimeException::class, 'Video exceeds the maximum allowed video size.');
 
         clearstatcache();
         expect((int) @filesize($path))->toBeLessThanOrEqual(1024 * 1024 + 256 * 1024);
@@ -219,6 +219,25 @@ test('a video redirect is refused and not followed', function (string $method): 
     } finally {
         ($server['stop'])();
         ($elsewhere['stop'])();
+        @unlink($path);
+    }
+})->with(['fetch', 'fetchToFile']);
+
+test('a clip the server compressed unasked is unpacked', function (string $method): void {
+    fakeDns(['cdn.example.com' => ['93.184.216.34']]);
+    Http::fake(['*' => Http::response(gzencode(fakeMp4Bytes()), 200, ['Content-Encoding' => 'gzip'])]);
+    $path = (string) tempnam(sys_get_temp_dir(), 'test');
+
+    try {
+        if ($method === 'fetch') {
+            $bytes = app(SafeVideoFetcher::class)->fetch('https://cdn.example.com/clip.mp4')['bytes'];
+        } else {
+            app(SafeVideoFetcher::class)->fetchToFile('https://cdn.example.com/clip.mp4', $path);
+            $bytes = (string) file_get_contents($path);
+        }
+
+        expect($bytes)->toBe(fakeMp4Bytes());
+    } finally {
         @unlink($path);
     }
 })->with(['fetch', 'fetchToFile']);

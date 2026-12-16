@@ -113,7 +113,7 @@ test('an image body past the cap is stopped while streaming, compressed or not',
         @unlink($file);
     }
 })->with([
-    'gzip, kept compressed so not an image' => [true, 'URL did not return a supported image'],
+    'gzip, unpacked past the cap' => [true, 'Image exceeds the 8 MiB limit.'],
     'plain, aborted at the cap' => [false, 'Image exceeds the 8 MiB limit.'],
 ]);
 
@@ -131,3 +131,29 @@ test('an image redirect is refused and not followed', function (): void {
         ($elsewhere['stop'])();
     }
 });
+
+test('an image the server compressed unasked is unpacked', function (string $encoding, Closure $encode): void {
+    fakeDns(['cdn.example.com' => ['93.184.216.34']]);
+    Http::fake(['*' => Http::response($encode(transparentPng()), 200, ['Content-Encoding' => $encoding])]);
+
+    $result = app(SafeImageFetcher::class)->fetch('https://cdn.example.com/a.png');
+
+    expect($result['bytes'])->toBe(transparentPng())
+        ->and($result['mime'])->toBe('image/png');
+})->with([
+    'gzip' => ['gzip', fn (string $bytes): string => gzencode($bytes)],
+    'x-gzip' => ['x-gzip', fn (string $bytes): string => gzencode($bytes)],
+    'deflate' => ['deflate', fn (string $bytes): string => gzcompress($bytes)],
+]);
+
+test('an image in an encoding that cannot be unpacked is refused', function (string $encoding, string $body): void {
+    fakeDns(['cdn.example.com' => ['93.184.216.34']]);
+    Http::fake(['*' => Http::response($body, 200, ['Content-Encoding' => $encoding])]);
+
+    expect(fn () => app(SafeImageFetcher::class)->fetch('https://cdn.example.com/a.png'))
+        ->toThrow(RuntimeException::class);
+})->with([
+    'unsupported' => ['br', 'whatever'],
+    'corrupt gzip' => ['gzip', 'not gzip at all'],
+    'truncated gzip' => ['gzip', substr((string) gzencode(str_repeat('x', 4096)), 0, 20)],
+]);

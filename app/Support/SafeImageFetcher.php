@@ -24,9 +24,10 @@ use RuntimeException;
  * unaffected. Environment proxies are ignored, because a proxy would resolve the
  * host itself and bypass the pin.
  *
- * Size safety: a compressed body is never requested or unpacked, so the bytes on
- * the wire are the bytes kept, and the transfer is aborted as soon as they pass
- * the cap instead of after the whole body has been buffered.
+ * Size safety: a compressed body is never requested and curl does not unpack one,
+ * so the transfer is aborted as soon as the bytes on the wire pass the cap. A
+ * body the server compressed anyway is then unpacked in slices under the same
+ * cap, so a small compression bomb is refused before it expands.
  */
 class SafeImageFetcher
 {
@@ -36,9 +37,12 @@ class SafeImageFetcher
 
     private readonly PublicUrlGuard $guard;
 
-    public function __construct(private readonly HttpFactory $http, ?PublicUrlGuard $guard = null)
+    private readonly BoundedContentDecoder $decoder;
+
+    public function __construct(private readonly HttpFactory $http, ?PublicUrlGuard $guard = null, ?BoundedContentDecoder $decoder = null)
     {
         $this->guard = $guard ?? app(PublicUrlGuard::class);
+        $this->decoder = $decoder ?? app(BoundedContentDecoder::class);
     }
 
     /**
@@ -88,7 +92,7 @@ class SafeImageFetcher
             throw new RuntimeException('Could not download the image (HTTP '.$response->status().').');
         }
 
-        $bytes = $response->body();
+        $bytes = $this->decoder->decode($response->body(), $response->header('Content-Encoding'), self::MAX_BYTES, 'Image exceeds the 8 MiB limit.');
         if (strlen($bytes) > self::MAX_BYTES) {
             throw new RuntimeException('Image exceeds the 8 MiB limit.');
         }

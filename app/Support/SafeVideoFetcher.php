@@ -13,17 +13,20 @@ use RuntimeException;
 /**
  * Downloads an MP4 from a user-supplied URL with the same SSRF protections as
  * SafeImageFetcher (scheme allow-list, private-range rejection, IP pinning, no
- * redirects, no environment proxy, no compressed bodies, size cap enforced while
- * streaming), but capped at the video ceiling and validated by the ISO-BMFF
+ * redirects, no environment proxy, size cap enforced while streaming and again
+ * while unpacking a body the server compressed unasked), but capped at the video ceiling and validated by the ISO-BMFF
  * `ftyp` box rather than by image headers.
  */
 class SafeVideoFetcher
 {
     private readonly PublicUrlGuard $guard;
 
-    public function __construct(private readonly HttpFactory $http, ?PublicUrlGuard $guard = null)
+    private readonly BoundedContentDecoder $decoder;
+
+    public function __construct(private readonly HttpFactory $http, ?PublicUrlGuard $guard = null, ?BoundedContentDecoder $decoder = null)
     {
         $this->guard = $guard ?? app(PublicUrlGuard::class);
+        $this->decoder = $decoder ?? app(BoundedContentDecoder::class);
     }
 
     /**
@@ -48,7 +51,7 @@ class SafeVideoFetcher
             throw new RuntimeException('Clip exceeds the maximum allowed video size.');
         }
 
-        $bytes = $response->body();
+        $bytes = $this->decoder->decode($response->body(), $response->header('Content-Encoding'), $ceiling, 'Clip exceeds the maximum allowed video size.');
 
         // Still check the real length: Content-Length is optional, and a
         // chunked response can omit or understate it.
@@ -75,7 +78,8 @@ class SafeVideoFetcher
     {
         $ceiling = $this->ceiling();
 
-        $this->get($url, 300, 'Video exceeds the maximum allowed video size.', ['sink' => $path]);
+        $response = $this->get($url, 300, 'Video exceeds the maximum allowed video size.', ['sink' => $path]);
+        $this->decoder->decodeFile($path, $response->header('Content-Encoding'), $ceiling, 'Video exceeds the maximum allowed video size.');
 
         if ((int) filesize($path) > $ceiling) {
             throw new RuntimeException('Video exceeds the maximum allowed video size.');
@@ -94,8 +98,9 @@ class SafeVideoFetcher
 
     /**
      * The transfer is aborted once the advertised or received size passes the
-     * ceiling. No compressed body is requested or unpacked, so the received bytes
-     * are the bytes kept, and no environment proxy can bypass the address pin.
+     * ceiling. No compressed body is requested and curl does not unpack one (the
+     * caller unpacks it under the same ceiling), and no environment proxy can
+     * bypass the address pin.
      *
      * @param  array<string, mixed>  $options
      *
