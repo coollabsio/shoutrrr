@@ -78,7 +78,8 @@ class PublishDispatcher
             try {
                 PublishPostTarget::dispatch($target);
             } catch (Throwable $e) {
-                rescue(fn () => $this->undoResets($post, array_slice($queue, $index), $resets, jobsQueued: $index > 0));
+                // The database may be what failed, and the first fault is the one to show.
+                rescue(fn () => $this->failUnqueued($post, array_slice($queue, $index), $resets));
 
                 throw $e;
             }
@@ -86,24 +87,30 @@ class PublishDispatcher
     }
 
     /**
-     * Make targets that could not be queued failed again, so that each can still
-     * be retried: a `pending` one can't.
+     * Make targets that could not be queued failed, so that each can still be
+     * retried and the post can settle: a `pending` one can't be retried, and no job
+     * would ever finish it. A target that was failed before gets its old error back;
+     * one that was never sent is told why. A target whose job already ran (inline,
+     * on the sync queue) is left as that job left it.
+     *
+     * Then settle the post: jobs queued before the fault, or one that ran inline,
+     * may have finished already, seeing these targets as still to come.
      *
      * @param  list<PostTarget>  $targets
      * @param  array<string, array<string, mixed>>  $resets
      */
-    private function undoResets(Post $post, array $targets, array $resets, bool $jobsQueued): void
+    private function failUnqueued(Post $post, array $targets, array $resets): void
     {
         foreach ($targets as $target) {
-            if (isset($resets[$target->id])) {
-                $target->undoReset($resets[$target->id]);
-            }
+            $target->undoReset($resets[$target->id] ?? [
+                'status' => PostTargetStatus::Failed->value,
+                'error_kind' => ErrorKind::ServerError->value,
+                'error_message' => 'Could not be queued for publishing. Try again.',
+                'next_attempt_at' => null,
+            ]);
         }
 
-        // The queued jobs may have finished already, seeing these targets as still to come.
-        if ($jobsQueued) {
-            $this->rollup->recompute($post);
-        }
+        $this->rollup->recompute($post);
     }
 
     /**

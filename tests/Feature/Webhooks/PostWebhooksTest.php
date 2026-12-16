@@ -351,7 +351,8 @@ test('a publish that cannot be queued leaves its failed targets retryable', func
     expect(fn () => app(PublishDispatcher::class)->dispatchForPost($post))->toThrow(RuntimeException::class, 'queue is down');
 
     expect($post->targets()->get()->map(fn (PostTarget $target): array => [$target->status, $target->error_message])->all())
-        ->toBe([[PostTargetStatus::Failed, 'rejected'], [PostTargetStatus::Failed, 'rejected']]);
+        ->toBe([[PostTargetStatus::Failed, 'rejected'], [PostTargetStatus::Failed, 'rejected']])
+        ->and($post->fresh()->status)->toBe(PostStatus::Failed);
 });
 
 test('a publish that stops half way still finishes with what was queued', function (): void {
@@ -372,6 +373,62 @@ test('a publish that stops half way still finishes with what was queued', functi
         ->and($post->fresh()->status)->toBe(PostStatus::Partial)
         ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostPartiallyPublished);
 });
+
+test('a first publish that cannot be queued fails the post with a reason instead of leaving it publishing', function (): void {
+    Exceptions::fake();
+    [$user, $workspace] = ownerActingIn();
+    Webhook::factory()->for($workspace)->create();
+    $post = publishingPost($workspace, [PostTargetStatus::Pending, PostTargetStatus::Pending], ['author_id' => $user->id, 'status' => PostStatus::Draft]);
+    failNextPublishPush();
+
+    $this->postJson("/posts/{$post->id}/publish")->assertServerError();
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'queue is down');
+    expect($post->targets()->get()->map(fn (PostTarget $target): array => [$target->status, $target->error_kind, $target->error_message])->all())
+        ->toBe(array_fill(0, 2, [PostTargetStatus::Failed, ErrorKind::ServerError, 'Could not be queued for publishing. Try again.']))
+        ->and($post->fresh()->status)->toBe(PostStatus::Failed)
+        ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostFailed);
+
+    bindConnector(PublishResult::success(['111']));
+    $this->postJson("/posts/{$post->id}/publish")->assertOk();
+
+    expect($post->fresh()->status)->toBe(PostStatus::Published);
+});
+
+test('a first publish that stops half way fails only the targets it could not queue', function (): void {
+    $workspace = Workspace::factory()->create();
+    Webhook::factory()->for($workspace)->create();
+    $post = publishingPost($workspace, [PostTargetStatus::Pending, PostTargetStatus::Pending]);
+    bindConnector(PublishResult::success(['111']));
+    $pushes = 0;
+    spyOnQueuePushes([DeliverWebhook::class], function (object $job) use (&$pushes): void {
+        if ($job instanceof PublishPostTarget && ++$pushes === 2) {
+            throw new RuntimeException('queue is down');
+        }
+    });
+
+    expect(fn () => app(PublishDispatcher::class)->dispatchForPost($post))->toThrow(RuntimeException::class, 'queue is down');
+
+    expect($post->targets()->get()->map(fn (PostTarget $target): string => $target->status->value)->sort()->values()->all())->toBe(['failed', 'published'])
+        ->and($post->fresh()->status)->toBe(PostStatus::Partial)
+        ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostPartiallyPublished);
+});
+
+test('a publish whose first job throws inline on the sync queue still finishes once', function (PostTargetStatus $before): void {
+    $workspace = Workspace::factory()->create();
+    Webhook::factory()->for($workspace)->create();
+    $post = publishingPost($workspace, [$before, $before]);
+    bindConnector(fn () => throw new RuntimeException('connector crashed'));
+
+    expect(fn () => app(PublishDispatcher::class)->dispatchForPost($post))->toThrow(RuntimeException::class, 'connector crashed');
+
+    expect($post->targets()->pluck('status')->all())->toBe([PostTargetStatus::Failed, PostTargetStatus::Failed])
+        ->and($post->fresh()->status)->toBe(PostStatus::Failed)
+        ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostFailed);
+})->with([
+    'first publish' => [PostTargetStatus::Pending],
+    'published again' => [PostTargetStatus::Failed],
+]);
 
 test('a missed post fires once', function (): void {
     $workspace = Workspace::factory()->create();

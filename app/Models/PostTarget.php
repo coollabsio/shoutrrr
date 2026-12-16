@@ -146,8 +146,9 @@ class PostTarget extends Model
     }
 
     /**
-     * Put back what resetForPublish() replaced, unless a job or a person has changed
-     * the target since. Returns whether it did.
+     * Put back what resetForPublish() replaced (or, for a target that was pending
+     * all along, the given stored values), unless a job or a person has changed the
+     * target since. Returns whether it did.
      *
      * @param  array<string, mixed>  $before
      */
