@@ -53,8 +53,8 @@ final class StorableValue
     }
 
     /**
-     * A platform date no timestamp column can hold, such as a device-set 2099, is
-     * replaced with $instead.
+     * A platform date in UTC, the zone the timestamp columns are written in. One no
+     * timestamp column can hold, such as a device-set 2099, is replaced with $instead.
      */
     public static function timestamp(?CarbonInterface $value, CarbonInterface $instead): ?CarbonImmutable
     {
@@ -65,8 +65,8 @@ final class StorableValue
         $utc = $value->toImmutable()->utc();
 
         return $utc->lt(CarbonImmutable::parse(self::EARLIEST_TIMESTAMP, 'UTC')) || $utc->gt(CarbonImmutable::parse(self::LATEST_TIMESTAMP, 'UTC'))
-            ? $instead->toImmutable()
-            : $value->toImmutable();
+            ? $instead->toImmutable()->utc()
+            : $utc;
     }
 
     /**

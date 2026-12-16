@@ -41,3 +41,9 @@ test('text is cut at a character boundary within 64 KiB', function () {
     expect(strlen((string) $cut))->toBe(65_532)
         ->and(mb_check_encoding((string) $cut, 'UTF-8'))->toBeTrue();
 });
+
+test('a date with an offset is kept as the same moment in UTC, as the columns store it', function () {
+    $stored = StorableValue::timestamp(CarbonImmutable::parse('2026-12-16T10:00:00+09:00'), CarbonImmutable::parse('2026-12-16 12:00:00'));
+
+    expect($stored?->format('Y-m-d H:i:s e'))->toBe('2026-12-16 01:00:00 UTC');
+});
