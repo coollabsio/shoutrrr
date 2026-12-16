@@ -128,19 +128,44 @@ final class ValueHidingQueryBuilder extends Builder
      */
     private function describe(QueryException $e, array $row): string
     {
-        $driverMessage = (string) $e->getPrevious()?->getMessage();
+        $driverFault = $e->getPrevious();
+        $driverMessage = (string) $driverFault?->getMessage();
         $ids = [];
 
         foreach ($this->ids($row) as $column => $id) {
             $ids[] = "{$column} {$id}";
         }
 
-        // Laravel recognises a deadlock and a lost connection by the driver's words, which quote no row.
-        $reason = $e->getPrevious() !== null && ($this->causedByConcurrencyError($e->getPrevious()) || $this->causedByLostConnection($e->getPrevious()))
-            ? Str::before($driverMessage, "\n")
+        // Laravel recognises a deadlock and a lost connection by the driver's words, and
+        // operators need to know why a connection failed, which ran no query at all.
+        $reason = $driverFault !== null && ($this->failedToConnect($driverMessage) || $this->causedByConcurrencyError($driverFault) || $this->causedByLostConnection($driverFault))
+            ? $this->withoutAppendedFields($driverMessage)
             : 'SQLSTATE['.($e->errorInfo[0] ?? $e->getCode()).'], driver error '.($e->errorInfo[1] ?? 'unknown');
 
         return "{$reason}, values hidden".($ids === [] ? '' : ', '.implode(', ', $ids));
+    }
+
+    /**
+     * PDO words a failure to connect "SQLSTATE[08006] [7] ...", and one of a
+     * query "SQLSTATE[08006]: Connection failure: 7 ...".
+     */
+    private function failedToConnect(string $driverMessage): bool
+    {
+        return preg_match('/^SQLSTATE\[\w{5}] \[\d+] /', $driverMessage) === 1;
+    }
+
+    /**
+     * The driver's words up to the fields Postgres appends to an error on lines
+     * of their own, where it quotes the row ("DETAIL:  Failing row contains"),
+     * the query and its context. The lines before them stay: libpq adds what
+     * Laravel recognises a lost connection by there ("server closed the
+     * connection unexpectedly").
+     */
+    private function withoutAppendedFields(string $driverMessage): string
+    {
+        return preg_match('/^(?:DETAIL|HINT|QUERY|CONTEXT|WHERE|STATEMENT|LOCATION|LINE \d+):/m', $driverMessage, $field, PREG_OFFSET_CAPTURE) === 1
+            ? rtrim(substr($driverMessage, 0, $field[0][1]))
+            : $driverMessage;
     }
 
     /**
