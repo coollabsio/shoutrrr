@@ -418,7 +418,7 @@ test('a first publish that stops half way fails only the targets it could not qu
         ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostPartiallyPublished);
 });
 
-test('a publish whose first job throws inline on the sync queue still finishes once', function (PostTargetStatus $before): void {
+test('a publish whose first job throws inline on the sync queue still finishes once', function (PostTargetStatus $before, ?string $otherError): void {
     $workspace = Workspace::factory()->create();
     Webhook::factory()->for($workspace)->create();
     $post = publishingPost($workspace, [$before, $before]);
@@ -427,11 +427,13 @@ test('a publish whose first job throws inline on the sync queue still finishes o
     expect(fn () => app(PublishDispatcher::class)->dispatchForPost($post))->toThrow(RuntimeException::class, 'connector crashed');
 
     expect($post->targets()->pluck('status')->all())->toBe([PostTargetStatus::Failed, PostTargetStatus::Failed])
+        // The inline job's own error survives; only the target it never reached is put back.
+        ->and($post->targets()->pluck('error_message')->all())->toEqualCanonicalizing(['connector crashed', $otherError])
         ->and($post->fresh()->status)->toBe(PostStatus::Failed)
         ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostFailed);
 })->with([
-    'first publish' => [PostTargetStatus::Pending],
-    'published again' => [PostTargetStatus::Failed],
+    'first publish' => [PostTargetStatus::Pending, 'Could not be queued for publishing. Try again.'],
+    'published again' => [PostTargetStatus::Failed, null],
 ]);
 
 test('a missed post fires once', function (): void {
