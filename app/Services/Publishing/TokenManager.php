@@ -525,7 +525,20 @@ class TokenManager
             throw new TokenRefreshException("Token refresh failed for account {$account->id}.");
         }
 
-        $accessToken = (string) $response->json('access_token');
+        $accessToken = $response->json('access_token');
+
+        if (! is_string($accessToken) || $accessToken === '') {
+            // A success without a token (a proxy's page, a truncated body) is no answer at all.
+            // Keep the stored tokens and leave the account Active so the next attempt retries.
+            $this->meter(UsageCategory::ExternalApi, UsageOperation::TOKEN_REFRESH, $account, $response);
+            Log::warning('Token refresh: oauth refresh answered without an access token', [
+                ...$this->logContext($account),
+                'status' => $response->status(),
+            ]);
+
+            throw new TransientTokenRefreshException("Token refresh failed for account {$account->id}.");
+        }
+
         $refreshToken = $response->json('refresh_token') ?? $secret->refresh_token;
         $expiresIn = (int) ($response->json('expires_in') ?? 0);
 

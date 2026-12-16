@@ -39,7 +39,7 @@ class ThreadsTokenExchanger
             throw new TokenRefreshException('Threads long-lived token exchange failed: '.$this->errorDetail($response, $shortToken));
         }
 
-        return $this->tokenPayload($response);
+        return $this->tokenPayload($response, 'Threads long-lived token exchange failed');
     }
 
     /**
@@ -70,7 +70,7 @@ class ThreadsTokenExchanger
             throw new TokenRefreshException($message);
         }
 
-        return $this->tokenPayload($response);
+        return $this->tokenPayload($response, 'Threads token refresh failed');
     }
 
     /**
@@ -86,12 +86,23 @@ class ThreadsTokenExchanger
     }
 
     /**
+     * A success without a token (a proxy's page, a truncated body) is no answer
+     * at all, so the stored token is kept and the call is tried again later.
+     *
      * @return array{token: string, expiresAt: CarbonImmutable}
+     *
+     * @throws TransientTokenRefreshException
      */
-    private function tokenPayload(Response $response): array
+    private function tokenPayload(Response $response, string $failure): array
     {
+        $token = $response->json('access_token');
+
+        if (! is_string($token) || $token === '') {
+            throw new TransientTokenRefreshException("{$failure}: HTTP {$response->status()} without an access token");
+        }
+
         return [
-            'token' => (string) $response->json('access_token'),
+            'token' => $token,
             'expiresAt' => Date::now()->addSeconds((int) $response->json('expires_in'))->toImmutable(),
         ];
     }
