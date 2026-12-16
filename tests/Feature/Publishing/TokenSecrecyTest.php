@@ -101,6 +101,27 @@ test('a traced graph call reaches Sentry without the secrets in its query', func
         ->not->toContain($token)->not->toContain($appSecret);
 });
 
+test('a signed media url reaches Sentry without its signature', function (string $name): void {
+    $signature = Str::random(64);
+    $events = collectSentryEventsWithHttpCalls();
+    Http::fake(['https://media.example.com/*' => Http::response('image')]);
+    $hub = SentrySdk::getCurrentHub();
+    $hub->getClient()?->getOptions()->setTracesSampleRate(1.0);
+    $transaction = $hub->startTransaction(TransactionContext::make()->setName('media import')->setSampled(true));
+    $hub->setSpan($transaction);
+
+    Http::get("https://media.example.com/a.png?X-Amz-Expires=300&{$name}={$signature}");
+    $transaction->finish();
+    report(new RuntimeException('After the import.'));
+
+    // The transaction carries the span, the error the breadcrumb.
+    expect($events)->toHaveCount(2);
+
+    foreach ($events as $event) {
+        expect($event)->toContain('media.example.com')->toContain('X-Amz-Expires=300')->not->toContain($signature);
+    }
+})->with(['X-Amz-Signature', 'X-Goog-Signature', 'signature']);
+
 test('a graph call that fails reaches Sentry without the token it was given', function (): void {
     $token = 'EA'.Str::random(60);
     $events = collectSentryEventsWithHttpCalls();

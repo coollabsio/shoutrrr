@@ -23,7 +23,8 @@ use Sentry\Stacktrace;
  * So all of these go through SecretRedactor: values whose names Sentry itself
  * counts as sensitive (token, secret, key, auth, session, password, ...) are
  * filtered, and webhook tokens and sensitive query values are cut out of every
- * string. Around webhooks the request body and arguments hold URLs, signing
+ * string. A signed URL's `signature` is filtered in incoming and outgoing
+ * requests alike. Around webhooks the request body and arguments hold URLs, signing
  * secrets and the text of direct messages, so such an event goes without them
  * altogether.
  */
@@ -35,6 +36,13 @@ final class SentryScrubber
      * `signature` of a signed URL, which grants what the URL points at.
      */
     private const array REQUEST_SECRETS = ['code', 'signature'];
+
+    /**
+     * Names that are secret in an outgoing request though not on Sentry's list:
+     * the signature of a presigned media URL (X-Amz-Signature, X-Goog-Signature),
+     * which grants what the URL points at.
+     */
+    private const array OUTGOING_SECRETS = ['signature'];
 
     /**
      * Sentry's before_send hook (see config/sentry.php).
@@ -77,14 +85,14 @@ final class SentryScrubber
     {
         $metadata = $breadcrumb->getMetadata();
         $query = $metadata['http.query'] ?? null;
-        $scrubbed = SecretRedactor::data(Arr::except($metadata, 'http.query'));
+        $scrubbed = SecretRedactor::data(Arr::except($metadata, 'http.query'), self::OUTGOING_SECRETS);
 
         if (is_string($query)) {
-            $scrubbed['http.query'] = SecretRedactor::queryString($query);
+            $scrubbed['http.query'] = SecretRedactor::queryString($query, self::OUTGOING_SECRETS);
         }
 
         $message = $breadcrumb->getMessage();
-        $scrubbedMessage = $message === null ? null : SecretRedactor::text($message);
+        $scrubbedMessage = $message === null ? null : SecretRedactor::text($message, self::OUTGOING_SECRETS);
 
         if ($scrubbed === $metadata && $scrubbedMessage === $message) {
             return WebhookSender::beforeBreadcrumb($breadcrumb);
@@ -117,12 +125,12 @@ final class SentryScrubber
                 $value = $span->getData($field);
 
                 if (is_string($value)) {
-                    $span->setData([$field => $field === 'http.query' ? SecretRedactor::queryString($value) : self::withoutUrlSecrets($value)]);
+                    $span->setData([$field => $field === 'http.query' ? SecretRedactor::queryString($value, self::OUTGOING_SECRETS) : self::withoutUrlSecrets($value, self::OUTGOING_SECRETS)]);
                 }
             }
 
             if ($span->getDescription() !== null) {
-                $span->setDescription(self::withoutUrlSecrets($span->getDescription()));
+                $span->setDescription(self::withoutUrlSecrets($span->getDescription(), self::OUTGOING_SECRETS));
             }
         }
 
