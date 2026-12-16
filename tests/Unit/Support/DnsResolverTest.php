@@ -71,3 +71,30 @@ test('a host that does not resolve is not remembered', function (): void {
     $resolver->answer(['1.2.3.4']);
     expect($resolver->lookup('nowhere.example'))->toBe(['1.2.3.4']);
 });
+
+test('expired answers are dropped when a new one is remembered', function (): void {
+    $resolver = scriptedDnsResolver(['1.2.3.4'], []);
+
+    $resolver->lookup('one.example.com');
+    $resolver->lookup('two.example.com');
+    Date::setTestNow(now()->addSeconds(31));
+    $resolver->lookup('three.example.com');
+
+    expect(DnsResolver::rememberedCount())->toBe(1);
+});
+
+test('the memo holds at most MAX_REMEMBERED answers, dropping the oldest first', function (): void {
+    $resolver = scriptedDnsResolver(['1.2.3.4'], []);
+
+    for ($i = 0; $i <= DnsResolver::MAX_REMEMBERED; $i++) {
+        $resolver->lookup("host{$i}.example.com");
+    }
+
+    expect(DnsResolver::rememberedCount())->toBe(DnsResolver::MAX_REMEMBERED);
+
+    $queries = $resolver->queries;
+    $resolver->lookup('host'.DnsResolver::MAX_REMEMBERED.'.example.com');
+    $resolver->lookup('host0.example.com');
+
+    expect($resolver->queries)->toBe($queries + 1);
+});

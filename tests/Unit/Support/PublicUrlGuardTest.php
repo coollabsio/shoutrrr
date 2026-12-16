@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use App\Support\PublicUrlGuard;
+use App\Support\RefusedHostException;
 use App\Support\SafeImageFetcher;
 use App\Support\SafeVideoFetcher;
+use App\Support\UnresolvableHostException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 
 test('public addresses pass', fn (string $ip) => expect(app(PublicUrlGuard::class)->isPublic($ip))->toBeTrue())
@@ -148,3 +150,20 @@ test('a nat64 address is as public as the ipv4 address it embeds', function (str
     'metadata inside' => ['64:ff9b::a9fe:a9fe', false],
     'local-use nat64 prefix' => ['64:ff9b:1::808:808', false],
 ]);
+
+test('a sinkhole answer (the unspecified address) counts as not resolving, even with private networks allowed', function (array $answer, bool $allowPrivate): void {
+    fakeDns(['blocked.example' => $answer]);
+
+    expect(fn () => app(PublicUrlGuard::class)->addresses('blocked.example', $allowPrivate))
+        ->toThrow(UnresolvableHostException::class);
+})->with([
+    'ipv4' => [['0.0.0.0'], false],
+    'ipv6' => [['::'], false],
+    'mixed with a public address' => [['93.184.216.34', '0.0.0.0'], false],
+    'private networks allowed' => [['0.0.0.0'], true],
+]);
+
+test('the unspecified address written in the url is still refused as not allowed', function (): void {
+    expect(fn () => app(PublicUrlGuard::class)->addresses('0.0.0.0'))
+        ->toThrow(RefusedHostException::class);
+});

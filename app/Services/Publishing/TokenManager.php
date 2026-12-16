@@ -154,13 +154,17 @@ class TokenManager
             } catch (UnresolvableHostException) {
                 continue;
             } catch (RefusedHostException $exception) {
-                Log::warning('Token refresh: bluesky server address refused; account needs attention', [...$this->logContext($account), 'error' => $exception->getMessage()]);
+                Log::warning('Token refresh: bluesky server address refused; account needs attention', [
+                    ...$this->logContext($account),
+                    'url' => $url,
+                    'error' => $exception->getMessage(),
+                    'hint' => 'If this server is on a private network, the operator can set BLUESKY_ALLOW_PRIVATE_NETWORKS=true.',
+                ]);
 
                 $account->forceFill([
                     'status' => ConnectedAccountStatus::NeedsAttention->value,
                     'refresh_failed_at' => Date::now(),
-                    'refresh_failure_reason' => 'The Bluesky server for this account is not allowed: '.$exception->getMessage()
-                        .' If it runs on your own network, set BLUESKY_ALLOW_PRIVATE_NETWORKS=true.',
+                    'refresh_failure_reason' => "Your Bluesky server's address isn't reachable from this app. Reconnect, or ask the person who runs this app.",
                 ])->save();
 
                 throw new TokenRefreshException("Token refresh failed for account {$account->id}.", previous: $exception);

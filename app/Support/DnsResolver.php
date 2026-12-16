@@ -19,6 +19,11 @@ class DnsResolver
 {
     private const int TTL_SECONDS = 30;
 
+    /**
+     * The most answers remembered at once; the oldest is dropped first.
+     */
+    public const int MAX_REMEMBERED = 256;
+
     /** @var array<string, array{expires: int, ips: list<string>}> */
     private static array $remembered = [];
 
@@ -28,6 +33,14 @@ class DnsResolver
     public static function forget(): void
     {
         self::$remembered = [];
+    }
+
+    /**
+     * How many answers are remembered right now.
+     */
+    public static function rememberedCount(): int
+    {
+        return count(self::$remembered);
     }
 
     /**
@@ -47,10 +60,29 @@ class DnsResolver
         $ips = array_values(array_unique([...$this->ipv4($host), ...$this->ipv6($host)]));
 
         if ($ips !== []) {
-            self::$remembered[$host] = ['expires' => $now + self::TTL_SECONDS, 'ips' => $ips];
+            $this->remember($host, $ips, $now);
         }
 
         return $ips;
+    }
+
+    /**
+     * Store an answer after dropping expired ones, and the oldest ones while
+     * the memo is full, so a long-running worker's memo stays bounded.
+     *
+     * @param  list<string>  $ips
+     */
+    private function remember(string $host, array $ips, int $now): void
+    {
+        unset(self::$remembered[$host]);
+
+        self::$remembered = array_filter(self::$remembered, static fn (array $answer): bool => $answer['expires'] > $now);
+
+        while (count(self::$remembered) >= self::MAX_REMEMBERED) {
+            unset(self::$remembered[array_key_first(self::$remembered)]);
+        }
+
+        self::$remembered[$host] = ['expires' => $now + self::TTL_SECONDS, 'ips' => $ips];
     }
 
     /**

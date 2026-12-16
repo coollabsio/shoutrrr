@@ -98,7 +98,11 @@ class PublicUrlGuard
     /**
      * Resolve the host and return its addresses, refusing it when it is a
      * local-only name (unless $allowPrivate), does not resolve, or (unless
-     * $allowPrivate) resolves to any non-public address. Hosts curl would rewrite
+     * $allowPrivate) resolves to any non-public address. A DNS answer with the
+     * unspecified address (0.0.0.0 or ::) is a filtering resolver's sinkhole, so
+     * it counts as not resolving: callers treat that as temporary, and nothing
+     * connects to it even when private networks are allowed (on Linux it reaches
+     * this machine). Hosts curl would rewrite
      * before connecting (Unicode, percent-encoded) are always refused, because the
      * address pin must name exactly the host curl connects to.
      *
@@ -124,9 +128,13 @@ class PublicUrlGuard
             throw new RefusedHostException('That host is not allowed.');
         }
 
+        if ($isIpLiteral && $this->isUnspecified($host)) {
+            throw new RefusedHostException('That host is not allowed.');
+        }
+
         $ips = $isIpLiteral ? [$host] : $this->dns->lookup($host);
 
-        if ($ips === []) {
+        if ($ips === [] || array_filter($ips, $this->isUnspecified(...)) !== []) {
             throw new UnresolvableHostException('That host could not be resolved.');
         }
 
@@ -139,6 +147,13 @@ class PublicUrlGuard
         }
 
         return $ips;
+    }
+
+    private function isUnspecified(string $ip): bool
+    {
+        $packed = @inet_pton($ip);
+
+        return is_string($packed) && trim($packed, "\x00") === '';
     }
 
     public function isPublic(string $ip): bool

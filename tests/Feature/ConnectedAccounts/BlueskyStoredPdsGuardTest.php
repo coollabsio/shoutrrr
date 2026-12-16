@@ -73,8 +73,7 @@ function expectRefusedBlueskyServer(ConnectedAccount $account): void
     $account->refresh();
 
     expect($account->status)->toBe(ConnectedAccountStatus::NeedsAttention)
-        ->and($account->refresh_failure_reason)->toContain('private or reserved address')
-        ->and($account->refresh_failure_reason)->toContain('BLUESKY_ALLOW_PRIVATE_NETWORKS');
+        ->and($account->refresh_failure_reason)->toBe("Your Bluesky server's address isn't reachable from this app. Reconnect, or ask the person who runs this app.");
 }
 
 /**
@@ -250,6 +249,18 @@ test('a pds that does not resolve is a transient problem and does not flip the a
     expect($sent)->toBeEmpty()
         ->and($account->refresh()->status)->toBe(ConnectedAccountStatus::Active);
 });
+
+test('a pds that resolves to a sinkhole is a transient problem and does not flip the account', function (string $sinkhole) {
+    fakeDns(['pds.example' => [$sinkhole]]);
+    $sent = recordStoredPdsRequests();
+    $account = blueskyAccountOnPds('https://pds.example');
+    $account->forceFill(['last_refreshed_at' => now()])->save();
+
+    expect(fn () => app(TokenManager::class)->fresh($account))->not->toThrow(TokenRefreshException::class);
+
+    expectNothingSentTo($sent, 'pds.example');
+    expect($account->refresh()->status)->toBe(ConnectedAccountStatus::Active);
+})->with(['0.0.0.0', '::']);
 
 test('sending a dm from the ui gets the usual reconnect answer, not an error', function () {
     $account = blueskyAccountOnPds('https://pds.example');
