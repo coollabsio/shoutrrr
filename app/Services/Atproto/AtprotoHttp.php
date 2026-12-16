@@ -12,6 +12,7 @@ use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\PendingRequest;
 use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
 
 /**
@@ -25,10 +26,12 @@ use RuntimeException;
  * so a rebinding answer, an environment proxy or a redirect cannot reach an
  * internal address. Bluesky's own hosts go through the same check and pass it.
  * Self-hosters can allow private addresses (services.bluesky.allow_private_networks);
- * https is required either way.
+ * https is required either way. Only reads (GET, HEAD) follow redirects: a
+ * redirect answer to anything else is returned as it is, so a body that may
+ * carry credentials is never re-sent to another host.
  *
  * A host that does not resolve fails like an unreachable one
- * (ConnectionException); a refused host throws RuntimeException.
+ * (ConnectionException); a refused host throws RefusedHostException.
  *
  * @mixin PendingRequest
  */
@@ -75,7 +78,13 @@ class AtprotoHttp
             $options['decode_content'] = $transport['decode_content'];
             $options['curl'] = array_replace($options['curl'] ?? [], $transport['curl']);
 
-            return $handler($request, $options);
+            $isRead = in_array(strtoupper($request->getMethod()), ['GET', 'HEAD'], true);
+
+            return $handler($request, $options)->then(
+                fn (ResponseInterface $response): ResponseInterface => ! $isRead && $response->getStatusCode() >= 300 && $response->getStatusCode() < 400
+                    ? $response->withoutHeader('Location')
+                    : $response,
+            );
         };
     }
 

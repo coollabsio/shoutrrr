@@ -14,6 +14,7 @@ use App\Models\ConnectedAccountSecret;
 use App\Models\Conversation;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
+use App\Services\Atproto\AtprotoHttp;
 use App\Services\Atproto\DPoP;
 use App\Services\ConnectedAccounts\BlueskyConnector;
 use App\Services\Engagement\Connectors\BlueskyEngagementConnector;
@@ -274,4 +275,44 @@ test('the dm poller stops quietly for a refused pds', function () {
 
     expect($sent)->toBeEmpty();
     expectRefusedBlueskyServer($account);
+});
+
+test('a bluesky request that is not a read does not follow a redirect', function (int $status, string $method) {
+    $sent = new ArrayObject;
+    Http::fake(function (Request $request) use ($sent, $status) {
+        $sent[] = $request->method().' '.$request->url();
+
+        return str_starts_with($request->url(), 'https://pds.public.example/')
+            ? Http::response('', $status, ['Location' => 'https://elsewhere.example/xrpc/com.atproto.server.createSession'])
+            : Http::response(['ok' => true]);
+    });
+
+    $response = app(AtprotoHttp::class)->{$method}('https://pds.public.example/xrpc/com.atproto.server.createSession', ['identifier' => 'me']);
+
+    expect($response->status())->toBe($status)
+        ->and($sent->getArrayCopy())->toBe([strtoupper($method).' https://pds.public.example/xrpc/com.atproto.server.createSession']);
+})->with([
+    'post 307' => [307, 'post'],
+    'post 302' => [302, 'post'],
+    'put 308' => [308, 'put'],
+    'delete 301' => [301, 'delete'],
+]);
+
+test('a bluesky read still follows a redirect', function () {
+    $sent = new ArrayObject;
+    Http::fake(function (Request $request) use ($sent) {
+        $sent[] = $request->url();
+
+        return str_starts_with($request->url(), 'https://pds.public.example/')
+            ? Http::response('', 302, ['Location' => 'https://elsewhere.example/xrpc/app.bsky.actor.getProfile'])
+            : Http::response(['ok' => true]);
+    });
+
+    $response = app(AtprotoHttp::class)->get('https://pds.public.example/xrpc/app.bsky.actor.getProfile');
+
+    expect($response->json('ok'))->toBeTrue()
+        ->and($sent->getArrayCopy())->toBe([
+            'https://pds.public.example/xrpc/app.bsky.actor.getProfile',
+            'https://elsewhere.example/xrpc/app.bsky.actor.getProfile',
+        ]);
 });
