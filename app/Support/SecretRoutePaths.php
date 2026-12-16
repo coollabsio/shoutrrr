@@ -22,7 +22,13 @@ final class SecretRoutePaths
     /** What a path segment may not contain, inside a URL or a longer text. */
     private const string SEGMENT = '[^/?#\s"\'<>]+';
 
-    /** @var WeakMap<Router, list<string>>|null */
+    /**
+     * Built once per router and rebuilt when its routes change: an event raised
+     * before the routes are registered (a fault while booting) must not leave the
+     * list empty for the life of the process.
+     *
+     * @var WeakMap<Router, array{routes: int, patterns: list<string>}>|null
+     */
     private static ?WeakMap $patterns = null;
 
     /**
@@ -60,12 +66,17 @@ final class SecretRoutePaths
         }
 
         $router = app('router');
+        $routes = $router->getRoutes()->getRoutes();
         self::$patterns ??= new WeakMap;
 
-        return self::$patterns[$router] ??= array_values(array_filter(array_map(
-            self::pattern(...),
-            $router->getRoutes()->getRoutes(),
-        )));
+        if (($cached = self::$patterns[$router] ?? null) !== null && $cached['routes'] === count($routes)) {
+            return $cached['patterns'];
+        }
+
+        $patterns = array_values(array_filter(array_map(self::pattern(...), $routes)));
+        self::$patterns[$router] = ['routes' => count($routes), 'patterns' => $patterns];
+
+        return $patterns;
     }
 
     private static function pattern(Route $route): ?string
