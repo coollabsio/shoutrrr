@@ -14,7 +14,8 @@ use RuntimeException;
 /**
  * Downloads an MP4 from a user-supplied URL with the same SSRF protections as
  * SafeImageFetcher (scheme allow-list, private-range rejection, IP pinning, no
- * redirects), but capped at the video ceiling and validated by the ISO-BMFF
+ * redirects, no environment proxy, no compressed bodies, size cap enforced while
+ * streaming), but capped at the video ceiling and validated by the ISO-BMFF
  * `ftyp` box rather than by image headers.
  */
 class SafeVideoFetcher
@@ -35,7 +36,7 @@ class SafeVideoFetcher
      */
     public function fetch(string $url): array
     {
-        $response = $this->get($url, 20);
+        $response = $this->get($url, 20, 'Clip exceeds the maximum allowed video size.');
 
         $ceiling = $this->ceiling();
 
@@ -76,24 +77,8 @@ class SafeVideoFetcher
     public function fetchToFile(string $url, string $path): void
     {
         $ceiling = $this->ceiling();
-        $tooLarge = false;
 
-        try {
-            $this->get($url, 300, [
-                'sink' => $path,
-                // Abort mid-transfer once the advertised or received size passes the cap.
-                'progress' => static function (int $total, int $received) use ($ceiling, &$tooLarge): void {
-                    if ($total > $ceiling || $received > $ceiling) {
-                        $tooLarge = true;
-
-                        throw new RuntimeException('Video exceeds the maximum allowed video size.');
-                    }
-                },
-            ]);
-        } catch (RuntimeException $e) {
-            // The abort reaches us re-wrapped as a connection error.
-            throw $tooLarge ? new RuntimeException('Video exceeds the maximum allowed video size.') : $e;
-        }
+        $this->get($url, 300, 'Video exceeds the maximum allowed video size.', ['sink' => $path]);
 
         if ((int) filesize($path) > $ceiling) {
             throw new RuntimeException('Video exceeds the maximum allowed video size.');
@@ -111,11 +96,15 @@ class SafeVideoFetcher
     }
 
     /**
+     * The transfer is aborted once the advertised or received size passes the
+     * ceiling. No compressed body is requested or unpacked, so the received bytes
+     * are the bytes kept, and no environment proxy can bypass the address pin.
+     *
      * @param  array<string, mixed>  $options
      *
      * @throws RuntimeException
      */
-    private function get(string $url, int $timeout, array $options = []): Response
+    private function get(string $url, int $timeout, string $tooLargeMessage, array $options = []): Response
     {
         $scheme = parse_url($url, PHP_URL_SCHEME);
         if (! in_array($scheme, ['http', 'https'], true)) {
@@ -130,18 +119,31 @@ class SafeVideoFetcher
         $host = strtolower(trim($rawHost, '[]'));
         $ips = $this->guard->addresses($host);
 
+        $ceiling = $this->ceiling();
+        $tooLarge = false;
+
         try {
             $response = $this->http
                 ->timeout($timeout)
                 ->connectTimeout(5)
                 ->withOptions([
                     'allow_redirects' => false,
+                    'proxy' => '',
+                    'decode_content' => false,
                     'curl' => $this->pinnedResolution($host, (string) $scheme, $url, $ips),
+                    'progress' => static function (int $total, int $received) use ($ceiling, $tooLargeMessage, &$tooLarge): void {
+                        if ($total > $ceiling || $received > $ceiling) {
+                            $tooLarge = true;
+
+                            throw new RuntimeException($tooLargeMessage);
+                        }
+                    },
                     ...$options,
                 ])
                 ->get($url);
         } catch (ConnectionException) {
-            throw new RuntimeException('Could not connect to the video host.');
+            // The abort above reaches us re-wrapped as a connection error.
+            throw new RuntimeException($tooLarge ? $tooLargeMessage : 'Could not connect to the video host.');
         }
 
         if (! $response->successful()) {

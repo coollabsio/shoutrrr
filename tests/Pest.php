@@ -21,6 +21,7 @@ use App\Services\Api\ApiKeyManager;
 use App\Services\Publishing\Contracts\PublishConnector;
 use App\Services\Publishing\PublishConnectorRegistry;
 use App\Support\DnsResolver;
+use App\Support\PublicUrlGuard;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
@@ -151,6 +152,83 @@ function fakeBlueskyDiscovery(array $hosts = []): void
 {
     fakeDns(['bsky.social' => ['18.218.53.40'], ...$hosts]);
     Http::fake(['*xrpc/com.atproto.identity.resolveHandle*' => Http::response([], 400)]);
+}
+
+/**
+ * Let the media fetchers reach a local test server: `media.test` resolves to
+ * 127.0.0.1 and the guard treats every address as public, so only the transport
+ * (pinning, proxies, redirects, size caps) is under test.
+ */
+function allowLoopbackMediaHost(): void
+{
+    fakeDns(['media.test' => ['127.0.0.1']]);
+
+    app()->instance(PublicUrlGuard::class, new class(app(DnsResolver::class)) extends PublicUrlGuard
+    {
+        public function isPublic(string $ip): bool
+        {
+            return true;
+        }
+    });
+}
+
+/**
+ * Run $callback with every proxy environment variable pointing at $proxyUrl,
+ * then restore them.
+ */
+function withEnvironmentProxy(string $proxyUrl, Closure $callback): mixed
+{
+    $names = ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY'];
+    $previous = array_combine($names, array_map(static fn (string $name): string|false => getenv($name), $names));
+
+    try {
+        foreach ($names as $name) {
+            putenv("{$name}={$proxyUrl}");
+        }
+
+        return $callback();
+    } finally {
+        foreach ($previous as $name => $value) {
+            putenv($value === false ? $name : "{$name}={$value}");
+        }
+    }
+}
+
+/**
+ * The most memory $callback allocates above what was in use before it ran,
+ * whether it returns or throws.
+ */
+function peakMemoryDuring(Closure $callback): int
+{
+    $before = memory_get_usage();
+    memory_reset_peak_usage();
+
+    try {
+        $callback();
+    } catch (Throwable) {
+        // The caller asserts on the outcome separately.
+    }
+
+    return memory_get_peak_usage() - $before;
+}
+
+/**
+ * A temp file holding a gzip stream that inflates to $inflatedBytes of "a". The
+ * caller deletes it.
+ */
+function gzipBombFile(int $inflatedBytes): string
+{
+    $path = (string) tempnam(sys_get_temp_dir(), 'gzbomb');
+    $gz = gzopen($path, 'wb9');
+    $chunk = str_repeat('a', 1024 * 1024);
+
+    for ($written = 0; $written < $inflatedBytes; $written += strlen($chunk)) {
+        gzwrite($gz, $chunk);
+    }
+
+    gzclose($gz);
+
+    return $path;
 }
 
 /**

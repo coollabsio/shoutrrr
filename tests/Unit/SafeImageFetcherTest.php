@@ -76,3 +76,66 @@ test('brackets IPv6 addresses in the curl resolution pin', function (): void {
     expect($fetcher->exposePin('cdn.example.com', 'https', 'https://cdn.example.com/a.png', ['1.2.3.4']))
         ->toBe([CURLOPT_RESOLVE => ['cdn.example.com:443:1.2.3.4']]);
 });
+
+test('a proxy environment variable cannot carry the image request past the address pin', function (): void {
+    allowLoopbackMediaHost();
+    $png = (string) tempnam(sys_get_temp_dir(), 'png');
+    file_put_contents($png, transparentPng());
+    $target = startLocalHttpServer('header("Content-Type: image/png"); readfile('.var_export($png, true).');');
+    $proxy = startLocalHttpServer('echo "proxy";');
+
+    try {
+        $result = withEnvironmentProxy(
+            "http://127.0.0.1:{$proxy['port']}",
+            fn () => app(SafeImageFetcher::class)->fetch("http://media.test:{$target['port']}/a.png"),
+        );
+
+        expect($result['mime'])->toBe('image/png');
+    } finally {
+        ($target['stop'])();
+        ($proxy['stop'])();
+        @unlink($png);
+    }
+});
+
+test('an image body past the cap is stopped while streaming, compressed or not', function (bool $compressed, string $message): void {
+    allowLoopbackMediaHost();
+    $file = $compressed ? gzipBombFile(64 * 1024 * 1024) : (string) tempnam(sys_get_temp_dir(), 'big');
+    if (! $compressed) {
+        $handle = fopen($file, 'wb');
+        for ($i = 0; $i < 64; $i++) {
+            fwrite($handle, str_repeat("\0", 1024 * 1024));
+        }
+        fclose($handle);
+    }
+    $encoding = $compressed ? 'header("Content-Encoding: gzip");' : '';
+    $server = startLocalHttpServer($encoding.' header("Content-Type: image/png"); readfile('.var_export($file, true).');');
+
+    try {
+        $fetch = fn () => app(SafeImageFetcher::class)->fetch("http://media.test:{$server['port']}/a.png");
+
+        expect($fetch)->toThrow(RuntimeException::class, $message)
+            ->and(peakMemoryDuring($fetch))->toBeLessThan(24 * 1024 * 1024);
+    } finally {
+        ($server['stop'])();
+        @unlink($file);
+    }
+})->with([
+    'gzip, kept compressed so not an image' => [true, 'URL did not return a supported image'],
+    'plain, aborted at the cap' => [false, 'Image exceeds the 8 MiB limit.'],
+]);
+
+test('an image redirect is refused and not followed', function (): void {
+    allowLoopbackMediaHost();
+    $elsewhere = startLocalHttpServer('file_put_contents(getenv("ROUTER_LOG"), "hit\n", FILE_APPEND);');
+    $server = startLocalHttpServer('header("Location: http://127.0.0.1:'.$elsewhere['port'].'/a.png", true, 302);');
+
+    try {
+        expect(fn () => app(SafeImageFetcher::class)->fetch("http://media.test:{$server['port']}/a.png"))
+            ->toThrow(RuntimeException::class, 'HTTP 302');
+        expect((string) file_get_contents($elsewhere['log']))->toBe('');
+    } finally {
+        ($server['stop'])();
+        ($elsewhere['stop'])();
+    }
+});

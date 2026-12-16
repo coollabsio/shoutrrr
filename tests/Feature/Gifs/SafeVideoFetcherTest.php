@@ -134,3 +134,97 @@ test('fetchToFile rejects an oversize or non-mp4 download', function (string $bo
     'oversize' => [fakeMp4Bytes(4096)],
     'not an mp4' => [str_repeat('A', 1024)],
 ]);
+
+test('a proxy environment variable cannot carry a video request past the address pin', function (string $method): void {
+    allowLoopbackMediaHost();
+    $mp4 = (string) tempnam(sys_get_temp_dir(), 'mp4');
+    file_put_contents($mp4, fakeMp4Bytes());
+    $target = startLocalHttpServer('readfile('.var_export($mp4, true).');');
+    $proxy = startLocalHttpServer('echo "proxy";');
+    $path = (string) tempnam(sys_get_temp_dir(), 'test');
+
+    try {
+        $url = "http://media.test:{$target['port']}/clip.mp4";
+        $bytes = withEnvironmentProxy("http://127.0.0.1:{$proxy['port']}", function () use ($method, $url, $path): string {
+            if ($method === 'fetch') {
+                return app(SafeVideoFetcher::class)->fetch($url)['bytes'];
+            }
+
+            app(SafeVideoFetcher::class)->fetchToFile($url, $path);
+
+            return (string) file_get_contents($path);
+        });
+
+        expect($bytes)->toBe(fakeMp4Bytes());
+    } finally {
+        ($target['stop'])();
+        ($proxy['stop'])();
+        @unlink($mp4);
+        @unlink($path);
+    }
+})->with(['fetch', 'fetchToFile']);
+
+test('fetch stops a clip past the cap while streaming, compressed or not', function (bool $compressed, string $message): void {
+    allowLoopbackMediaHost();
+    config()->set('media.max_video_bytes', 1024 * 1024);
+    $file = $compressed ? gzipBombFile(64 * 1024 * 1024) : (string) tempnam(sys_get_temp_dir(), 'big');
+    if (! $compressed) {
+        file_put_contents($file, fakeMp4Bytes(64 * 1024 * 1024));
+    }
+    $encoding = $compressed ? 'header("Content-Encoding: gzip");' : '';
+    $server = startLocalHttpServer($encoding.' readfile('.var_export($file, true).');');
+
+    try {
+        $fetch = fn () => app(SafeVideoFetcher::class)->fetch("http://media.test:{$server['port']}/clip.mp4");
+
+        expect($fetch)->toThrow(RuntimeException::class, $message)
+            ->and(peakMemoryDuring($fetch))->toBeLessThan(24 * 1024 * 1024);
+    } finally {
+        ($server['stop'])();
+        @unlink($file);
+    }
+})->with([
+    'gzip, kept compressed so not an mp4' => [true, 'not a valid MP4'],
+    'plain, aborted at the cap' => [false, 'Clip exceeds the maximum allowed video size.'],
+]);
+
+test('fetchToFile never writes more than the cap for a compressed clip', function (): void {
+    allowLoopbackMediaHost();
+    config()->set('media.max_video_bytes', 1024 * 1024);
+    $bomb = gzipBombFile(64 * 1024 * 1024);
+    $server = startLocalHttpServer('header("Content-Encoding: gzip"); readfile('.var_export($bomb, true).');');
+    $path = (string) tempnam(sys_get_temp_dir(), 'test');
+
+    try {
+        expect(fn () => app(SafeVideoFetcher::class)->fetchToFile("http://media.test:{$server['port']}/clip.mp4", $path))
+            ->toThrow(RuntimeException::class);
+
+        clearstatcache();
+        expect((int) @filesize($path))->toBeLessThanOrEqual(1024 * 1024 + 256 * 1024);
+    } finally {
+        ($server['stop'])();
+        @unlink($bomb);
+        @unlink($path);
+    }
+});
+
+test('a video redirect is refused and not followed', function (string $method): void {
+    allowLoopbackMediaHost();
+    $elsewhere = startLocalHttpServer('file_put_contents(getenv("ROUTER_LOG"), "hit\n", FILE_APPEND);');
+    $server = startLocalHttpServer('header("Location: http://127.0.0.1:'.$elsewhere['port'].'/clip.mp4", true, 302);');
+    $path = (string) tempnam(sys_get_temp_dir(), 'test');
+
+    try {
+        $url = "http://media.test:{$server['port']}/clip.mp4";
+        $fetch = $method === 'fetch'
+            ? fn () => app(SafeVideoFetcher::class)->fetch($url)
+            : fn () => app(SafeVideoFetcher::class)->fetchToFile($url, $path);
+
+        expect($fetch)->toThrow(RuntimeException::class, 'HTTP 302');
+        expect((string) file_get_contents($elsewhere['log']))->toBe('');
+    } finally {
+        ($server['stop'])();
+        ($elsewhere['stop'])();
+        @unlink($path);
+    }
+})->with(['fetch', 'fetchToFile']);

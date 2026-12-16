@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Support\Concerns\PinsCurlResolution;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use RuntimeException;
 
@@ -21,7 +22,12 @@ use RuntimeException;
  * time-of-use gap where an attacker-controlled short-TTL record could return a
  * public IP for our check and a private IP for curl's own connect-time lookup. TLS
  * SNI and certificate verification still use the original hostname, so HTTPS is
- * unaffected.
+ * unaffected. Environment proxies are ignored, because a proxy would resolve the
+ * host itself and bypass the pin.
+ *
+ * Size safety: a compressed body is never requested or unpacked, so the bytes on
+ * the wire are the bytes kept, and the transfer is aborted as soon as they pass
+ * the cap instead of after the whole body has been buffered.
  */
 class SafeImageFetcher
 {
@@ -60,14 +66,30 @@ class SafeImageFetcher
         $host = strtolower(trim($rawHost, '[]'));
         $ips = $this->guard->addresses($host);
 
-        $response = $this->http
-            ->timeout(10)
-            ->connectTimeout(5)
-            ->withOptions([
-                'allow_redirects' => false,
-                'curl' => $this->pinnedResolution($host, (string) $scheme, $url, $ips),
-            ])
-            ->get($url);
+        $tooLarge = false;
+
+        try {
+            $response = $this->http
+                ->timeout(10)
+                ->connectTimeout(5)
+                ->withOptions([
+                    'allow_redirects' => false,
+                    'proxy' => '',
+                    'decode_content' => false,
+                    'curl' => $this->pinnedResolution($host, (string) $scheme, $url, $ips),
+                    'progress' => static function (int $total, int $received) use (&$tooLarge): void {
+                        if ($total > self::MAX_BYTES || $received > self::MAX_BYTES) {
+                            $tooLarge = true;
+
+                            throw new RuntimeException('Image exceeds the 8 MiB limit.');
+                        }
+                    },
+                ])
+                ->get($url);
+        } catch (ConnectionException) {
+            // The abort above reaches us re-wrapped as a connection error.
+            throw new RuntimeException($tooLarge ? 'Image exceeds the 8 MiB limit.' : 'Could not connect to the image host.');
+        }
 
         if (! $response->successful()) {
             throw new RuntimeException('Could not download the image (HTTP '.$response->status().').');
