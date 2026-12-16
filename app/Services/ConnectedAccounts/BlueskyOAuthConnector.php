@@ -6,9 +6,11 @@ namespace App\Services\ConnectedAccounts;
 
 use App\Dto\ConnectedAccount\ConnectedAccountData;
 use App\Enums\Platform;
+use App\Services\Atproto\AtprotoHttp;
 use App\Services\Atproto\DPoP;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
@@ -31,6 +33,7 @@ class BlueskyOAuthConnector
         private readonly HttpFactory $http,
         private readonly BlueskyConnector $bluesky,
         private readonly DPoP $dpop,
+        private readonly AtprotoHttp $atproto,
     ) {}
 
     /**
@@ -230,16 +233,14 @@ class BlueskyOAuthConnector
      */
     private function authorizationMetadata(string $pds): array
     {
-        $resource = $this->bluesky->serviceRequest($pds)->timeout(5)->connectTimeout(3)->acceptJson()
-            ->get($pds.'/.well-known/oauth-protected-resource');
+        $resource = $this->atproto->get($pds.'/.well-known/oauth-protected-resource', prepare: $this->discovery(...));
 
         $authServer = $resource->json('authorization_servers.0');
         $endpoint = is_string($authServer) && $authServer !== ''
             ? rtrim($authServer, '/')
             : $pds;
 
-        $response = $this->bluesky->serviceRequest($endpoint)->timeout(5)->connectTimeout(3)->acceptJson()
-            ->get($endpoint.'/.well-known/oauth-authorization-server');
+        $response = $this->atproto->get($endpoint.'/.well-known/oauth-authorization-server', prepare: $this->discovery(...));
 
         if ($response->failed()) {
             throw new RuntimeException('Could not read Bluesky OAuth metadata.');
@@ -259,6 +260,11 @@ class BlueskyOAuthConnector
         return $metadata;
     }
 
+    private function discovery(PendingRequest $request): PendingRequest
+    {
+        return $request->timeout(5)->connectTimeout(3)->acceptJson();
+    }
+
     /**
      * @param  array{kty: string, crv: string, x: string, y: string, d: string}  $key
      * @param  array<string, string>  $form
@@ -266,7 +272,7 @@ class BlueskyOAuthConnector
     private function postWithDpopNonce(string $url, array $key, array $form, ?string $nonce = null): Response
     {
         try {
-            $response = $this->bluesky->serviceRequest($url)->asForm()
+            $response = $this->atproto->to($url)->asForm()
                 ->withHeader('DPoP', $this->dpop->proof('POST', $url, $key, nonce: $nonce))
                 ->post($url, $form);
         } catch (ConnectionException $e) {
@@ -283,7 +289,7 @@ class BlueskyOAuthConnector
         }
 
         if ($response->status() === 400 && $freshNonce !== null && $freshNonce !== $nonce && str_contains((string) $response->body(), 'use_dpop_nonce')) {
-            return $this->bluesky->serviceRequest($url)->asForm()
+            return $this->atproto->to($url)->asForm()
                 ->withHeader('DPoP', $this->dpop->proof('POST', $url, $key, nonce: $freshNonce))
                 ->post($url, $form);
         }

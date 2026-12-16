@@ -392,3 +392,47 @@ test('bluesky oauth requests to the pds and authorization server are pinned, ski
             ->and($options['allow_redirects'] ?? null)->toBeFalse();
     }
 });
+
+test('bluesky oauth discovery follows a redirect to a public host', function () {
+    blueskyOAuthOwner();
+    fakeDns(['pds.example' => ['93.184.216.34'], 'auth.example' => ['93.184.216.35'], 'moved.example' => ['93.184.216.36']]);
+
+    Http::fake(function (Request $request) {
+        $url = $request->url();
+
+        return match (true) {
+            $url === 'https://pds.example/.well-known/oauth-protected-resource' => Http::response('', 301, ['Location' => 'https://moved.example/resource']),
+            $url === 'https://moved.example/resource' => Http::response(['authorization_servers' => ['https://auth.example']]),
+            $url === 'https://auth.example/.well-known/oauth-authorization-server' => Http::response('', 308, ['Location' => '/metadata']),
+            $url === 'https://auth.example/metadata' => Http::response([
+                'issuer' => 'https://auth.example',
+                'authorization_endpoint' => 'https://auth.example/oauth/authorize',
+                'token_endpoint' => 'https://auth.example/oauth/token',
+                'pushed_authorization_request_endpoint' => 'https://auth.example/oauth/par',
+            ]),
+            $url === 'https://auth.example/oauth/par' => Http::response(['request_uri' => 'urn:request:789'], 201),
+            default => Http::response([], 404),
+        };
+    });
+
+    test()->get(route('accounts.bluesky.oauth', ['pds_url' => 'https://pds.example']))
+        ->assertRedirect('https://auth.example/oauth/authorize?client_id='.urlencode(route('oauth.bluesky.metadata')).'&request_uri=urn%3Arequest%3A789');
+});
+
+test('bluesky oauth discovery refuses a redirect to an internal address', function () {
+    blueskyOAuthOwner();
+    fakeDns(['pds.example' => ['93.184.216.34'], 'inside.example' => ['192.168.1.10']]);
+
+    Http::fake(function (Request $request) {
+        return $request->url() === 'https://pds.example/.well-known/oauth-protected-resource'
+            ? Http::response('', 302, ['Location' => 'https://inside.example/resource'])
+            : Http::response([], 404);
+    });
+
+    test()->from(route('accounts.index'))
+        ->get(route('accounts.bluesky.oauth', ['pds_url' => 'https://pds.example']))
+        ->assertRedirect(route('accounts.index'))
+        ->assertSessionHas('error');
+
+    Http::assertNotSent(fn (Request $request): bool => str_starts_with($request->url(), 'https://inside.example'));
+});

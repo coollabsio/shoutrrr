@@ -144,3 +144,57 @@ test('requests to a user-chosen pds are pinned to the checked address, skip prox
             ->and($sent['allow_redirects'] ?? null)->toBeFalse();
     }
 });
+
+test('handle resolution follows a redirect to a public host, pinned to its checked address', function () {
+    fakeDns(['example.com' => ['93.184.216.34'], 'moved.example' => ['93.184.216.40']]);
+    $sent = [];
+    Http::fake(function ($request, array $options) use (&$sent) {
+        $sent[$request->url()] = $options['curl'] ?? null;
+
+        return match (true) {
+            str_starts_with($request->url(), 'https://example.com/') => Http::response('', 302, ['Location' => 'https://moved.example/resolve']),
+            $request->url() === 'https://moved.example/resolve' => Http::response(['did' => 'did:plc:moved']),
+            default => Http::response([], 400),
+        };
+    });
+
+    expect(connector()->resolveDid('ada.example.com'))->toBe('did:plc:moved')
+        ->and($sent['https://moved.example/resolve'])->toBe([CURLOPT_RESOLVE => ['moved.example:443:93.184.216.40']]);
+});
+
+test('handle resolution refuses a redirect to an internal, plain-http or too-distant target', function (string $location, array $dns) {
+    fakeDns(['example.com' => ['93.184.216.34'], 'ada.example.com' => ['93.184.216.35'], ...$dns]);
+    Http::fake(function ($request) use ($location) {
+        return match (true) {
+            str_starts_with($request->url(), 'https://example.com/'), str_starts_with($request->url(), 'https://ada.example.com/') => Http::response('', 302, ['Location' => $location]),
+            str_starts_with($request->url(), 'https://hop') => Http::response('', 307, ['Location' => 'https://hop'.((int) substr((string) parse_url($request->url(), PHP_URL_HOST), 3) + 1).'.example/']),
+            str_starts_with($request->url(), 'https://public.api.bsky.app/') => Http::response([], 400),
+            default => Http::response(['did' => 'did:plc:reached']),
+        };
+    });
+
+    expect(connector()->resolveDid('ada.example.com'))->toBeNull();
+})->with([
+    'name resolving to a private address' => ['https://inside.example/resolve', ['inside.example' => ['10.0.0.5']]],
+    'metadata ip literal' => ['https://169.254.169.254/latest', []],
+    'plain http' => ['http://moved.example/resolve', ['moved.example' => ['93.184.216.40']]],
+    'more than three hops' => ['https://hop1.example/', ['hop1.example' => ['93.184.216.41'], 'hop2.example' => ['93.184.216.42'], 'hop3.example' => ['93.184.216.43'], 'hop4.example' => ['93.184.216.44'], 'hop5.example' => ['93.184.216.45']]],
+]);
+
+test('connect sends the session token only while the profile request stays on the pds', function () {
+    fakeDns(['pds.example' => ['93.184.216.34'], 'cdn.example' => ['93.184.216.50']]);
+    Http::fake(function ($request) {
+        return match (true) {
+            str_ends_with($request->url(), '/xrpc/com.atproto.server.createSession') => Http::response(['did' => 'did:plc:abc', 'handle' => 'ada.example.com', 'accessJwt' => 'access-jwt', 'refreshJwt' => 'r']),
+            str_starts_with($request->url(), 'https://pds.example/xrpc/app.bsky.actor.getProfile') => Http::response('', 302, ['Location' => 'https://cdn.example/profile']),
+            $request->url() === 'https://cdn.example/profile' => Http::response(['handle' => 'ada.example.com', 'displayName' => 'Ada']),
+            default => Http::response([], 400),
+        };
+    });
+
+    $data = connector()->connect('did:plc:abc', 'app-pass-1234', 'https://pds.example');
+
+    expect($data->displayName)->toBe('Ada');
+    Http::assertSent(fn ($request): bool => str_starts_with($request->url(), 'https://pds.example/xrpc/app.bsky.actor.getProfile') && $request->hasHeader('Authorization'));
+    Http::assertSent(fn ($request): bool => $request->url() === 'https://cdn.example/profile' && ! $request->hasHeader('Authorization'));
+});

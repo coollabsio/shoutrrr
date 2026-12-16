@@ -6,9 +6,10 @@ namespace App\Services\ConnectedAccounts;
 
 use App\Dto\ConnectedAccount\ConnectedAccountData;
 use App\Enums\Platform;
-use App\Support\PublicUrlGuard;
+use App\Services\Atproto\AtprotoHttp;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use RuntimeException;
 use Throwable;
 
@@ -18,11 +19,11 @@ class BlueskyConnector
 
     private const string APPVIEW = 'https://public.api.bsky.app';
 
-    private readonly PublicUrlGuard $guard;
+    private readonly AtprotoHttp $atproto;
 
-    public function __construct(private readonly HttpFactory $http, ?PublicUrlGuard $guard = null)
+    public function __construct(private readonly HttpFactory $http, ?AtprotoHttp $atproto = null)
     {
-        $this->guard = $guard ?? app(PublicUrlGuard::class);
+        $this->atproto = $atproto ?? app(AtprotoHttp::class);
     }
 
     public function connect(string $identifier, string $appPassword, ?string $pdsUrl = null): ConnectedAccountData
@@ -30,9 +31,9 @@ class BlueskyConnector
         $identifier = $this->normalizeIdentifier($identifier);
         $pds = $this->resolvePds($identifier, $pdsUrl);
 
-        // serviceRequest() guards the resolved endpoint too (not just a user override)
+        // AtprotoHttp guards the resolved endpoint too (not just a user override)
         // before credentials go to it: the DID-document endpoint is attacker-influenceable.
-        $sessionResponse = $this->serviceRequest($pds)
+        $sessionResponse = $this->atproto->to($pds)
             ->timeout(10)
             ->connectTimeout(5)
             ->acceptJson()
@@ -52,12 +53,14 @@ class BlueskyConnector
             throw new RuntimeException('Bluesky did not return an account identity.');
         }
 
-        $profileResponse = $this->serviceRequest($pds)
-            ->timeout(10)
-            ->connectTimeout(5)
-            ->withToken((string) $session['accessJwt'])
-            ->acceptJson()
-            ->get($pds.'/xrpc/app.bsky.actor.getProfile', ['actor' => $did]);
+        $profileResponse = $this->atproto->get(
+            $pds.'/xrpc/app.bsky.actor.getProfile',
+            ['actor' => $did],
+            fn (PendingRequest $request, bool $onPds): PendingRequest => ($onPds ? $request->withToken((string) $session['accessJwt']) : $request)
+                ->timeout(10)
+                ->connectTimeout(5)
+                ->acceptJson(),
+        );
 
         /** @var array<string, mixed> $profile */
         $profile = $profileResponse->successful() ? (array) $profileResponse->json() : [];
@@ -133,45 +136,14 @@ class BlueskyConnector
      */
     public function assertSafeServiceUrl(string $url): void
     {
-        $this->serviceTransport($url);
-    }
-
-    /**
-     * A request to a service whose host the user influences (a PDS, a handle's
-     * domain, an authorization server). The host is resolved and checked, and the
-     * connection is pinned to the checked address, so a rebinding DNS answer, an
-     * environment proxy or a redirect cannot reach an internal address.
-     *
-     * @throws RuntimeException when the endpoint is not a safe public https URL
-     */
-    public function serviceRequest(string $url): PendingRequest
-    {
-        return $this->http->withOptions($this->serviceTransport($url));
-    }
-
-    /**
-     * @return array{allow_redirects: false, proxy: '', decode_content: false, curl: array<int, list<string>>}
-     *
-     * @throws RuntimeException
-     */
-    private function serviceTransport(string $url): array
-    {
-        if (parse_url($url, PHP_URL_SCHEME) !== 'https') {
-            throw new RuntimeException('The Bluesky service URL must use https.');
-        }
-
-        $host = parse_url($url, PHP_URL_HOST);
-
-        if (! is_string($host) || $host === '' || parse_url($url, PHP_URL_USER) !== null) {
-            throw new RuntimeException('That Bluesky service URL is not allowed.');
-        }
-
-        return $this->guard->requestOptions($url);
+        $this->atproto->assertAllowed($url);
     }
 
     private function resolveHandleToDid(string $handle): ?string
     {
-        $did = $this->resolveHandleAt($this->http->acceptJson(), self::APPVIEW, $handle);
+        $response = $this->http->timeout(5)->connectTimeout(3)->acceptJson()
+            ->get(self::APPVIEW.'/xrpc/com.atproto.identity.resolveHandle', ['handle' => $handle]);
+        $did = $this->didFrom($response);
 
         if ($did !== null) {
             return $did;
@@ -186,12 +158,17 @@ class BlueskyConnector
 
         foreach ($candidates as $service) {
             try {
-                $request = $this->serviceRequest($service);
+                $response = $this->atproto->get(
+                    $service.'/xrpc/com.atproto.identity.resolveHandle',
+                    ['handle' => $handle],
+                    fn (PendingRequest $request): PendingRequest => $request->timeout(5)->connectTimeout(3)->acceptJson(),
+                );
             } catch (RuntimeException) {
+                // A refused host or redirect hop: try the next candidate.
                 continue;
             }
 
-            $did = $this->resolveHandleAt($request, $service, $handle);
+            $did = $this->didFrom($response);
 
             if ($did !== null) {
                 return $did;
@@ -201,14 +178,8 @@ class BlueskyConnector
         return null;
     }
 
-    private function resolveHandleAt(PendingRequest $request, string $service, string $handle): ?string
+    private function didFrom(Response $response): ?string
     {
-        $response = $request
-            ->timeout(5)
-            ->connectTimeout(3)
-            ->acceptJson()
-            ->get($service.'/xrpc/com.atproto.identity.resolveHandle', ['handle' => $handle]);
-
         $did = $response->successful() ? $response->json('did') : null;
 
         return is_string($did) && str_starts_with($did, 'did:') ? $did : null;
