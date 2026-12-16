@@ -9,6 +9,7 @@ use App\Models\ConnectedAccountSecret;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
 use App\Services\Atproto\DPoP;
+use App\Services\ConnectedAccounts\BlueskyConnector;
 use App\Services\Engagement\Connectors\BlueskyEngagementConnector;
 use App\Services\Messaging\Connectors\BlueskyDirectMessageConnector;
 use App\Services\Metrics\Connectors\BlueskyMetricsConnector;
@@ -169,4 +170,25 @@ test('bluesky appview requests pass the guard and are pinned', function () {
     foreach ($sent as $entry) {
         expect($entry['options']['curl'][CURLOPT_RESOLVE] ?? null)->toBe(['public.api.bsky.app:443:18.218.53.41']);
     }
+});
+
+test('a self-hoster can allow a pds on a private address', function () {
+    config(['services.bluesky.allow_private_networks' => true]);
+    $sent = recordStoredPdsRequests();
+
+    $result = app(BlueskyPublishConnector::class)->publish(storedPdsPublishContext('https://pds.example'));
+
+    expect($result->isSuccessful())->toBeTrue();
+    $toPds = array_values(array_filter($sent->getArrayCopy(), fn (array $entry): bool => str_starts_with($entry['url'], 'https://pds.example/')));
+    expect($toPds)->not->toBe([])
+        ->and($toPds[0]['options']['curl'][CURLOPT_RESOLVE] ?? null)->toBe(['pds.example:443:10.0.0.5']);
+});
+
+test('allowing private networks still requires https', function () {
+    config(['services.bluesky.allow_private_networks' => true]);
+
+    expect(fn () => app(BlueskyConnector::class)->resolvePds('ada.example.com', 'http://pds.example'))
+        ->toThrow(RuntimeException::class, 'must use https');
+    expect(fn () => app(BlueskyConnector::class)->resolvePds('ada.example.com', 'https://pds.example'))
+        ->not->toThrow(RuntimeException::class);
 });

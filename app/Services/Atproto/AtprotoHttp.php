@@ -23,6 +23,8 @@ use RuntimeException;
  * document, a handle, OAuth metadata) and their DNS can change after connect,
  * so a rebinding answer, an environment proxy or a redirect cannot reach an
  * internal address. Bluesky's own hosts go through the same check and pass it.
+ * Self-hosters can allow private addresses (services.bluesky.allow_private_networks);
+ * https is required either way.
  *
  * A host that does not resolve fails like an unreachable one
  * (ConnectionException); a refused host throws RuntimeException.
@@ -93,6 +95,6 @@ class AtprotoHttp
             throw new RuntimeException('That Bluesky service URL is not allowed.');
         }
 
-        return $this->guard->requestOptions($url);
+        return $this->guard->requestOptions($url, (bool) config('services.bluesky.allow_private_networks'));
     }
 }
