@@ -5,6 +5,15 @@ use App\Services\ConnectedAccounts\BlueskyConnector;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Facades\Http;
 
+beforeEach(function (): void {
+    fakeDns([
+        'bsky.social' => ['18.218.53.40'],
+        'pds.example' => ['93.184.216.34'],
+        'pds.example.com' => ['93.184.216.34'],
+        'pds.host' => ['93.184.216.36'],
+    ]);
+});
+
 function connector(): BlueskyConnector
 {
     return new BlueskyConnector(app(HttpFactory::class));
@@ -74,4 +83,64 @@ test('connect creates a session and returns a dto with the app password and sess
         ->and($data->authMethod)->toBe('app_password')
         ->and($data->appPassword)->toBe('app-pass-1234')
         ->and($data->session)->toMatchArray(['accessJwt' => 'access-jwt', 'refreshJwt' => 'refresh-jwt']);
+});
+
+test('a service url whose name resolves to an internal address is refused', function (string $address) {
+    fakeDns(['pds.example' => [$address]]);
+
+    expect(fn () => connector()->resolvePds('ada.example.com', 'https://pds.example'))
+        ->toThrow(RuntimeException::class, 'That host resolves to a private or reserved address.');
+})->with(['loopback' => '127.0.0.1', 'metadata' => '169.254.169.254', 'private' => '10.0.0.5']);
+
+test('connect sends no credentials to a did document pds that resolves to an internal address', function () {
+    fakeDns(['evil.example' => ['10.0.0.5']]);
+    Http::fake([
+        '*xrpc/com.atproto.identity.resolveHandle*' => Http::response(['did' => 'did:plc:abc']),
+        '*plc.directory/did:plc:abc' => Http::response([
+            'service' => [['type' => 'AtprotoPersonalDataServer', 'serviceEndpoint' => 'https://evil.example']],
+        ]),
+        '*' => Http::response(['did' => 'did:plc:abc', 'accessJwt' => 'jwt']),
+    ]);
+
+    expect(fn () => connector()->connect('ada.example.com', 'app-pass-1234'))
+        ->toThrow(RuntimeException::class, 'That host resolves to a private or reserved address.');
+
+    Http::assertNotSent(fn ($request): bool => str_starts_with($request->url(), 'https://evil.example'));
+});
+
+test('handle resolution skips handle domains that resolve to an internal address', function () {
+    fakeDns(['evil.example' => ['127.0.0.1'], 'ada.evil.example' => ['169.254.169.254']]);
+    Http::fake(['*' => Http::response([], 400)]);
+
+    expect(connector()->resolveDid('ada.evil.example'))->toBeNull();
+
+    Http::assertSent(fn ($request): bool => str_starts_with($request->url(), 'https://public.api.bsky.app/'));
+    Http::assertNotSent(fn ($request): bool => str_contains($request->url(), 'evil.example/'));
+});
+
+test('requests to a user-chosen pds are pinned to the checked address, skip proxies and redirects', function () {
+    fakeDns(['pds.example' => ['93.184.216.34']]);
+    $options = [];
+    Http::fake(function ($request, array $sent) use (&$options) {
+        $options[$request->url()] = $sent;
+
+        return Http::response([
+            'did' => 'did:plc:abc',
+            'handle' => 'ada.example.com',
+            'accessJwt' => 'access-jwt',
+            'refreshJwt' => 'refresh-jwt',
+        ]);
+    });
+
+    connector()->connect('did:plc:abc', 'app-pass-1234', 'https://pds.example');
+
+    $pdsRequests = array_filter($options, fn (string $url): bool => str_starts_with($url, 'https://pds.example/'), ARRAY_FILTER_USE_KEY);
+
+    expect($pdsRequests)->toHaveCount(2);
+
+    foreach ($pdsRequests as $sent) {
+        expect($sent['curl'][CURLOPT_RESOLVE] ?? null)->toBe(['pds.example:443:93.184.216.34'])
+            ->and($sent['proxy'] ?? null)->toBe('')
+            ->and($sent['allow_redirects'] ?? null)->toBeFalse();
+    }
 });

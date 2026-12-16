@@ -29,6 +29,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Pipeline\Pipeline;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Testing\Fluent\AssertableJson;
 use Laravel\Mcp\Server\Testing\TestResponse;
@@ -137,6 +138,19 @@ function fakeDns(array $hosts): void
             return $this->hosts[$host] ?? [];
         }
     });
+}
+
+/**
+ * Keep Bluesky account discovery off the network: handles do not resolve, so the
+ * connector falls back to bsky.social, which resolves to a public address. Extra
+ * hosts join the DNS table.
+ *
+ * @param  array<string, list<string>>  $hosts
+ */
+function fakeBlueskyDiscovery(array $hosts = []): void
+{
+    fakeDns(['bsky.social' => ['18.218.53.40'], ...$hosts]);
+    Http::fake(['*xrpc/com.atproto.identity.resolveHandle*' => Http::response([], 400)]);
 }
 
 /**

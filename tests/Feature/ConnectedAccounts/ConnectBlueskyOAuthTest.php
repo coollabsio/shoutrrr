@@ -10,6 +10,14 @@ use App\Services\ConnectedAccounts\BlueskyOAuthConnector;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
+beforeEach(function (): void {
+    fakeDns([
+        'bsky.social' => ['18.218.53.40'],
+        'pds.example' => ['93.184.216.34'],
+        'auth.example' => ['93.184.216.35'],
+    ]);
+});
+
 function blueskyOAuthOwner(): array
 {
     $user = User::factory()->create(['email_verified_at' => now()]);
@@ -273,4 +281,114 @@ test('bluesky oauth callback stores an oauth account', function () {
         ->and($account->secret->refresh_token)->toBe('refresh-oauth')
         ->and($account->secret->session)->toHaveKeys(['pds', 'auth_server', 'token_endpoint', 'dpop_private_jwk'])
         ->and($account->secret->session['pds'])->toBe('https://pds.example');
+});
+
+test('bluesky oauth refuses a pds whose name resolves to an internal address', function () {
+    blueskyOAuthOwner();
+    fakeDns(['pds.example' => ['169.254.169.254']]);
+    fakeDefaultBlueskyOAuthDiscovery();
+
+    test()->from(route('accounts.index'))
+        ->get(route('accounts.bluesky.oauth', ['pds_url' => 'https://pds.example']))
+        ->assertRedirect(route('accounts.index'))
+        ->assertSessionHas('error');
+
+    Http::assertNotSent(fn (Request $request): bool => str_starts_with($request->url(), 'https://pds.example'));
+});
+
+test('bluesky oauth refuses a discovered authorization server whose name resolves to an internal address', function () {
+    blueskyOAuthOwner();
+    fakeDns(['pds.example' => ['93.184.216.34'], 'auth.example' => ['10.0.0.5']]);
+
+    Http::fake(function (Request $request) {
+        return $request->url() === 'https://pds.example/.well-known/oauth-protected-resource'
+            ? Http::response(['authorization_servers' => ['https://auth.example']])
+            : Http::response([], 404);
+    });
+
+    test()->from(route('accounts.index'))
+        ->get(route('accounts.bluesky.oauth', ['pds_url' => 'https://pds.example']))
+        ->assertRedirect(route('accounts.index'))
+        ->assertSessionHas('error');
+
+    Http::assertNotSent(fn (Request $request): bool => str_starts_with($request->url(), 'https://auth.example'));
+});
+
+test('bluesky oauth callback refuses a token endpoint that now resolves to an internal address', function () {
+    blueskyOAuthOwner();
+    fakeDefaultBlueskyOAuthDiscovery();
+
+    test()->get(route('accounts.bluesky.oauth'));
+    $state = array_key_first(session('accounts.bluesky.oauth'));
+
+    fakeDns(['bsky.social' => ['127.0.0.1']]);
+
+    test()->from(route('accounts.index'))->get(route('accounts.bluesky.oauth.callback', [
+        'state' => $state,
+        'code' => 'code-123',
+        'iss' => 'https://bsky.social',
+    ]))->assertRedirect(route('accounts.index'))->assertSessionHas('error');
+
+    Http::assertNotSent(fn (Request $request): bool => $request->url() === 'https://bsky.social/oauth/token');
+    expect(ConnectedAccount::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('bluesky oauth callback refuses a did document pds that resolves to an internal address', function () {
+    blueskyOAuthOwner();
+    fakeDefaultBlueskyOAuthDiscovery();
+
+    test()->get(route('accounts.bluesky.oauth'));
+    $state = array_key_first(session('accounts.bluesky.oauth'));
+
+    fakeDns(['bsky.social' => ['18.218.53.40'], 'pds.example' => ['10.0.0.5']]);
+
+    test()->from(route('accounts.index'))->get(route('accounts.bluesky.oauth.callback', [
+        'state' => $state,
+        'code' => 'code-123',
+        'iss' => 'https://bsky.social',
+    ]))->assertRedirect(route('accounts.index'))->assertSessionHas('error');
+
+    expect(ConnectedAccount::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('bluesky oauth requests to the pds and authorization server are pinned, skip proxies and redirects', function () {
+    blueskyOAuthOwner();
+    $recorded = [];
+
+    Http::fake(function (Request $request, array $options) use (&$recorded) {
+        $url = $request->url();
+        $recorded[] = [$url, $options];
+
+        return match (true) {
+            $url === 'https://pds.example/.well-known/oauth-protected-resource' => Http::response([
+                'authorization_servers' => ['https://auth.example'],
+            ]),
+            $url === 'https://auth.example/.well-known/oauth-authorization-server' => Http::response([
+                'issuer' => 'https://auth.example',
+                'authorization_endpoint' => 'https://auth.example/oauth/authorize',
+                'token_endpoint' => 'https://auth.example/oauth/token',
+                'pushed_authorization_request_endpoint' => 'https://auth.example/oauth/par',
+            ]),
+            $url === 'https://auth.example/oauth/par' => Http::response(['request_uri' => 'urn:request:456'], 201),
+            default => Http::response([], 404),
+        };
+    });
+
+    test()->get(route('accounts.bluesky.oauth', ['pds_url' => 'https://pds.example']))
+        ->assertRedirect();
+
+    $pins = [
+        'bsky.social' => 'bsky.social:443:18.218.53.40',
+        'pds.example' => 'pds.example:443:93.184.216.34',
+        'auth.example' => 'auth.example:443:93.184.216.35',
+    ];
+    $userInfluenced = array_filter($recorded, fn (array $entry): bool => parse_url($entry[0], PHP_URL_HOST) !== 'public.api.bsky.app');
+
+    expect($userInfluenced)->toHaveCount(4);
+
+    foreach ($userInfluenced as [$url, $options]) {
+        expect($options['curl'][CURLOPT_RESOLVE] ?? null)->toBe([$pins[parse_url($url, PHP_URL_HOST)]])
+            ->and($options['proxy'] ?? null)->toBe('')
+            ->and($options['allow_redirects'] ?? null)->toBeFalse();
+    }
 });

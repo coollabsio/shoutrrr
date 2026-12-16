@@ -9,6 +9,8 @@ use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
 use Illuminate\Support\Facades\Http;
 
+beforeEach(fn () => fakeBlueskyDiscovery());
+
 function blueskyOwner(): array
 {
     $user = User::factory()->create();

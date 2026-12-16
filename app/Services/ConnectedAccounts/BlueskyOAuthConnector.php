@@ -174,6 +174,10 @@ class BlueskyOAuthConnector
             $pds = $this->resolveDidToPds($did) ?? $pds;
         }
 
+        // Every later request for this account goes to the stored PDS, and the DID
+        // document that named it is under the account holder's control.
+        $this->bluesky->assertSafeServiceUrl($pds);
+
         $profile = $this->profile($did);
         $handle = (string) ($profile['handle'] ?? $context['identifier'] ?? $did);
         $expiresIn = (int) ($response->json('expires_in') ?? 0);
@@ -226,9 +230,7 @@ class BlueskyOAuthConnector
      */
     private function authorizationMetadata(string $pds): array
     {
-        $this->bluesky->assertSafeServiceUrl($pds);
-
-        $resource = $this->http->timeout(5)->connectTimeout(3)->acceptJson()
+        $resource = $this->bluesky->serviceRequest($pds)->timeout(5)->connectTimeout(3)->acceptJson()
             ->get($pds.'/.well-known/oauth-protected-resource');
 
         $authServer = $resource->json('authorization_servers.0');
@@ -236,9 +238,7 @@ class BlueskyOAuthConnector
             ? rtrim($authServer, '/')
             : $pds;
 
-        $this->bluesky->assertSafeServiceUrl($endpoint);
-
-        $response = $this->http->timeout(5)->connectTimeout(3)->acceptJson()
+        $response = $this->bluesky->serviceRequest($endpoint)->timeout(5)->connectTimeout(3)->acceptJson()
             ->get($endpoint.'/.well-known/oauth-authorization-server');
 
         if ($response->failed()) {
@@ -266,7 +266,7 @@ class BlueskyOAuthConnector
     private function postWithDpopNonce(string $url, array $key, array $form, ?string $nonce = null): Response
     {
         try {
-            $response = $this->http->asForm()
+            $response = $this->bluesky->serviceRequest($url)->asForm()
                 ->withHeader('DPoP', $this->dpop->proof('POST', $url, $key, nonce: $nonce))
                 ->post($url, $form);
         } catch (ConnectionException $e) {
@@ -283,7 +283,7 @@ class BlueskyOAuthConnector
         }
 
         if ($response->status() === 400 && $freshNonce !== null && $freshNonce !== $nonce && str_contains((string) $response->body(), 'use_dpop_nonce')) {
-            return $this->http->asForm()
+            return $this->bluesky->serviceRequest($url)->asForm()
                 ->withHeader('DPoP', $this->dpop->proof('POST', $url, $key, nonce: $freshNonce))
                 ->post($url, $form);
         }
