@@ -121,6 +121,29 @@ function parseServerBlocked(raw: unknown): AccountBlock[] {
     }));
 }
 
+/**
+ * The post a refused publish carries when another request already started it
+ * (409 "already publishing or published"), so the composer can show it.
+ */
+function parseServerPost(raw: unknown): PostView | null {
+    let data: unknown = raw;
+    if (typeof raw === 'string') {
+        try {
+            data = JSON.parse(raw);
+        } catch {
+            return null;
+        }
+    }
+    if (typeof data !== 'object' || data === null || !('post' in data)) {
+        return null;
+    }
+    const post = (data as { post?: unknown }).post;
+
+    return typeof post === 'object' && post !== null
+        ? (post as PostView)
+        : null;
+}
+
 type ShortcutEvent = Pick<
     KeyboardEvent,
     'altKey' | 'ctrlKey' | 'key' | 'metaKey' | 'shiftKey'
@@ -244,6 +267,19 @@ export function SubmitBar({
             response: { status: number; data: string },
             revert: () => void,
         ) => {
+            // Another tab or an earlier click already published it: show the
+            // server's post instead of the pre-submit draft.
+            const serverPost =
+                response.status === 409 ? parseServerPost(response.data) : null;
+            if (serverPost) {
+                toast.error(
+                    actionErrorMessage(response, 'Could not submit the post.'),
+                );
+                onServerPost(serverPost);
+                router.visit(ComposerController.show(id).url);
+
+                return;
+            }
             revert();
             if (response.status === 402) {
                 router.visit(billingRoute().url);

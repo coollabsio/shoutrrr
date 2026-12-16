@@ -6,10 +6,11 @@ import type { ScheduleTray } from '@/lib/compose/composer-state';
 
 import { SubmitBar } from '../submit-bar';
 
-const { post, put, toastError } = vi.hoisted(() => ({
+const { post, put, toastError, visit } = vi.hoisted(() => ({
     post: vi.fn(),
     put: vi.fn(),
     toastError: vi.fn(),
+    visit: vi.fn(),
 }));
 
 vi.mock('sonner', () => ({ toast: { error: toastError } }));
@@ -22,11 +23,13 @@ vi.mock('@inertiajs/react', async (importOriginal) => {
         Link: ({ children }: { children: React.ReactNode }) => (
             <a>{children}</a>
         ),
+        router: { visit },
         useHttp: () => ({ post, put, transform: vi.fn(), processing: false }),
     };
 });
 
 const revert = vi.fn();
+const onServerPost = vi.fn();
 const unhandledRejection = vi.fn();
 
 async function submit(
@@ -48,7 +51,7 @@ async function submit(
             onSaveDraft={onSaveDraft}
             onEnsurePost={onEnsurePost}
             onOptimisticSubmit={() => revert}
-            onServerPost={vi.fn()}
+            onServerPost={onServerPost}
             blockedAccounts={[]}
             limits={[]}
         />,
@@ -84,6 +87,8 @@ describe('SubmitBar failures', () => {
         post.mockReset();
         put.mockReset();
         revert.mockReset();
+        onServerPost.mockReset();
+        visit.mockReset();
         toastError.mockReset();
         unhandledRejection.mockReset();
         process.on('unhandledRejection', unhandledRejection);
@@ -163,6 +168,24 @@ describe('SubmitBar failures', () => {
 
         expect(revert).toHaveBeenCalled();
         expect(toastError).toHaveBeenCalledWith('Try again later.');
+        expect(unhandledRejection).not.toHaveBeenCalled();
+    });
+
+    it('shows the server state when the post is already publishing', async () => {
+        const serverPost = { id: 'post-1', status: 'publishing', targets: [] };
+        httpFailure(post, 409, {
+            message: 'This post is already publishing or published.',
+            post: serverPost,
+        });
+
+        await submit({ mode: 'now', pickedAt: null });
+
+        expect(revert).not.toHaveBeenCalled();
+        expect(onServerPost).toHaveBeenCalledWith(serverPost);
+        expect(visit).toHaveBeenCalledWith(expect.stringContaining('post-1'));
+        expect(toastError).toHaveBeenCalledWith(
+            'This post is already publishing or published.',
+        );
         expect(unhandledRejection).not.toHaveBeenCalled();
     });
 });
