@@ -31,6 +31,17 @@ final class UuidKey
     }
 
     /**
+     * The id as a list to match with whereIn() in a filter: empty when it is
+     * malformed, so the filter matches nothing.
+     *
+     * @return list<string>
+     */
+    public static function only(string $id): array
+    {
+        return Str::isUuid($id) ? [$id] : [];
+    }
+
+    /**
      * As find(), but a missing model is a 404, for a route binding.
      *
      * @template TModel of Model

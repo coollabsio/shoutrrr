@@ -27,7 +27,7 @@ final class CommentInbox
      * Scopes a reply query to the inbox view the filters describe. `status` is
      * the API's spelling (`unread|read|archived|all`) and, when given, wins over
      * the web's `unread`/`archived` flags. With neither, the view is everything
-     * not archived.
+     * not archived. A malformed id in a filter matches nothing.
      *
      * @param  array{account?: string|null, platform?: string|null, target?: string|null, post?: string|null, unread?: bool|null, archived?: bool|null, status?: string|null}  $filters
      * @return Closure(Builder<PostTargetReply>): Builder<PostTargetReply>
@@ -59,11 +59,11 @@ final class CommentInbox
             ->when($read, fn ($q) => $q->whereNotNull('read_at'))
             ->when($platform !== '', fn ($q) => $q->whereHas('target',
                 fn ($t) => $t->where('platform', $platform)))
-            ->when($target !== '', fn ($q) => $q->where('post_target_id', $target))
+            ->when($target !== '', fn ($q) => $q->whereIn('post_target_id', UuidKey::only($target)))
             ->when($post !== '', fn ($q) => $q->whereHas('target',
-                fn ($t) => $t->where('post_id', $post)))
+                fn ($t) => $t->whereIn('post_id', UuidKey::only($post))))
             ->when($account !== '', fn ($q) => $q->whereHas('target',
-                fn ($t) => $t->where('connected_account_id', $account)));
+                fn ($t) => $t->whereIn('connected_account_id', UuidKey::only($account))));
     }
 
     /**

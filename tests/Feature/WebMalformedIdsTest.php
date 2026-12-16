@@ -12,6 +12,7 @@ use App\Models\PostTarget;
 use App\Models\PostTargetReply;
 use App\Models\Webhook;
 use App\Models\Workspace;
+use Inertia\Testing\AssertableInertia as Assert;
 
 /*
  * The web side of tests/Feature/Api/MalformedIdsTest.php. Postgres refuses a
@@ -117,18 +118,23 @@ test('a malformed id in the fields of a web form is a 422 on its field', functio
     ];
 });
 
-test('a malformed id in a web filter finds nothing', function (string $path): void {
+test('a malformed id in a web filter finds nothing', function (string $path, ?string $deferred): void {
     $fixtures = webMalformedIdsFixtures();
     $queries = queriesBinding('not-a-uuid');
 
-    $this->get(webMalformedIdsPath($path, $fixtures))->assertOk();
+    $page = $this->get(webMalformedIdsPath($path, $fixtures))->assertOk();
 
+    if ($deferred !== null) {
+        $page->assertInertia(fn (Assert $inertia): Assert => $inertia->reloadOnly($deferred));
+    }
     expect($queries->getArrayCopy())->toBe([]);
 })->with([
-    'posts by account set' => ['/posts?set=not-a-uuid'],
-    'comments by account, target and post' => ['/engagement?account=not-a-uuid&target=not-a-uuid&post=not-a-uuid'],
-    'usage by workspace' => ['/settings/instance/usage?workspace=not-a-uuid'],
-    'a delivery' => ['/settings/workspace/webhooks?webhook={webhook}&delivery=not-a-uuid'],
+    'posts by account set' => ['/posts?set=not-a-uuid', 'posts'],
+    'comments by account' => ['/engagement?account=not-a-uuid', 'replies'],
+    'comments by target' => ['/engagement?target=not-a-uuid', 'replies'],
+    'comments by post' => ['/engagement?post=not-a-uuid', 'replies'],
+    'usage by workspace' => ['/settings/instance/usage?workspace=not-a-uuid', null],
+    'a delivery' => ['/settings/workspace/webhooks?webhook={webhook}&delivery=not-a-uuid', null],
 ]);
 
 test('switching to a malformed workspace id is refused like a workspace of someone else', function (): void {

@@ -19,11 +19,11 @@ use App\Services\Posts\PostDuplicator;
 use App\Services\Posts\PostStaleWriteException;
 use App\Support\PostListItem;
 use App\Support\PostView;
+use App\Support\UuidKey;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -48,7 +48,7 @@ class PostController extends Controller
         // keep the two queries from drifting apart. A malformed set id finds
         // nothing without reaching the query, which Postgres would refuse.
         $applyFilters = fn ($query) => $query
-            ->when($set !== '', fn ($q2) => $q2->whereIn('account_set_id', Str::isUuid($set) ? [$set] : []))
+            ->when($set !== '', fn ($q2) => $q2->whereIn('account_set_id', UuidKey::only($set)))
             ->when($platform !== '', fn ($q2) => $q2->whereHas('targets',
                 fn ($t) => $t->where('platform', $platform)))
             ->when($q !== '', fn ($q2) => $q2->whereLike('base_text', "%{$q}%"));
