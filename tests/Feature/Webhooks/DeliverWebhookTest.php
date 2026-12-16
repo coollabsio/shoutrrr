@@ -642,12 +642,14 @@ test('when the queue drops one notice of a turned-off webhook, no one is told tw
     });
 
     runDelivery(pendingDeliveryFor($webhook));
-    foreach (range(1, 4) as $ignored) {
-        Artisan::call('queue:work', ['connection' => 'database', '--stop-when-empty' => true, '--sleep' => 0]);
+    // One job per call: a longer run stops after any job once this process is past the worker's memory limit.
+    foreach (range(1, 10) as $ignored) {
+        Artisan::call('queue:work', ['connection' => 'database', '--once' => true, '--sleep' => 0]);
         $this->travel(1)->hour();
     }
 
-    expect($pushes)->toBeGreaterThan(2)
+    expect(DB::table('jobs')->count())->toBe(0)
+        ->and($pushes)->toBeGreaterThan(2)
         ->and(DB::table('notifications')->where('type', WebhookDisabledNotification::class)->pluck('notifiable_id')->sort()->values()->all())
         ->toBe(collect([$webhook->workspace->owner_id, $creator->id])->sort()->values()->all());
 });
