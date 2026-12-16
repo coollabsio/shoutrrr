@@ -128,8 +128,8 @@ class PostActionsController extends Controller
         }
 
         if (! $model->claimForPublishing()) {
-            // Another call published or deleted it since it was read above.
-            return $this->refuseDeleted($model->fresh() ?? $model) ?? $this->refuseAlreadySent($model);
+            // Another call published or deleted it since it was read above; a deleted draft is gone for good.
+            return $this->refuseDeleted($model->fresh() ?? $model->forceFill(['status' => PostStatus::Deleted])) ?? $this->refuseAlreadySent($model);
         }
 
         $dispatcher->dispatchForPost($model);

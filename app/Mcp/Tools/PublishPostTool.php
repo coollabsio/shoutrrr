@@ -69,8 +69,8 @@ class PublishPostTool extends WorkspaceTool
             }
 
             if (! $post->claimForPublishing()) {
-                // Another call published or deleted it since it was read above.
-                return $this->refuseDeleted($post->fresh() ?? $post) ?? Response::error('This post is already publishing or published.');
+                // Another call published or deleted it since it was read above; a deleted draft is gone for good.
+                return $this->refuseDeleted($post->fresh() ?? $post->forceFill(['status' => PostStatus::Deleted])) ?? Response::error('This post is already publishing or published.');
             }
 
             $dispatcher->dispatchForPost($post);

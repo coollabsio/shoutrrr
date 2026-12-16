@@ -122,3 +122,19 @@ test('publish_post_now refuses when another call publishes or deletes the post f
     'publishing' => [PostStatus::Publishing, 'This post is already publishing or published.'],
     'deleted' => [PostStatus::Deleted, 'This post was deleted.'],
 ]);
+
+test('publish_post_now says the post was deleted when a draft is removed before it is claimed', function (): void {
+    Queue::fake();
+    [$user, $workspace] = mcpActor();
+    $post = Post::factory()->for($workspace)->create();
+    addPublishableTarget($post);
+
+    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class)])->makePartial();
+    $readiness->shouldReceive('ensurePublishable')->andReturnUsing(fn () => Post::query()->findOrFail($post->id)->delete());
+    app()->instance(PostReadiness::class, $readiness);
+
+    ShoutrrrServer::actingAs($user)->tool(PublishPostTool::class, ['post_id' => $post->id, 'confirm' => true])
+        ->assertHasErrors(['This post was deleted.']);
+
+    Queue::assertNotPushed(PublishPostTarget::class);
+});

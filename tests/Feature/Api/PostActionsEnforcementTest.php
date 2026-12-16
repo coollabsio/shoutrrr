@@ -141,6 +141,23 @@ test('rest publish refuses when another call publishes or deletes the post first
     'deleted' => [PostStatus::Deleted, 'This post was deleted.'],
 ]);
 
+test('rest publish says the post was deleted when a draft is removed before it is claimed', function (): void {
+    Queue::fake();
+    [$user, $workspace, $token] = issuedKey();
+    $post = Post::factory()->for($workspace)->create(['author_id' => $user->id]);
+    addPublishableTarget($post);
+
+    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class)])->makePartial();
+    $readiness->shouldReceive('ensurePublishable')->andReturnUsing(fn () => Post::query()->findOrFail($post->id)->delete());
+    app()->instance(PostReadiness::class, $readiness);
+
+    $this->withToken($token)->postJson("/api/v1/posts/{$post->id}/publish")
+        ->assertStatus(409)
+        ->assertJsonPath('message', 'This post was deleted.');
+
+    Queue::assertNothingPushed();
+});
+
 test('a publishable post still schedules and queues', function (): void {
     [$user, $workspace, $token] = issuedKey();
     $post = Post::factory()->for($workspace)->create(['author_id' => $user->id]);
