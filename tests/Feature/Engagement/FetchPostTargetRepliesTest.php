@@ -292,3 +292,41 @@ test('bluesky reply fetch does not refresh the single-use oauth token', function
     Http::assertNothingSent();
     expect($account->secret->refresh()->refresh_token)->toBe('old-refresh');
 });
+
+test('a bluesky reply import that fails part way leaves the next poll able to fetch what it missed', function () {
+    $this->freezeSecond();
+    $post = Post::factory()->create();
+    $account = ConnectedAccount::factory()->bluesky()->create(['remote_account_id' => 'did:owner']);
+    $target = PostTarget::factory()->for($post)->create([
+        'connected_account_id' => $account->id,
+        'platform' => Platform::Bluesky,
+        'remote_id' => 'at://did:owner/app.bsky.feed.post/root',
+        'remote_ids' => ['at://did:owner/app.bsky.feed.post/root'],
+    ]);
+
+    $node = fn (string $rkey, CarbonImmutable $at): array => ['post' => [
+        'uri' => "at://did:fan/app.bsky.feed.post/{$rkey}",
+        'cid' => "cid-{$rkey}",
+        'author' => ['did' => 'did:fan', 'handle' => 'fan.test'],
+        'record' => ['text' => "text of {$rkey}", 'createdAt' => $at->toIso8601ZuluString()],
+    ]];
+
+    // The thread lists the newer reply first; the connector keeps only replies after `since`.
+    Http::fake(['public.api.bsky.app/xrpc/app.bsky.feed.getPostThread*' => Http::response(['thread' => ['replies' => [
+        $node('newer', CarbonImmutable::now()->subMinutes(5)),
+        $node('older', CarbonImmutable::now()->subMinutes(10)),
+    ]]])]);
+    failNthInsert(PostTargetReply::class, 2);
+
+    $fetch = fn () => (new FetchPostTargetReplies($target))->handle(app(EngagementConnectorRegistry::class), app(TokenManager::class), app(ReplyPersister::class), app(InstanceSettings::class), app(WorkspaceSubscriptionGate::class));
+
+    expect($fetch)->toThrow(RuntimeException::class, 'insert 2 failed');
+    expect(PostTargetReply::withoutGlobalScopes()->count())->toBe(1);
+
+    $fetch();
+
+    expect(PostTargetReply::withoutGlobalScopes()->pluck('remote_reply_id')->sort()->values()->all())->toBe([
+        'at://did:fan/app.bsky.feed.post/newer',
+        'at://did:fan/app.bsky.feed.post/older',
+    ]);
+});

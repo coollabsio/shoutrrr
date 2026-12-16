@@ -119,6 +119,8 @@ class FetchPostTargetReplies implements ReleasableJob, ShouldBeUnique, ShouldQue
             ->where('is_ours', false)
             ->max('remote_created_at');
 
+        $fetchedAt = Date::now()->toImmutable();
+
         $result = $registry->for($target->platform)->fetchReplies(
             $account,
             $target,
@@ -145,7 +147,7 @@ class FetchPostTargetReplies implements ReleasableJob, ShouldBeUnique, ShouldQue
             return;
         }
 
-        $inserted = $persister->persist($target, $result);
+        $inserted = $persister->persist($target, $result, $fetchedAt);
 
         $this->logFetchOutcome(
             $target->platform->value,

@@ -15,6 +15,8 @@ use App\Services\Engagement\ReplyFetchCadence;
 use App\Services\Engagement\ReplyPersister;
 use App\Services\Publishing\TokenManager;
 use App\Support\InstanceSettings;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\Request;
 
 function runAccountFetch(ConnectedAccount $account): void
 {
@@ -97,4 +99,90 @@ test('it does not fetch replies for a disabled account', function () {
     runAccountFetch($account);
 
     Http::assertNothingSent();
+});
+
+/**
+ * Serve X's recent search the way X does: newest first, only tweets created at
+ * or after `start_time`. Replies are read from $replies on each call, so a test
+ * can add one mid-run.
+ *
+ * @param  ArrayObject<int, array{id: string, conversation: string, at: CarbonImmutable}>  $replies
+ */
+function serveXReplySearch(ArrayObject $replies, ?Closure $whileFetching = null): void
+{
+    Http::fake(['api.twitter.com/2/tweets/search/recent*' => function (Request $request) use ($replies, $whileFetching) {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+        $startTime = isset($query['start_time']) ? CarbonImmutable::parse((string) $query['start_time']) : null;
+
+        $tweets = collect($replies->getArrayCopy())
+            ->filter(fn (array $reply): bool => $startTime === null || $reply['at']->gte($startTime))
+            ->sortByDesc(fn (array $reply): int => $reply['at']->getTimestamp())
+            ->map(fn (array $reply): array => [
+                'id' => $reply['id'],
+                'text' => "text of {$reply['id']}",
+                'author_id' => '1',
+                'created_at' => $reply['at']->toIso8601ZuluString(),
+                'conversation_id' => $reply['conversation'],
+            ])
+            ->values()
+            ->all();
+
+        if ($whileFetching !== null) {
+            $whileFetching();
+        }
+
+        return Http::response([
+            'data' => $tweets,
+            'includes' => ['users' => [['id' => '1', 'username' => 'fan', 'name' => 'Fan']]],
+            'meta' => ['result_count' => count($tweets)],
+        ]);
+    }]);
+}
+
+test('a reply import that fails part way leaves the next poll able to fetch what it missed', function () {
+    $this->freezeSecond();
+    $account = xBatchAccountWithToken();
+    $account->forceFill(['token_expires_at' => now()->addMonth()])->save();
+    $target = xTargetFor($account, '500');
+
+    serveXReplySearch(new ArrayObject([
+        ['id' => '901', 'conversation' => '500', 'at' => CarbonImmutable::now()->subMinutes(10)],
+        ['id' => '902', 'conversation' => '500', 'at' => CarbonImmutable::now()->subMinutes(5)],
+    ]));
+    failNthInsert(PostTargetReply::class, 2);
+
+    expect(fn () => runAccountFetch($account))->toThrow(RuntimeException::class, 'insert 2 failed');
+    expect(PostTargetReply::withoutGlobalScopes()->count())->toBe(1);
+
+    $this->travel(3)->days();
+    runAccountFetch($account);
+
+    expect(PostTargetReply::withoutGlobalScopes()->where('post_target_id', $target->id)->pluck('remote_reply_id')->sort()->values()->all())
+        ->toBe(['901', '902']);
+});
+
+test('a reply posted while a poll of an empty post is under way is fetched by the next poll', function () {
+    $this->freezeSecond();
+    $account = xBatchAccountWithToken();
+    $account->forceFill(['token_expires_at' => now()->addMonth()])->save();
+    $target = xTargetFor($account, '500');
+    $pollStartedAt = CarbonImmutable::now();
+
+    // X answers as of the moment it got the request; a reply posted a moment
+    // later is not in that answer, and the run is still storing when it lands.
+    $replies = new ArrayObject;
+    serveXReplySearch($replies, function () use ($replies, $pollStartedAt): void {
+        if ($replies->count() === 0) {
+            $replies->append(['id' => '901', 'conversation' => '500', 'at' => $pollStartedAt->addSeconds(2)]);
+            $this->travelTo($pollStartedAt->addSeconds(5));
+        }
+    });
+
+    runAccountFetch($account);
+    expect(PostTargetReply::withoutGlobalScopes()->count())->toBe(0);
+
+    $this->travel(3)->days();
+    runAccountFetch($account);
+
+    expect(PostTargetReply::withoutGlobalScopes()->where('post_target_id', $target->id)->pluck('remote_reply_id')->all())->toBe(['901']);
 });

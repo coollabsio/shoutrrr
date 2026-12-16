@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Engagement;
 
+use App\Dto\Engagement\FetchedReply;
 use App\Dto\Engagement\ReplyFetchResult;
 use App\Events\CommentReceived;
 use App\Jobs\FetchAccountReplies;
@@ -11,6 +12,7 @@ use App\Jobs\FetchPostTargetReplies;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
 use App\Notifications\NewRepliesNotification;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Date;
 use Throwable;
@@ -27,9 +29,16 @@ use Throwable;
 class ReplyPersister
 {
     /**
+     * The next poll asks only for replies newer than the newest one stored, or, for
+     * a post with none, newer than `reply_fetched_at`. So replies are stored oldest
+     * first: a run that fails part way has then stored nothing newer than what it
+     * missed, and the next poll fetches that again. Already stored ones match by
+     * remote id.
+     *
+     * @param  CarbonInterface|null  $fetchedAt  when the platform was asked; a reply posted after it is not in $result
      * @return list<PostTargetReply> the freshly-inserted inbound replies
      */
-    public function persist(PostTarget $target, ReplyFetchResult $result): array
+    public function persist(PostTarget $target, ReplyFetchResult $result, ?CarbonInterface $fetchedAt = null): array
     {
         $post = $target->post()->withoutGlobalScopes()->first();
 
@@ -38,9 +47,11 @@ class ReplyPersister
         }
 
         $inserted = [];
+        $oldestFirst = $result->replies;
+        usort($oldestFirst, fn (FetchedReply $a, FetchedReply $b): int => $a->remoteCreatedAt <=> $b->remoteCreatedAt);
 
         try {
-            foreach ($result->replies as $fetched) {
+            foreach ($oldestFirst as $fetched) {
                 $reply = PostTargetReply::withoutGlobalScopes()->updateOrCreate(
                     ['post_target_id' => $target->id, 'remote_reply_id' => $fetched->remoteReplyId],
                     [
@@ -67,7 +78,7 @@ class ReplyPersister
             // empty-streak update into one write: grow the streak when a poll comes back
             // dry (cadence backs off), reset it to the fast cadence on any fresh reply.
             $target->forceFill([
-                'reply_fetched_at' => Date::now(),
+                'reply_fetched_at' => $fetchedAt ?? Date::now(),
                 'reply_fetch_empty_streak' => $inserted === [] ? $target->reply_fetch_empty_streak + 1 : 0,
             ])->save();
 

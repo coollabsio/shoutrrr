@@ -139,6 +139,8 @@ class FetchAccountReplies implements ReleasableJob, ShouldBeUnique, ShouldQueue
             }
         }
 
+        $fetchedAt = Date::now()->toImmutable();
+
         $results = $connector->fetchRepliesForConversations(
             $account,
             array_keys($targetByRoot),
@@ -164,7 +166,7 @@ class FetchAccountReplies implements ReleasableJob, ShouldBeUnique, ShouldQueue
                 continue;
             }
 
-            $inserted = $persister->persist($target, $result);
+            $inserted = $persister->persist($target, $result, $fetchedAt);
 
             $this->logFetchOutcome(
                 $account->platform->value,
