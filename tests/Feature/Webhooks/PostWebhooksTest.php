@@ -26,6 +26,7 @@ use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Models\Workspace;
 use App\Notifications\PostPublishedNotification;
+use App\Notifications\PublishFailedNotification;
 use App\Services\NativeRead\ExternalIngestService;
 use App\Services\Publishing\PostStatusRollup;
 use App\Services\Publishing\PublishDispatcher;
@@ -392,6 +393,8 @@ test('a first publish that cannot be queued fails the post with a reason instead
         ->toBe(array_fill(0, 2, [PostTargetStatus::Failed, ErrorKind::ServerError, 'Could not be queued for publishing. Try again.']))
         ->and($post->fresh()->status)->toBe(PostStatus::Failed)
         ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostFailed);
+    // The author hears about it the way they hear about any failed publish, once per account.
+    Notification::assertSentToTimes($user, PublishFailedNotification::class, 2);
 
     bindConnector(PublishResult::success(['111']));
     $this->postJson("/posts/{$post->id}/publish")->assertOk();
@@ -418,10 +421,11 @@ test('a first publish that stops half way fails only the targets it could not qu
         ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostPartiallyPublished);
 });
 
-test('a publish whose first job throws inline on the sync queue still finishes once', function (PostTargetStatus $before, ?string $otherError): void {
+test('a publish whose first job throws inline on the sync queue still finishes once', function (PostTargetStatus $before, ?string $otherError, int $failureNotices): void {
     $workspace = Workspace::factory()->create();
     Webhook::factory()->for($workspace)->create();
-    $post = publishingPost($workspace, [$before, $before]);
+    $author = User::factory()->create();
+    $post = publishingPost($workspace, [$before, $before], ['author_id' => $author->id]);
     bindConnector(fn () => throw new RuntimeException('connector crashed'));
 
     expect(fn () => app(PublishDispatcher::class)->dispatchForPost($post))->toThrow(RuntimeException::class, 'connector crashed');
@@ -431,9 +435,11 @@ test('a publish whose first job throws inline on the sync queue still finishes o
         ->and($post->targets()->pluck('error_message')->all())->toEqualCanonicalizing(['connector crashed', $otherError])
         ->and($post->fresh()->status)->toBe(PostStatus::Failed)
         ->and(WebhookDelivery::query()->sole()->event)->toBe(WebhookEvent::PostFailed);
+    // The inline job told the author about its own target; a target put back as it was is not news.
+    Notification::assertSentToTimes($author, PublishFailedNotification::class, $failureNotices);
 })->with([
-    'first publish' => [PostTargetStatus::Pending, 'Could not be queued for publishing. Try again.'],
-    'published again' => [PostTargetStatus::Failed, null],
+    'first publish' => [PostTargetStatus::Pending, 'Could not be queued for publishing. Try again.', 2],
+    'published again' => [PostTargetStatus::Failed, null, 1],
 ]);
 
 test('a missed post fires once', function (): void {

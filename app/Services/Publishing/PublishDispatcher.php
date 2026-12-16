@@ -94,23 +94,40 @@ class PublishDispatcher
      * on the sync queue) is left as that job left it.
      *
      * Then settle the post: jobs queued before the fault, or one that ran inline,
-     * may have finished already, seeing these targets as still to come.
+     * may have finished already, seeing these targets as still to come. Last, tell
+     * the author about each target that was never sent, as a job does for a target
+     * it fails; one put back as it was, or settled by its own job, is not news.
      *
      * @param  list<PostTarget>  $targets
      * @param  array<string, array<string, mixed>>  $resets
      */
     private function failUnqueued(Post $post, array $targets, array $resets): void
     {
+        $neverSent = [];
         foreach ($targets as $target) {
-            $target->undoReset($resets[$target->id] ?? [
+            if (isset($resets[$target->id])) {
+                $target->undoReset($resets[$target->id]);
+
+                continue;
+            }
+
+            $failed = $target->undoReset([
                 'status' => PostTargetStatus::Failed->value,
                 'error_kind' => ErrorKind::ServerError->value,
                 'error_message' => 'Could not be queued for publishing. Try again.',
                 'next_attempt_at' => null,
             ]);
+
+            if ($failed) {
+                $neverSent[] = $target;
+            }
         }
 
         $this->rollup->recompute($post);
+
+        foreach ($neverSent as $target) {
+            rescue(fn () => (new PublishPostTarget($target))->notifyFailed($target));
+        }
     }
 
     /**
