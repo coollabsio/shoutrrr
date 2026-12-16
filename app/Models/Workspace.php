@@ -44,7 +44,7 @@ class Workspace extends Model
         // next-oldest workspace.
         //
         // This read is optimistic: two concurrent first-ever creations can both
-        // observe an empty table. The `workspaces_single_initial` partial unique
+        // observe an empty table. The `workspaces_single_initial` unique
         // index is what actually enforces the invariant, and `performInsert()`
         // demotes whichever insert loses the race.
         static::creating(function (Workspace $workspace): void {
@@ -66,7 +66,7 @@ class Workspace extends Model
      *
      * The `creating` hook decides `is_initial` from a read that concurrent
      * creations can both win, so the insert is what settles the race: the
-     * partial unique index rejects the loser, and we retry it as a normal paid
+     * unique index rejects the loser, and we retry it as a normal paid
      * workspace. Every caller creates workspaces inside a transaction, and a
      * constraint violation aborts the whole transaction on PostgreSQL, so the
      * first attempt runs in a savepoint — the same guard Eloquent's own

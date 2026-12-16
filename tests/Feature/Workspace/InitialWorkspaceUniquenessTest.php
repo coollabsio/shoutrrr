@@ -66,3 +66,19 @@ test('losing the race inside a transaction leaves the transaction usable', funct
         ->and(Workspace::where('is_initial', true)->count())->toBe(1)
         ->and(Workspace::count())->toBe(2);
 });
+
+test('on MySQL the index comes with the oldest of several initial workspaces kept initial', function (): void {
+    $migration = include database_path('migrations/2026_12_16_082443_add_single_initial_workspace_index_on_mysql.php');
+    $migration->down();
+    resumeTestTransactionAfterSchemaChange();
+    $oldest = Workspace::factory()->create(['created_at' => now()->subDay()]);
+    $newer = Workspace::factory()->create(['is_initial' => true]);
+
+    $migration->up();
+    resumeTestTransactionAfterSchemaChange();
+
+    expect($oldest->refresh()->is_initial)->toBeTrue()
+        ->and($newer->refresh()->is_initial)->toBeFalse()
+        ->and(fn (): int => DB::table('workspaces')->where('id', $newer->id)->update(['is_initial' => true]))
+        ->toThrow(UniqueConstraintViolationException::class);
+})->skip(fn (): bool => DB::getDriverName() !== 'mysql', 'SQLite and Postgres have the partial index from the start.');
