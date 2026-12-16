@@ -3,19 +3,28 @@
 declare(strict_types=1);
 
 use App\Dto\Publishing\PublishContext;
+use App\Enums\ConnectedAccountStatus;
+use App\Enums\EngagementStatus;
 use App\Enums\Platform;
+use App\Exceptions\TokenRefreshException;
+use App\Exceptions\TransientTokenRefreshException;
+use App\Jobs\FetchAccountMessages;
 use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
+use App\Models\Conversation;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
 use App\Services\Atproto\DPoP;
 use App\Services\ConnectedAccounts\BlueskyConnector;
 use App\Services\Engagement\Connectors\BlueskyEngagementConnector;
 use App\Services\Messaging\Connectors\BlueskyDirectMessageConnector;
+use App\Services\Messaging\MessageActions;
 use App\Services\Metrics\Connectors\BlueskyMetricsConnector;
 use App\Services\Publishing\Connectors\BlueskyPublishConnector;
 use App\Services\Publishing\TokenManager;
+use App\Support\RefusedHostException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -55,6 +64,36 @@ function expectNothingSentTo(ArrayObject $sent, string $host): void
     expect(array_filter($sent->getArrayCopy(), fn (array $entry): bool => parse_url($entry['url'], PHP_URL_HOST) === $host))->toBe([]);
 }
 
+/**
+ * The account was flipped to needs-attention, with a reason that says why and how to allow it.
+ */
+function expectRefusedBlueskyServer(ConnectedAccount $account): void
+{
+    $account->refresh();
+
+    expect($account->status)->toBe(ConnectedAccountStatus::NeedsAttention)
+        ->and($account->refresh_failure_reason)->toContain('private or reserved address')
+        ->and($account->refresh_failure_reason)->toContain('BLUESKY_ALLOW_PRIVATE_NETWORKS');
+}
+
+/**
+ * A Bluesky app-password account with DM consent whose stored PDS is $pds and whose session is still valid.
+ */
+function blueskyAccountOnPds(string $pds): ConnectedAccount
+{
+    $account = ConnectedAccount::factory()->bluesky()->create([
+        'remote_account_id' => 'did:plc:me',
+        'capabilities' => ['dm_enabled' => true],
+    ]);
+    ConnectedAccountSecret::factory()->create([
+        'connected_account_id' => $account->id,
+        'app_password' => null,
+        'session' => ['accessJwt' => 'jwt', 'pds' => $pds],
+    ]);
+
+    return $account->fresh();
+}
+
 beforeEach(function (): void {
     fakeDns(['pds.example' => ['10.0.0.5'], 'auth.example' => ['169.254.169.254']], othersPublic: true);
 });
@@ -62,11 +101,8 @@ beforeEach(function (): void {
 test('publishing does not reach a stored pds that now resolves to an internal address', function () {
     $sent = recordStoredPdsRequests();
 
-    try {
-        app(BlueskyPublishConnector::class)->publish(storedPdsPublishContext('https://pds.example'));
-    } catch (RuntimeException) {
-        // Refusing is the point; how the refusal surfaces is the job's concern.
-    }
+    expect(fn () => app(BlueskyPublishConnector::class)->publish(storedPdsPublishContext('https://pds.example')))
+        ->toThrow(RefusedHostException::class, 'That host resolves to a private or reserved address.');
 
     expectNothingSentTo($sent, 'pds.example');
 });
@@ -95,10 +131,8 @@ test('liking a reply does not reach a stored pds that resolves internally', func
     $account = ConnectedAccount::factory()->bluesky()->create(['remote_account_id' => 'did:plc:me']);
     $reply = PostTargetReply::factory()->create(['remote_reply_id' => 'at://did:plc:fan/app.bsky.feed.post/xyz', 'remote_cid' => 'cidfan']);
 
-    try {
-        app(BlueskyEngagementConnector::class)->likeReply($account, $reply, ['session' => ['pds' => 'https://pds.example', 'accessJwt' => 'jwt']]);
-    } catch (RuntimeException) {
-    }
+    expect(fn () => app(BlueskyEngagementConnector::class)->likeReply($account, $reply, ['session' => ['pds' => 'https://pds.example', 'accessJwt' => 'jwt']]))
+        ->toThrow(RefusedHostException::class, 'That host resolves to a private or reserved address.');
 
     expectNothingSentTo($sent, 'pds.example');
 });
@@ -107,10 +141,8 @@ test('direct messages do not reach a stored pds that resolves internally', funct
     $sent = recordStoredPdsRequests();
     $account = ConnectedAccount::factory()->bluesky()->create(['remote_account_id' => 'did:plc:me']);
 
-    try {
-        app(BlueskyDirectMessageConnector::class)->fetchConversations($account, ['session' => ['pds' => 'https://pds.example', 'accessJwt' => 'jwt']], null);
-    } catch (RuntimeException) {
-    }
+    expect(fn () => app(BlueskyDirectMessageConnector::class)->fetchConversations($account, ['session' => ['pds' => 'https://pds.example', 'accessJwt' => 'jwt']], null))
+        ->toThrow(RefusedHostException::class, 'That host resolves to a private or reserved address.');
 
     expectNothingSentTo($sent, 'pds.example');
 });
@@ -124,12 +156,11 @@ test('an app-password refresh does not send the session to a stored pds that res
         'session' => ['accessJwt' => 'stale', 'refreshJwt' => 'rjwt', 'pds' => 'https://pds.example'],
     ]);
 
-    try {
-        app(TokenManager::class)->fresh($account->fresh(), force: true);
-    } catch (Throwable) {
-    }
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh(), force: true))
+        ->toThrow(TokenRefreshException::class);
 
     expectNothingSentTo($sent, 'pds.example');
+    expectRefusedBlueskyServer($account);
 });
 
 test('an oauth refresh does not post the refresh token to a stored endpoint that resolves internally', function () {
@@ -151,12 +182,11 @@ test('an oauth refresh does not post the refresh token to a stored endpoint that
         ],
     ]);
 
-    try {
-        app(TokenManager::class)->fresh($account->fresh(), force: true);
-    } catch (Throwable) {
-    }
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh(), force: true))
+        ->toThrow(TokenRefreshException::class);
 
     expectNothingSentTo($sent, 'auth.example');
+    expectRefusedBlueskyServer($account);
 });
 
 test('bluesky appview requests pass the guard and are pinned', function () {
@@ -191,4 +221,57 @@ test('allowing private networks still requires https', function () {
         ->toThrow(RuntimeException::class, 'must use https');
     expect(fn () => app(BlueskyConnector::class)->resolvePds('ada.example.com', 'https://pds.example'))
         ->not->toThrow(RuntimeException::class);
+});
+
+test('a still-valid session is refused too, before any request', function () {
+    $sent = recordStoredPdsRequests();
+    $account = blueskyAccountOnPds('https://pds.example');
+
+    expect(fn () => app(TokenManager::class)->fresh($account))->toThrow(TokenRefreshException::class);
+
+    expect($sent)->toBeEmpty();
+    expectRefusedBlueskyServer($account);
+});
+
+test('a pds that does not resolve is a transient problem and does not flip the account', function () {
+    fakeDns([]);
+    $sent = recordStoredPdsRequests();
+    $account = ConnectedAccount::factory()->bluesky()->create(['token_expires_at' => null, 'remote_account_id' => 'did:plc:me']);
+    ConnectedAccountSecret::factory()->create([
+        'connected_account_id' => $account->id,
+        'app_password' => 'app-pass',
+        'session' => ['accessJwt' => 'stale', 'refreshJwt' => 'rjwt', 'pds' => 'https://pds.example'],
+    ]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh(), force: true))
+        ->toThrow(TransientTokenRefreshException::class);
+
+    expect($sent)->toBeEmpty()
+        ->and($account->refresh()->status)->toBe(ConnectedAccountStatus::Active);
+});
+
+test('sending a dm from the ui gets the usual reconnect answer, not an error', function () {
+    $account = blueskyAccountOnPds('https://pds.example');
+    Context::add('workspace_id', $account->workspace_id);
+    $conversation = Conversation::factory()->for($account, 'account')->create([
+        'workspace_id' => $account->workspace_id,
+        'platform' => Platform::Bluesky,
+    ]);
+    $sent = recordStoredPdsRequests();
+
+    $result = app(MessageActions::class)->send($conversation, 'hello', []);
+
+    expect($result->status)->toBe(EngagementStatus::AuthExpired)
+        ->and($sent)->toBeEmpty();
+    expectRefusedBlueskyServer($account);
+});
+
+test('the dm poller stops quietly for a refused pds', function () {
+    $account = blueskyAccountOnPds('https://pds.example');
+    $sent = recordStoredPdsRequests();
+
+    FetchAccountMessages::dispatchSync($account);
+
+    expect($sent)->toBeEmpty();
+    expectRefusedBlueskyServer($account);
 });

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Atproto;
 
 use App\Support\PublicUrlGuard;
+use App\Support\RefusedHostException;
 use App\Support\UnresolvableHostException;
 use Closure;
 use GuzzleHttp\Exception\ConnectException;
@@ -86,13 +87,13 @@ class AtprotoHttp
     private function transport(string $url): array
     {
         if (strtolower((string) parse_url($url, PHP_URL_SCHEME)) !== 'https') {
-            throw new RuntimeException('The Bluesky service URL must use https.');
+            throw new RefusedHostException('The Bluesky service URL must use https.');
         }
 
         $host = parse_url($url, PHP_URL_HOST);
 
         if (! is_string($host) || $host === '' || parse_url($url, PHP_URL_USER) !== null) {
-            throw new RuntimeException('That Bluesky service URL is not allowed.');
+            throw new RefusedHostException('That Bluesky service URL is not allowed.');
         }
 
         return $this->guard->requestOptions($url, (bool) config('services.bluesky.allow_private_networks'));

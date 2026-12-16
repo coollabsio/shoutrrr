@@ -15,7 +15,9 @@ use App\Services\Atproto\AtprotoHttp;
 use App\Services\Atproto\DPoP;
 use App\Services\ConnectedAccounts\Threads\ThreadsTokenExchanger;
 use App\Services\Usage\Concerns\TracksUsage;
+use App\Support\RefusedHostException;
 use App\Support\TokenEndpointError;
+use App\Support\UnresolvableHostException;
 use App\Support\UsageOperation;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
@@ -76,6 +78,10 @@ class TokenManager
     {
         $secret = $account->secret()->firstOrFail();
 
+        if ($account->platform === Platform::Bluesky) {
+            $this->assertBlueskyServersAllowed($account, $secret);
+        }
+
         if ($account->platform === Platform::Bluesky && $account->auth_method === 'app_password') {
             return $this->blueskyCredentials($account, $force);
         }
@@ -121,6 +127,45 @@ class TokenManager
 
                 return $this->refreshOAuth($freshAccount, $freshSecret);
             });
+    }
+
+    /**
+     * A Bluesky account's PDS and OAuth token endpoint come from data its holder
+     * controls, and can start resolving to a refused address after connect. That
+     * is a lasting configuration problem, not a provider hiccup: flip the account
+     * to needs-attention with the reason and refuse, so publishing, the pollers and
+     * the UI actions stop through their usual TokenRefreshException handling. A
+     * host that does not resolve is left to fail as a connection error.
+     *
+     * @throws TokenRefreshException
+     */
+    private function assertBlueskyServersAllowed(ConnectedAccount $account, ConnectedAccountSecret $secret): void
+    {
+        $session = $secret->session ?? [];
+        $urls = [(string) ($session['pds'] ?? self::BLUESKY_DEFAULT_PDS)];
+
+        if ($account->auth_method === 'oauth' && is_string($session['token_endpoint'] ?? null) && $session['token_endpoint'] !== '') {
+            $urls[] = $session['token_endpoint'];
+        }
+
+        foreach ($urls as $url) {
+            try {
+                $this->atproto->assertAllowed($url);
+            } catch (UnresolvableHostException) {
+                continue;
+            } catch (RefusedHostException $exception) {
+                Log::warning('Token refresh: bluesky server address refused; account needs attention', [...$this->logContext($account), 'error' => $exception->getMessage()]);
+
+                $account->forceFill([
+                    'status' => ConnectedAccountStatus::NeedsAttention->value,
+                    'refresh_failed_at' => Date::now(),
+                    'refresh_failure_reason' => 'The Bluesky server for this account is not allowed: '.$exception->getMessage()
+                        .' If it runs on your own network, set BLUESKY_ALLOW_PRIVATE_NETWORKS=true.',
+                ])->save();
+
+                throw new TokenRefreshException("Token refresh failed for account {$account->id}.", previous: $exception);
+            }
+        }
     }
 
     private function needsRefresh(ConnectedAccount $account): bool

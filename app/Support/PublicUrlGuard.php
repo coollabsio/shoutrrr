@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Support;
 
-use RuntimeException;
-
 /**
  * Decides whether the host of a user-supplied URL is safe to call: not a
  * local-only name, and (unless private networks are explicitly allowed) every
@@ -27,7 +25,7 @@ class PublicUrlGuard
      *
      * @return array{allow_redirects: false, proxy: '', decode_content: false, curl: array<int, list<string>>}
      *
-     * @throws RuntimeException
+     * @throws RefusedHostException|UnresolvableHostException
      */
     public function requestOptions(string $url, bool $allowPrivate = false): array
     {
@@ -50,24 +48,24 @@ class PublicUrlGuard
      *
      * @return non-empty-list<string>
      *
-     * @throws RuntimeException
+     * @throws RefusedHostException|UnresolvableHostException
      */
     public function addresses(string $host, bool $allowPrivate = false): array
     {
         $host = $this->normalise($host);
 
         if ($host === '' || str_ends_with($host, '.')) {
-            throw new RuntimeException('That host is not allowed.');
+            throw new RefusedHostException('That host is not allowed.');
         }
 
         if (! $allowPrivate && ($host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal'))) {
-            throw new RuntimeException('That host is not allowed.');
+            throw new RefusedHostException('That host is not allowed.');
         }
 
         $isIpLiteral = filter_var($host, FILTER_VALIDATE_IP) !== false;
 
         if (! $isIpLiteral && preg_match('/^[a-z0-9_]([a-z0-9._-]*[a-z0-9_])?$/D', $host) !== 1) {
-            throw new RuntimeException('That host is not allowed.');
+            throw new RefusedHostException('That host is not allowed.');
         }
 
         $ips = $isIpLiteral ? [$host] : $this->dns->lookup($host);
@@ -79,7 +77,7 @@ class PublicUrlGuard
         if (! $allowPrivate) {
             foreach ($ips as $ip) {
                 if (! $this->isPublic($ip)) {
-                    throw new RuntimeException('That host resolves to a private or reserved address.');
+                    throw new RefusedHostException('That host resolves to a private or reserved address.');
                 }
             }
         }
