@@ -89,6 +89,14 @@ class PublicUrlGuard
 
     public function isPublic(string $ip): bool
     {
+        // NAT64 (64:ff9b::/96, RFC 6052): a DNS64 resolver on an IPv6-only server
+        // answers with the IPv4 address embedded in the last 32 bits, and the NAT64
+        // gateway connects to that IPv4 address, so it is as public as it is.
+        $packed = @inet_pton($ip);
+        if (is_string($packed) && strlen($packed) === 16 && str_starts_with($packed, "\x00\x64\xff\x9b".str_repeat("\x00", 8))) {
+            return $this->isPublic((string) inet_ntop(substr($packed, 12)));
+        }
+
         if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) === false) {
             return false;
         }

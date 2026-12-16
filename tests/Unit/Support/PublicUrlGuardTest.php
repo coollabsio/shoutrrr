@@ -137,3 +137,14 @@ test('request options pin every checked address, ipv4 first, so curl can fall ba
     expect(app(PublicUrlGuard::class)->requestOptions('https://cdn.example.com/a.png')['curl'])
         ->toBe([CURLOPT_RESOLVE => ['cdn.example.com:443:1.2.3.4,1.2.3.5,[2606:4700::1111]']]);
 });
+
+test('a nat64 address is as public as the ipv4 address it embeds', function (string $ip, bool $public): void {
+    expect(app(PublicUrlGuard::class)->isPublic($ip))->toBe($public);
+})->with([
+    'public ipv4 inside' => ['64:ff9b::808:808', true],
+    'bluesky-like ipv4 inside' => ['64:ff9b::12da:3528', true],
+    'private ipv4 inside' => ['64:ff9b::a00:1', false],
+    'loopback inside' => ['64:ff9b::7f00:1', false],
+    'metadata inside' => ['64:ff9b::a9fe:a9fe', false],
+    'local-use nat64 prefix' => ['64:ff9b:1::808:808', false],
+]);
