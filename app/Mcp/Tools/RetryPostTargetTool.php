@@ -71,7 +71,10 @@ class RetryPostTargetTool extends WorkspaceTool
                 return $unconfirmed;
             }
 
-            $retrier->retry($post, $target);
+            if (! $retrier->retry($post, $target)) {
+                // Another retry or a job got to it since it was read above.
+                return Response::error('Only failed or skipped targets can be retried.');
+            }
 
             return [
                 'status' => 'queued',

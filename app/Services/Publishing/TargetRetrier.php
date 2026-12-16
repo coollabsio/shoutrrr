@@ -22,13 +22,20 @@ class TargetRetrier
     public function __construct(private readonly PostStatusRollup $rollup) {}
 
     /**
+     * @return bool false, with nothing queued, when another retry or a job got to
+     *              the target after the caller saw it failed or skipped
+     *
      * @throws Throwable whatever kept the job from being queued, after undoing the retry.
      */
-    public function retry(Post $post, PostTarget $target): void
+    public function retry(Post $post, PostTarget $target): bool
     {
         $otherTargets = $this->otherTargetStatuses($target);
         $postStatus = Post::withoutGlobalScopes()->whereKey($post->getKey())->firstOrFail()->status;
-        $targetBefore = $target->resetForPublish();
+        $targetBefore = $target->claimForRetry();
+
+        if ($targetBefore === null) {
+            return false;
+        }
 
         try {
             // Before the job is queued: a fast worker could otherwise settle the post
@@ -41,6 +48,8 @@ class TargetRetrier
 
             throw $e;
         }
+
+        return true;
     }
 
     /**

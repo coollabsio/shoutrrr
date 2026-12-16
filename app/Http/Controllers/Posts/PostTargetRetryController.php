@@ -19,8 +19,8 @@ class PostTargetRetryController extends Controller
     {
         abort_unless($request->user()->can('update', $post), 403);
         abort_unless($target->status->isRetryable(), 409);
-
-        $retrier->retry($post, $target);
+        // Another retry or a job got to it since it was read above.
+        abort_unless($retrier->retry($post, $target), 409);
 
         if ($request->headers->has('X-Inertia')) {
             return back();

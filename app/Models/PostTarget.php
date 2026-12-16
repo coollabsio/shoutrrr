@@ -146,6 +146,45 @@ class PostTarget extends Model
     }
 
     /**
+     * Reset a failed or skipped target to `pending` for a retry, only while its
+     * stored row is still as this model read it, so that of two retries only one
+     * sends it. Returns the stored values it replaced, for undoReset(), or null
+     * when another retry or a job got to the target first.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function claimForRetry(): ?array
+    {
+        $before = Arr::only($this->getRawOriginal(), ['status', 'error_kind', 'error_message', 'next_attempt_at']);
+        $retryable = array_values(array_map(
+            fn (PostTargetStatus $status): string => $status->value,
+            array_filter(PostTargetStatus::cases(), fn (PostTargetStatus $status): bool => $status->isRetryable()),
+        ));
+        $reset = [
+            'status' => PostTargetStatus::Pending->value,
+            'error_kind' => null,
+            'error_message' => null,
+            'next_attempt_at' => null,
+        ];
+
+        $claimed = static::query()
+            ->whereKey($this->getKey())
+            ->whereIn('status', $retryable)
+            ->where('status', $before['status'] ?? null)
+            ->where('attempts', $this->getRawOriginal('attempts'))
+            ->toBase()
+            ->update($reset) === 1;
+
+        if (! $claimed) {
+            return null;
+        }
+
+        $this->forceFill($reset)->syncOriginalAttributes(array_keys($reset));
+
+        return $before;
+    }
+
+    /**
      * Put back what resetForPublish() replaced (or, for a target that was pending
      * all along, the given stored values), unless a job or a person has changed the
      * target since. Returns whether it did.

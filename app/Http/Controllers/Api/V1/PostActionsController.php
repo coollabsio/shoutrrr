@@ -162,11 +162,10 @@ class PostActionsController extends Controller
             abort(404, 'No such target on that post.');
         }
 
-        if (! $postTarget->status->isRetryable()) {
+        // The second check: another retry or a job got to it since it was read.
+        if (! $postTarget->status->isRetryable() || ! $retrier->retry($model, $postTarget)) {
             abort(422, 'Only failed or skipped targets can be retried.');
         }
-
-        $retrier->retry($model, $postTarget);
 
         return response()->json([
             'status' => 'queued',
