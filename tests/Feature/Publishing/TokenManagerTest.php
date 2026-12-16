@@ -6,6 +6,7 @@ use App\Exceptions\TokenRefreshException;
 use App\Exceptions\TransientTokenRefreshException;
 use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
+use App\Services\Atproto\DPoP;
 use App\Services\ConnectedAccounts\Threads\ThreadsTokenExchanger;
 use App\Services\Publishing\TokenManager;
 use Illuminate\Contracts\Cache\Lock;
@@ -730,4 +731,38 @@ test('an oauth refresh that answers 200 without a token keeps the old tokens and
 ])->with([
     'not JSON' => ['<html>Service is busy</html>'],
     'JSON without a token' => [['expires_in' => 7200]],
+]);
+
+test('a bluesky oauth refresh that answers 200 without a token keeps the old tokens and is retried', function (mixed $body) {
+    $expiresAt = now()->addHour()->startOfSecond();
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::Bluesky->value,
+        'auth_method' => 'oauth',
+        'token_expires_at' => $expiresAt,
+    ]);
+    ConnectedAccountSecret::factory()->create([
+        'connected_account_id' => $account->id,
+        'access_token' => 'still-valid-access',
+        'refresh_token' => 'current-refresh',
+        'session' => [
+            'token_endpoint' => 'https://auth.bsky.test/oauth/token',
+            'client_id' => 'http://localhost/?redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback',
+            'dpop_private_jwk' => app(DPoP::class)->generateKey(),
+        ],
+    ]);
+    Http::fake(['https://auth.bsky.test/oauth/token' => Http::response($body, 200)]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh(), force: true))
+        ->toThrow(TransientTokenRefreshException::class);
+
+    $account->refresh();
+    expect($account->secret->access_token)->toBe('still-valid-access')
+        ->and($account->secret->refresh_token)->toBe('current-refresh')
+        ->and($account->status)->toBe(ConnectedAccountStatus::Active)
+        ->and($account->token_expires_at->equalTo($expiresAt))->toBeTrue()
+        ->and($account->last_refreshed_at)->toBeNull();
+    Http::assertSentCount(1);
+})->with([
+    'not JSON' => ['<html>Service is busy</html>'],
+    'JSON without a token' => [['expires_in' => 3600]],
 ]);
