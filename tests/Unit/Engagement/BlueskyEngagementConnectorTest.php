@@ -53,7 +53,9 @@ test('fetchReplies flattens the thread and excludes the owner and root', functio
     expect($result->replies[0]->parentRemoteId)->toBe('at://root');
 });
 
-test('fetchReplies drops replies at or before since', function () {
+// createdAt is set by the replier's device, so a reply can be dated before one
+// already stored. The whole thread is read anyway; stored replies match by uri.
+test('fetchReplies keeps replies dated at or before since', function () {
     Http::fake([
         'public.api.bsky.app/*' => Http::response([
             'thread' => [
@@ -71,7 +73,8 @@ test('fetchReplies drops replies at or before since', function () {
     $result = (new BlueskyEngagementConnector(app(Factory::class), app(DPoP::class)))
         ->fetchReplies(blueskyAccount(), PostTarget::factory()->create(['remote_id' => 'at://root']), [], CarbonImmutable::parse('2026-06-25T09:30:00Z'));
 
-    expect($result->replies)->toHaveCount(0);
+    expect($result->replies)->toHaveCount(1);
+    expect($result->replies[0]->remoteReplyId)->toBe('at://old');
 });
 
 test('postReply creates a record threaded under the parent', function () {

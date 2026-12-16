@@ -133,12 +133,14 @@ class BlueskyEngagementConnector implements EngagementConnector
                 : ReplyFetchResult::failed($this->excerpt($response));
         }
 
+        // The whole thread comes back on every call, so $since saves nothing, and it
+        // would drop replies for good: createdAt is set by the replier's device, so a
+        // new reply can be dated before one already stored. Stored ones match by uri.
         $replies = [];
         $this->flatten(
             array_values((array) $response->json('thread.replies', [])),
             $account->remote_account_id,
             $rootUri,
-            $since,
             $replies,
         );
 
@@ -149,7 +151,7 @@ class BlueskyEngagementConnector implements EngagementConnector
      * @param  list<array<string, mixed>>  $nodes
      * @param  list<FetchedReply>  $out
      */
-    private function flatten(array $nodes, string $ownerDid, string $parentUri, ?CarbonImmutable $since, array &$out): void
+    private function flatten(array $nodes, string $ownerDid, string $parentUri, array &$out): void
     {
         foreach ($nodes as $node) {
             $post = (array) ($node['post'] ?? []);
@@ -159,9 +161,8 @@ class BlueskyEngagementConnector implements EngagementConnector
 
             $isOwner = ($author['did'] ?? null) === $ownerDid;
             $createdAt = isset($record['createdAt']) ? CarbonImmutable::parse((string) $record['createdAt']) : Date::now();
-            $afterSince = $since === null || $createdAt->greaterThan($since);
 
-            if ($uri !== '' && ! $isOwner && $afterSince) {
+            if ($uri !== '' && ! $isOwner) {
                 $reply = $record['reply'] ?? null;
                 $parentRemoteId = is_array($reply) ? (string) ($reply['parent']['uri'] ?? $parentUri) : $parentUri;
 
@@ -178,7 +179,7 @@ class BlueskyEngagementConnector implements EngagementConnector
             }
 
             if (isset($node['replies']) && is_array($node['replies'])) {
-                $this->flatten(array_values($node['replies']), $ownerDid, $uri, $since, $out);
+                $this->flatten(array_values($node['replies']), $ownerDid, $uri, $out);
             }
         }
     }

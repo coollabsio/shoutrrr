@@ -4,12 +4,14 @@
 use App\Dto\Engagement\FetchedReply;
 use App\Dto\Engagement\ReplyFetchResult;
 use App\Enums\Platform;
+use App\Events\CommentReceived;
 use App\Jobs\FetchPostTargetReplies;
 use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
 use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
+use App\Notifications\NewRepliesNotification;
 use App\Services\Atproto\DPoP;
 use App\Services\Billing\WorkspaceSubscriptionGate;
 use App\Services\Engagement\Contracts\EngagementConnector;
@@ -18,8 +20,10 @@ use App\Services\Engagement\ReplyPersister;
 use App\Services\Publishing\TokenManager;
 use App\Support\InstanceSettings;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 
 function targetWithPost(): PostTarget
 {
@@ -355,4 +359,44 @@ test('a reply whose name, avatar, text or date do not fit their columns is store
     expect(strlen($reply->text))->toBeLessThanOrEqual(65_535);
     expect(mb_check_encoding($reply->text, 'UTF-8'))->toBeTrue();
     expect($reply->remote_created_at->toIso8601String())->toBe(now()->toIso8601String());
+});
+
+test('a bluesky reply dated before one already stored still arrives, and old ones are not announced again', function () {
+    $this->freezeSecond();
+    Notification::fake();
+    $post = Post::factory()->create();
+    $account = ConnectedAccount::factory()->bluesky()->create(['remote_account_id' => 'did:owner']);
+    $target = PostTarget::factory()->for($post)->create([
+        'connected_account_id' => $account->id,
+        'platform' => Platform::Bluesky,
+        'remote_id' => 'at://did:owner/app.bsky.feed.post/root',
+        'remote_ids' => ['at://did:owner/app.bsky.feed.post/root'],
+    ]);
+
+    $node = fn (string $rkey, CarbonImmutable $at): array => ['post' => [
+        'uri' => "at://did:fan/app.bsky.feed.post/{$rkey}",
+        'cid' => "cid-{$rkey}",
+        'author' => ['did' => 'did:fan', 'handle' => 'fan.test'],
+        'record' => ['text' => "text of {$rkey}", 'createdAt' => $at->toIso8601ZuluString()],
+    ]];
+    $fetch = fn () => (new FetchPostTargetReplies($target))->handle(app(EngagementConnectorRegistry::class), app(TokenManager::class), app(ReplyPersister::class), app(InstanceSettings::class), app(WorkspaceSubscriptionGate::class));
+
+    $thread = [$node('first', CarbonImmutable::now()->subMinute())];
+    Http::fake(['public.api.bsky.app/xrpc/app.bsky.feed.getPostThread*' => function () use (&$thread) {
+        return Http::response(['thread' => ['replies' => $thread]]);
+    }]);
+    $fetch();
+
+    // createdAt is set by the replier's device; this one's clock runs slow.
+    $thread[] = $node('slow-clock', CarbonImmutable::now()->subMinutes(10));
+    Event::fake([CommentReceived::class]);
+    $fetch();
+
+    expect(PostTargetReply::withoutGlobalScopes()->pluck('remote_reply_id')->sort()->values()->all())->toBe([
+        'at://did:fan/app.bsky.feed.post/first',
+        'at://did:fan/app.bsky.feed.post/slow-clock',
+    ]);
+    Event::assertDispatchedTimes(CommentReceived::class, 1);
+    Event::assertDispatched(CommentReceived::class, fn (CommentReceived $event): bool => $event->comment->remote_reply_id === 'at://did:fan/app.bsky.feed.post/slow-clock');
+    Notification::assertSentTimes(NewRepliesNotification::class, 2);
 });
