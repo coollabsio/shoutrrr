@@ -5,32 +5,49 @@ declare(strict_types=1);
 namespace App\Services\Atproto;
 
 use App\Support\PublicUrlGuard;
+use App\Support\UnresolvableHostException;
 use Closure;
-use GuzzleHttp\Psr7\UriResolver;
-use GuzzleHttp\Psr7\Utils;
+use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Http\Client\Response;
+use Psr\Http\Message\RequestInterface;
 use RuntimeException;
 
 /**
- * HTTP for ATProto services whose host the account holder controls: a PDS named
- * by their DID document, their handle's domain, the authorization server their
- * PDS points at. Every URL must be https, its host is resolved and checked by
- * PublicUrlGuard, and the connection is pinned to the checked address, so a
- * rebinding DNS answer, an environment proxy or a redirect cannot reach an
- * internal address.
+ * The HTTP client for every Bluesky request. Use it like the HTTP factory: each
+ * call starts a pending request. Whatever URL that request is finally sent to,
+ * and every redirect hop after it (at most MAX_REDIRECTS), must be https; its
+ * host is resolved and checked by PublicUrlGuard at send time and the
+ * connection is pinned to the checked address. The PDS, handle domain and
+ * authorization server come from data the account holder controls (a DID
+ * document, a handle, OAuth metadata) and their DNS can change after connect,
+ * so a rebinding answer, an environment proxy or a redirect cannot reach an
+ * internal address. Bluesky's own hosts go through the same check and pass it.
+ *
+ * A host that does not resolve fails like an unreachable one
+ * (ConnectionException); a refused host throws RuntimeException.
+ *
+ * @mixin PendingRequest
  */
 class AtprotoHttp
 {
     public const int MAX_REDIRECTS = 3;
 
-    private const array REDIRECT_STATUSES = [301, 302, 303, 307, 308];
-
     public function __construct(
         private readonly HttpFactory $http,
         private readonly PublicUrlGuard $guard,
     ) {}
+
+    /**
+     * @param  array<int, mixed>  $parameters
+     */
+    public function __call(string $method, array $parameters): mixed
+    {
+        return $this->http
+            ->withOptions(['allow_redirects' => ['max' => self::MAX_REDIRECTS, 'referer' => false, 'track_redirects' => false]])
+            ->withMiddleware($this->guardEveryRequest())
+            ->{$method}(...$parameters);
+    }
 
     /**
      * Refuse a URL these requests may not call.
@@ -42,48 +59,21 @@ class AtprotoHttp
         $this->transport($url);
     }
 
-    /**
-     * A pinned request for $url that does not follow redirects.
-     *
-     * @throws RuntimeException when the URL is not a safe public https URL.
-     */
-    public function to(string $url): PendingRequest
+    private function guardEveryRequest(): Closure
     {
-        return $this->http->withOptions($this->transport($url));
-    }
-
-    /**
-     * A GET that follows up to MAX_REDIRECTS redirects itself, checking and
-     * pinning every hop. $prepare configures each hop's request; its second
-     * argument says whether the hop is still on the first URL's origin, so
-     * credentials are only sent there.
-     *
-     * @param  array<string, mixed>  $query
-     * @param  (Closure(PendingRequest, bool): PendingRequest)|null  $prepare
-     *
-     * @throws RuntimeException when a hop is not a safe public https URL or there are too many redirects.
-     */
-    public function get(string $url, array $query = [], ?Closure $prepare = null): Response
-    {
-        $origin = $this->origin($url);
-
-        for ($redirects = 0; ; $redirects++) {
-            $request = $this->to($url);
-            $request = $prepare === null ? $request : $prepare($request, $this->origin($url) === $origin);
-            $response = $request->get($url, $query);
-            $location = $response->header('Location');
-
-            if (! in_array($response->status(), self::REDIRECT_STATUSES, true) || $location === '') {
-                return $response;
+        return fn (callable $handler): Closure => function (RequestInterface $request, array $options) use ($handler): mixed {
+            try {
+                $transport = $this->transport((string) $request->getUri());
+            } catch (UnresolvableHostException $e) {
+                throw new ConnectException($e->getMessage(), $request, $e);
             }
 
-            if ($redirects >= self::MAX_REDIRECTS) {
-                throw new RuntimeException('The service redirected too many times.');
-            }
+            $options['proxy'] = $transport['proxy'];
+            $options['decode_content'] = $transport['decode_content'];
+            $options['curl'] = array_replace($options['curl'] ?? [], $transport['curl']);
 
-            $url = (string) UriResolver::resolve(Utils::uriFor($url), Utils::uriFor($location));
-            $query = [];
-        }
+            return $handler($request, $options);
+        };
     }
 
     /**
@@ -104,12 +94,5 @@ class AtprotoHttp
         }
 
         return $this->guard->requestOptions($url);
-    }
-
-    private function origin(string $url): string
-    {
-        $parts = parse_url($url);
-
-        return strtolower(($parts['host'] ?? '').':'.($parts['port'] ?? 443));
     }
 }

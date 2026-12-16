@@ -65,8 +65,12 @@ ini_set('memory_limit', '512M');
 |
 */
 
+/** What fakeDns(othersPublic: true) answers for a host missing from its table. */
+const FAKE_PUBLIC_ADDRESS = '93.184.216.34';
+
 pest()->extend(TestCase::class)
     ->use(RefreshDatabase::class)
+    ->beforeEach(fn () => fakeDns([], othersPublic: true))
     ->in('Feature', 'Unit');
 
 /*
@@ -123,20 +127,22 @@ function issuedKey(string $scope = 'write'): array
 
 /**
  * Replace DNS lookups with a fixed table: ['host' => ['ip', ...]]. Any host
- * missing from the table does not resolve.
+ * missing from the table does not resolve, unless $othersPublic, when it
+ * resolves to FAKE_PUBLIC_ADDRESS. Every test starts with
+ * fakeDns([], othersPublic: true), so no test reaches real DNS.
  *
  * @param  array<string, list<string>>  $hosts
  */
-function fakeDns(array $hosts): void
+function fakeDns(array $hosts, bool $othersPublic = false): void
 {
-    app()->instance(DnsResolver::class, new class($hosts) extends DnsResolver
+    app()->instance(DnsResolver::class, new class($hosts, $othersPublic) extends DnsResolver
     {
         /** @param array<string, list<string>> $hosts */
-        public function __construct(private readonly array $hosts) {}
+        public function __construct(private readonly array $hosts, private readonly bool $othersPublic) {}
 
         public function lookup(string $host): array
         {
-            return $this->hosts[$host] ?? [];
+            return $this->hosts[$host] ?? ($this->othersPublic ? [FAKE_PUBLIC_ADDRESS] : []);
         }
     });
 }
@@ -150,7 +156,7 @@ function fakeDns(array $hosts): void
  */
 function fakeBlueskyDiscovery(array $hosts = []): void
 {
-    fakeDns(['bsky.social' => ['18.218.53.40'], ...$hosts]);
+    fakeDns(['bsky.social' => ['18.218.53.40'], ...$hosts], othersPublic: true);
     Http::fake(['*xrpc/com.atproto.identity.resolveHandle*' => Http::response([], 400)]);
 }
 

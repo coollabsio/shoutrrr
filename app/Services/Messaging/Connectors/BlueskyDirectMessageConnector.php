@@ -13,6 +13,7 @@ use App\Enums\UsageCategory;
 use App\Models\ConnectedAccount;
 use App\Models\Conversation;
 use App\Models\PostMedia;
+use App\Services\Atproto\AtprotoHttp;
 use App\Services\Messaging\Contracts\DirectMessageConnector;
 use App\Services\Usage\Concerns\TracksUsage;
 use App\Support\ConnectionFailure;
@@ -20,7 +21,6 @@ use App\Support\RetryAfter;
 use App\Support\UsageOperation;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
@@ -33,7 +33,7 @@ class BlueskyDirectMessageConnector implements DirectMessageConnector
 
     private const string DEFAULT_PDS = 'https://bsky.social';
 
-    public function __construct(private readonly HttpFactory $http) {}
+    public function __construct(private readonly AtprotoHttp $http) {}
 
     /** @param array<string, mixed> $credentials */
     public function fetchConversations(ConnectedAccount $account, array $credentials, ?CarbonImmutable $since): ConversationFetchResult

@@ -15,7 +15,7 @@ beforeEach(function (): void {
         'bsky.social' => ['18.218.53.40'],
         'pds.example' => ['93.184.216.34'],
         'auth.example' => ['93.184.216.35'],
-    ]);
+    ], othersPublic: true);
 });
 
 function blueskyOAuthOwner(): array
@@ -285,7 +285,7 @@ test('bluesky oauth callback stores an oauth account', function () {
 
 test('bluesky oauth refuses a pds whose name resolves to an internal address', function () {
     blueskyOAuthOwner();
-    fakeDns(['pds.example' => ['169.254.169.254']]);
+    fakeDns(['pds.example' => ['169.254.169.254']], othersPublic: true);
     fakeDefaultBlueskyOAuthDiscovery();
 
     test()->from(route('accounts.index'))
@@ -298,7 +298,7 @@ test('bluesky oauth refuses a pds whose name resolves to an internal address', f
 
 test('bluesky oauth refuses a discovered authorization server whose name resolves to an internal address', function () {
     blueskyOAuthOwner();
-    fakeDns(['pds.example' => ['93.184.216.34'], 'auth.example' => ['10.0.0.5']]);
+    fakeDns(['pds.example' => ['93.184.216.34'], 'auth.example' => ['10.0.0.5']], othersPublic: true);
 
     Http::fake(function (Request $request) {
         return $request->url() === 'https://pds.example/.well-known/oauth-protected-resource'
@@ -321,7 +321,7 @@ test('bluesky oauth callback refuses a token endpoint that now resolves to an in
     test()->get(route('accounts.bluesky.oauth'));
     $state = array_key_first(session('accounts.bluesky.oauth'));
 
-    fakeDns(['bsky.social' => ['127.0.0.1']]);
+    fakeDns(['bsky.social' => ['127.0.0.1']], othersPublic: true);
 
     test()->from(route('accounts.index'))->get(route('accounts.bluesky.oauth.callback', [
         'state' => $state,
@@ -340,7 +340,7 @@ test('bluesky oauth callback refuses a did document pds that resolves to an inte
     test()->get(route('accounts.bluesky.oauth'));
     $state = array_key_first(session('accounts.bluesky.oauth'));
 
-    fakeDns(['bsky.social' => ['18.218.53.40'], 'pds.example' => ['10.0.0.5']]);
+    fakeDns(['bsky.social' => ['18.218.53.40'], 'pds.example' => ['10.0.0.5']], othersPublic: true);
 
     test()->from(route('accounts.index'))->get(route('accounts.bluesky.oauth.callback', [
         'state' => $state,
@@ -351,7 +351,7 @@ test('bluesky oauth callback refuses a did document pds that resolves to an inte
     expect(ConnectedAccount::withoutGlobalScopes()->count())->toBe(0);
 });
 
-test('bluesky oauth requests to the pds and authorization server are pinned, skip proxies and redirects', function () {
+test('bluesky oauth requests to the pds and authorization server are pinned, skip proxies and cap redirects', function () {
     blueskyOAuthOwner();
     $recorded = [];
 
@@ -389,13 +389,13 @@ test('bluesky oauth requests to the pds and authorization server are pinned, ski
     foreach ($userInfluenced as [$url, $options]) {
         expect($options['curl'][CURLOPT_RESOLVE] ?? null)->toBe([$pins[parse_url($url, PHP_URL_HOST)]])
             ->and($options['proxy'] ?? null)->toBe('')
-            ->and($options['allow_redirects'] ?? null)->toBeFalse();
+            ->and($options['allow_redirects']['max'] ?? null)->toBe(3);
     }
 });
 
 test('bluesky oauth discovery follows a redirect to a public host', function () {
     blueskyOAuthOwner();
-    fakeDns(['pds.example' => ['93.184.216.34'], 'auth.example' => ['93.184.216.35'], 'moved.example' => ['93.184.216.36']]);
+    fakeDns(['pds.example' => ['93.184.216.34'], 'auth.example' => ['93.184.216.35'], 'moved.example' => ['93.184.216.36']], othersPublic: true);
 
     Http::fake(function (Request $request) {
         $url = $request->url();
@@ -421,7 +421,7 @@ test('bluesky oauth discovery follows a redirect to a public host', function () 
 
 test('bluesky oauth discovery refuses a redirect to an internal address', function () {
     blueskyOAuthOwner();
-    fakeDns(['pds.example' => ['93.184.216.34'], 'inside.example' => ['192.168.1.10']]);
+    fakeDns(['pds.example' => ['93.184.216.34'], 'inside.example' => ['192.168.1.10']], othersPublic: true);
 
     Http::fake(function (Request $request) {
         return $request->url() === 'https://pds.example/.well-known/oauth-protected-resource'

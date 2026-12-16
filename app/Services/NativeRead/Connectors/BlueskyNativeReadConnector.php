@@ -9,10 +9,10 @@ use App\Dto\NativeRead\NativePost;
 use App\Dto\NativeRead\NativeReadCursor;
 use App\Dto\NativeRead\RecentPostsResult;
 use App\Models\ConnectedAccount;
+use App\Services\Atproto\AtprotoHttp;
 use App\Services\ConnectedAccounts\BlueskyConnector;
 use App\Services\NativeRead\Contracts\NativeReadConnector;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Carbon;
 use Throwable;
 
@@ -21,7 +21,7 @@ class BlueskyNativeReadConnector implements NativeReadConnector
     private const string APPVIEW = 'https://public.api.bsky.app';
 
     public function __construct(
-        private readonly HttpFactory $http,
+        private readonly AtprotoHttp $http,
         private readonly BlueskyConnector $bluesky,
     ) {}
 

@@ -2,7 +2,6 @@
 
 use App\Enums\Platform;
 use App\Services\ConnectedAccounts\BlueskyConnector;
-use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function (): void {
@@ -11,12 +10,12 @@ beforeEach(function (): void {
         'pds.example' => ['93.184.216.34'],
         'pds.example.com' => ['93.184.216.34'],
         'pds.host' => ['93.184.216.36'],
-    ]);
+    ], othersPublic: true);
 });
 
 function connector(): BlueskyConnector
 {
-    return new BlueskyConnector(app(HttpFactory::class));
+    return app(BlueskyConnector::class);
 }
 
 test('resolvePds uses a manual override verbatim, normalized', function () {
@@ -86,14 +85,14 @@ test('connect creates a session and returns a dto with the app password and sess
 });
 
 test('a service url whose name resolves to an internal address is refused', function (string $address) {
-    fakeDns(['pds.example' => [$address]]);
+    fakeDns(['pds.example' => [$address]], othersPublic: true);
 
     expect(fn () => connector()->resolvePds('ada.example.com', 'https://pds.example'))
         ->toThrow(RuntimeException::class, 'That host resolves to a private or reserved address.');
 })->with(['loopback' => '127.0.0.1', 'metadata' => '169.254.169.254', 'private' => '10.0.0.5']);
 
 test('connect sends no credentials to a did document pds that resolves to an internal address', function () {
-    fakeDns(['evil.example' => ['10.0.0.5']]);
+    fakeDns(['evil.example' => ['10.0.0.5']], othersPublic: true);
     Http::fake([
         '*xrpc/com.atproto.identity.resolveHandle*' => Http::response(['did' => 'did:plc:abc']),
         '*plc.directory/did:plc:abc' => Http::response([
@@ -109,7 +108,7 @@ test('connect sends no credentials to a did document pds that resolves to an int
 });
 
 test('handle resolution skips handle domains that resolve to an internal address', function () {
-    fakeDns(['evil.example' => ['127.0.0.1'], 'ada.evil.example' => ['169.254.169.254']]);
+    fakeDns(['evil.example' => ['127.0.0.1'], 'ada.evil.example' => ['169.254.169.254']], othersPublic: true);
     Http::fake(['*' => Http::response([], 400)]);
 
     expect(connector()->resolveDid('ada.evil.example'))->toBeNull();
@@ -118,8 +117,8 @@ test('handle resolution skips handle domains that resolve to an internal address
     Http::assertNotSent(fn ($request): bool => str_contains($request->url(), 'evil.example/'));
 });
 
-test('requests to a user-chosen pds are pinned to the checked address, skip proxies and redirects', function () {
-    fakeDns(['pds.example' => ['93.184.216.34']]);
+test('requests to a user-chosen pds are pinned to the checked address, skip proxies and cap redirects', function () {
+    fakeDns(['pds.example' => ['93.184.216.34']], othersPublic: true);
     $options = [];
     Http::fake(function ($request, array $sent) use (&$options) {
         $options[$request->url()] = $sent;
@@ -141,12 +140,12 @@ test('requests to a user-chosen pds are pinned to the checked address, skip prox
     foreach ($pdsRequests as $sent) {
         expect($sent['curl'][CURLOPT_RESOLVE] ?? null)->toBe(['pds.example:443:93.184.216.34'])
             ->and($sent['proxy'] ?? null)->toBe('')
-            ->and($sent['allow_redirects'] ?? null)->toBeFalse();
+            ->and($sent['allow_redirects']['max'] ?? null)->toBe(3);
     }
 });
 
 test('handle resolution follows a redirect to a public host, pinned to its checked address', function () {
-    fakeDns(['example.com' => ['93.184.216.34'], 'moved.example' => ['93.184.216.40']]);
+    fakeDns(['example.com' => ['93.184.216.34'], 'moved.example' => ['93.184.216.40']], othersPublic: true);
     $sent = [];
     Http::fake(function ($request, array $options) use (&$sent) {
         $sent[$request->url()] = $options['curl'] ?? null;
@@ -163,7 +162,7 @@ test('handle resolution follows a redirect to a public host, pinned to its check
 });
 
 test('handle resolution refuses a redirect to an internal, plain-http or too-distant target', function (string $location, array $dns) {
-    fakeDns(['example.com' => ['93.184.216.34'], 'ada.example.com' => ['93.184.216.35'], ...$dns]);
+    fakeDns(['example.com' => ['93.184.216.34'], 'ada.example.com' => ['93.184.216.35'], ...$dns], othersPublic: true);
     Http::fake(function ($request) use ($location) {
         return match (true) {
             str_starts_with($request->url(), 'https://example.com/'), str_starts_with($request->url(), 'https://ada.example.com/') => Http::response('', 302, ['Location' => $location]),
@@ -182,7 +181,7 @@ test('handle resolution refuses a redirect to an internal, plain-http or too-dis
 ]);
 
 test('connect sends the session token only while the profile request stays on the pds', function () {
-    fakeDns(['pds.example' => ['93.184.216.34'], 'cdn.example' => ['93.184.216.50']]);
+    fakeDns(['pds.example' => ['93.184.216.34'], 'cdn.example' => ['93.184.216.50']], othersPublic: true);
     Http::fake(function ($request) {
         return match (true) {
             str_ends_with($request->url(), '/xrpc/com.atproto.server.createSession') => Http::response(['did' => 'did:plc:abc', 'handle' => 'ada.example.com', 'accessJwt' => 'access-jwt', 'refreshJwt' => 'r']),

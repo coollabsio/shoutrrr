@@ -73,7 +73,7 @@ class PublicUrlGuard
         $ips = $isIpLiteral ? [$host] : $this->dns->lookup($host);
 
         if ($ips === []) {
-            throw new RuntimeException('That host could not be resolved.');
+            throw new UnresolvableHostException('That host could not be resolved.');
         }
 
         if (! $allowPrivate) {

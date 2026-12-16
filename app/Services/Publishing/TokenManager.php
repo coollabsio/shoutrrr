@@ -11,6 +11,7 @@ use App\Exceptions\TokenRefreshException;
 use App\Exceptions\TransientTokenRefreshException;
 use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
+use App\Services\Atproto\AtprotoHttp;
 use App\Services\Atproto\DPoP;
 use App\Services\ConnectedAccounts\Threads\ThreadsTokenExchanger;
 use App\Services\Usage\Concerns\TracksUsage;
@@ -61,6 +62,7 @@ class TokenManager
         private readonly HttpFactory $http,
         private readonly DPoP $dpop,
         private readonly ThreadsTokenExchanger $threadsExchanger,
+        private readonly AtprotoHttp $atproto,
     ) {}
 
     /**
@@ -342,7 +344,7 @@ class TokenManager
         // Bound the request so a hung PDS cannot outlast the refresh lock's lease
         // (which would let a second worker refresh concurrently and race the
         // single-use refreshJwt); mirrors the timeouts used across the connectors.
-        $response = $this->http->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)->withToken($refreshJwt)->acceptJson()
+        $response = $this->atproto->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)->withToken($refreshJwt)->acceptJson()
             ->post($pds.'/xrpc/com.atproto.server.refreshSession');
 
         $this->meter(UsageCategory::ExternalApi, UsageOperation::TOKEN_REFRESH, $account, $response);
@@ -367,7 +369,7 @@ class TokenManager
             return null;
         }
 
-        $response = $this->http->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)->acceptJson()
+        $response = $this->atproto->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)->acceptJson()
             ->post($pds.'/xrpc/com.atproto.server.createSession', [
                 'identifier' => $identifier,
                 'password' => $appPassword,
@@ -428,7 +430,9 @@ class TokenManager
 
         // Bound the token request so a hung endpoint cannot outlast the refresh
         // lock's lease and let a second worker race the single-use refresh token.
-        $request = $this->http->asForm()->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5);
+        // A Bluesky token endpoint comes from OAuth metadata the account's PDS points at.
+        $client = $account->platform === Platform::Bluesky ? $this->atproto : $this->http;
+        $request = $client->asForm()->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5);
 
         $body = [
             'grant_type' => 'refresh_token',
@@ -484,7 +488,7 @@ class TokenManager
                     if ($usesAssertion) {
                         $body['client_assertion'] = $this->dpop->clientAssertion($issuer, $this->dpop->signingKey(), $clientId);
                     }
-                    $response = $this->http->asForm()->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)
+                    $response = $this->atproto->asForm()->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)
                         ->withHeader('DPoP', $this->dpop->proof('POST', $endpoint, $key, nonce: $nonce))
                         ->post((string) $endpoint, $body);
                 }

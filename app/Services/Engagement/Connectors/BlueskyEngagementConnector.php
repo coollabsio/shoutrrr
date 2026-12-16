@@ -14,6 +14,7 @@ use App\Models\ConnectedAccount;
 use App\Models\PostMedia;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
+use App\Services\Atproto\AtprotoHttp;
 use App\Services\Atproto\DPoP;
 use App\Services\Engagement\Contracts\EngagementConnector;
 use App\Services\Usage\Concerns\TracksUsage;
@@ -23,7 +24,6 @@ use App\Support\UsageOperation;
 use Carbon\CarbonImmutable;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Date;
@@ -38,7 +38,7 @@ class BlueskyEngagementConnector implements EngagementConnector
     private const string DEFAULT_PDS = 'https://bsky.social';
 
     public function __construct(
-        private readonly HttpFactory $http,
+        private readonly AtprotoHttp $http,
         private readonly DPoP $dpop,
     ) {}
 
