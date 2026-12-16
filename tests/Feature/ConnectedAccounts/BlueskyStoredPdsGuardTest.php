@@ -76,6 +76,20 @@ function expectRefusedBlueskyServer(ConnectedAccount $account): void
 }
 
 /**
+ * Have the account's server refused once (a quiet, transient failure), then
+ * move the clock past the 24 hours a refusal must last before the account is
+ * flipped.
+ */
+function refuseBlueskyServerForADay(ConnectedAccount $account): void
+{
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh()))->toThrow(TransientTokenRefreshException::class);
+    expect($account->fresh()->status)->toBe(ConnectedAccountStatus::Active);
+
+    test()->travel(24)->hours();
+    test()->travel(1)->minutes();
+}
+
+/**
  * A Bluesky app-password account with DM consent whose stored PDS is $pds and whose session is still valid.
  */
 function blueskyAccountOnPds(string $pds): ConnectedAccount
@@ -193,6 +207,7 @@ test('an app-password refresh does not send the session to a stored pds that res
         'app_password' => 'app-pass',
         'session' => ['accessJwt' => 'stale', 'refreshJwt' => 'rjwt', 'pds' => 'https://pds.example'],
     ]);
+    refuseBlueskyServerForADay($account);
 
     expect(fn () => app(TokenManager::class)->fresh($account->fresh(), force: true))
         ->toThrow(TokenRefreshException::class);
@@ -219,12 +234,47 @@ test('an oauth refresh does not post the refresh token to a stored endpoint that
             'dpop_private_jwk' => app(DPoP::class)->generateKey(),
         ],
     ]);
+    refuseBlueskyServerForADay($account);
 
     expect(fn () => app(TokenManager::class)->fresh($account->fresh(), force: true))
         ->toThrow(TokenRefreshException::class);
 
     expectNothingSentTo($sent, 'auth.example');
     expectRefusedBlueskyServer($account);
+});
+
+test('a first refusal fails quietly as transient and leaves the account active', function () {
+    $sent = recordStoredPdsRequests();
+    $account = blueskyAccountOnPds('https://pds.example');
+
+    expect(fn () => app(TokenManager::class)->fresh($account))->toThrow(TransientTokenRefreshException::class);
+    FetchAccountMessages::dispatchSync($account->fresh());
+
+    test()->travel(23)->hours();
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh()))->toThrow(TransientTokenRefreshException::class);
+
+    expect($sent)->toBeEmpty()
+        ->and($account->refresh()->status)->toBe(ConnectedAccountStatus::Active)
+        ->and($account->refresh_failure_reason)->toBeNull();
+});
+
+test('a passing check in between starts the 24 hours again', function () {
+    $account = blueskyAccountOnPds('https://pds.example');
+    $account->forceFill(['last_refreshed_at' => now()])->save();
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh()))->toThrow(TransientTokenRefreshException::class);
+
+    test()->travel(12)->hours();
+    $account->forceFill(['last_refreshed_at' => now()])->save();
+    fakeDns(['pds.example' => ['93.184.216.34']]);
+    app(TokenManager::class)->fresh($account->fresh());
+
+    test()->travel(13)->hours();
+    $account->forceFill(['last_refreshed_at' => now()])->save();
+    fakeDns(['pds.example' => ['10.0.0.5']]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh()))->toThrow(TransientTokenRefreshException::class);
+    expect($account->refresh()->status)->toBe(ConnectedAccountStatus::Active);
 });
 
 test('a self-hoster can allow a pds on a private address', function () {
@@ -251,6 +301,7 @@ test('allowing private networks still requires https', function () {
 test('a still-valid session is refused too, before any request', function () {
     $sent = recordStoredPdsRequests();
     $account = blueskyAccountOnPds('https://pds.example');
+    refuseBlueskyServerForADay($account);
 
     expect(fn () => app(TokenManager::class)->fresh($account))->toThrow(TokenRefreshException::class);
 
@@ -289,6 +340,7 @@ test('a pds that resolves to a sinkhole is a transient problem and does not flip
 
 test('sending a dm from the ui gets the usual reconnect answer, not an error', function () {
     $account = blueskyAccountOnPds('https://pds.example');
+    refuseBlueskyServerForADay($account);
     Context::add('workspace_id', $account->workspace_id);
     $conversation = Conversation::factory()->for($account, 'account')->create([
         'workspace_id' => $account->workspace_id,
@@ -305,6 +357,7 @@ test('sending a dm from the ui gets the usual reconnect answer, not an error', f
 
 test('the dm poller stops quietly for a refused pds', function () {
     $account = blueskyAccountOnPds('https://pds.example');
+    refuseBlueskyServerForADay($account);
     $sent = recordStoredPdsRequests();
 
     FetchAccountMessages::dispatchSync($account);

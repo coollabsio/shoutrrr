@@ -19,6 +19,7 @@ use App\Support\RefusedHostException;
 use App\Support\TokenEndpointError;
 use App\Support\UnresolvableHostException;
 use App\Support\UsageOperation;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
@@ -59,6 +60,12 @@ class TokenManager
     private const int BLUESKY_REFRESH_MIN_INTERVAL_SECONDS = 600;
 
     private const string BLUESKY_DEFAULT_PDS = 'https://bsky.social';
+
+    /**
+     * How long a Bluesky server address must keep being refused before the
+     * account is flipped to needs-attention.
+     */
+    private const int BLUESKY_REFUSAL_GRACE_SECONDS = 24 * 60 * 60;
 
     public function __construct(
         private readonly HttpFactory $http,
@@ -131,11 +138,16 @@ class TokenManager
 
     /**
      * A Bluesky account's PDS and OAuth token endpoint come from data its holder
-     * controls, and can start resolving to a refused address after connect. That
-     * is a lasting configuration problem, not a provider hiccup: flip the account
-     * to needs-attention with the reason and refuse, so publishing, the pollers and
-     * the UI actions stop through their usual TokenRefreshException handling. A
-     * host that does not resolve is left to fail as a connection error.
+     * controls, and can start resolving to a refused address after connect. One
+     * bad answer (a router that answers failed lookups with its own address, a
+     * split-horizon flap) is treated as transient: the time of the first
+     * refusal is kept on the account (server_refused_since) and the caller fails
+     * quietly. Only when the refusal has lasted
+     * BLUESKY_REFUSAL_GRACE_SECONDS is the account flipped to needs-attention,
+     * so publishing, the pollers and the UI actions stop through their usual
+     * TokenRefreshException handling. A check where every host passes forgets
+     * the refusal. A host that does not resolve is left to fail as a connection
+     * error.
      *
      * @throws TokenRefreshException
      */
@@ -148,28 +160,60 @@ class TokenManager
             $urls[] = $session['token_endpoint'];
         }
 
+        $allPassed = true;
+
         foreach ($urls as $url) {
             try {
                 $this->atproto->assertAllowed($url);
             } catch (UnresolvableHostException) {
-                continue;
+                $allPassed = false;
             } catch (RefusedHostException $exception) {
-                Log::warning('Token refresh: bluesky server address refused; account needs attention', [
+                $refusedSince = $this->recordServerRefusal($account);
+                $context = [
                     ...$this->logContext($account),
                     'url' => $url,
                     'error' => $exception->getMessage(),
+                    'refused_since' => $refusedSince->toIso8601String(),
                     'hint' => 'If this server is on a private network, the operator can set BLUESKY_ALLOW_PRIVATE_NETWORKS=true.',
-                ]);
+                ];
+
+                if ($refusedSince->gt(Date::now()->subSeconds(self::BLUESKY_REFUSAL_GRACE_SECONDS))) {
+                    Log::info('Token refresh: bluesky server address refused; retrying until the refusal lasts a day', $context);
+
+                    throw new TransientTokenRefreshException("Bluesky server address refused for account {$account->id}.", previous: $exception);
+                }
+
+                Log::warning('Token refresh: bluesky server address refused for a day; account needs attention', $context);
 
                 $account->forceFill([
                     'status' => ConnectedAccountStatus::NeedsAttention->value,
                     'refresh_failed_at' => Date::now(),
                     'refresh_failure_reason' => "Your Bluesky server's address isn't reachable from this app. Reconnect, or ask the person who runs this app.",
+                    'server_refused_since' => null,
                 ])->save();
 
                 throw new TokenRefreshException("Token refresh failed for account {$account->id}.", previous: $exception);
             }
         }
+
+        if ($allPassed && $account->server_refused_since !== null) {
+            $account->forceFill(['server_refused_since' => null])->save();
+        }
+    }
+
+    /**
+     * Record the first refusal of the account's server, unless one is already
+     * stored (the in-memory model may be stale), and return when it started.
+     */
+    private function recordServerRefusal(ConnectedAccount $account): CarbonImmutable
+    {
+        $query = $account->newQueryWithoutScopes()->whereKey($account->getKey());
+        (clone $query)->whereNull('server_refused_since')->update(['server_refused_since' => Date::now()]);
+
+        $refusedSince = (clone $query)->firstOrFail()->server_refused_since ?? CarbonImmutable::now();
+        $account->forceFill(['server_refused_since' => $refusedSince])->syncOriginalAttribute('server_refused_since');
+
+        return $refusedSince;
     }
 
     private function needsRefresh(ConnectedAccount $account): bool

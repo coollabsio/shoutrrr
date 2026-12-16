@@ -41,6 +41,7 @@ use Override;
  * @property CarbonImmutable|null $last_refreshed_at
  * @property CarbonImmutable|null $refresh_failed_at
  * @property string|null $refresh_failure_reason
+ * @property CarbonImmutable|null $server_refused_since
  * @property CarbonImmutable|null $metrics_captured_at
  * @property MetricsStatus|null $metrics_status
  * @property CarbonImmutable|null $engagement_rate_limited_until
@@ -62,6 +63,7 @@ use Override;
     'last_refreshed_at',
     'refresh_failed_at',
     'refresh_failure_reason',
+    'server_refused_since',
     'metrics_captured_at',
     'metrics_status',
     'engagement_rate_limited_until',
@@ -118,6 +120,7 @@ class ConnectedAccount extends Model
             'token_expires_at' => 'immutable_datetime',
             'last_refreshed_at' => 'immutable_datetime',
             'refresh_failed_at' => 'immutable_datetime',
+            'server_refused_since' => 'immutable_datetime',
             'metrics_captured_at' => 'immutable_datetime',
             'metrics_status' => MetricsStatus::class,
             'engagement_rate_limited_until' => 'immutable_datetime',
