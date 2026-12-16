@@ -202,23 +202,54 @@ test('fetchToFile never writes more than the cap for a compressed clip', functio
     }
 });
 
-test('a video redirect is refused and not followed', function (string $method): void {
-    allowLoopbackMediaHost();
-    $elsewhere = startLocalHttpServer('file_put_contents(getenv("ROUTER_LOG"), "hit\n", FILE_APPEND);');
-    $server = startLocalHttpServer('header("Location: http://127.0.0.1:'.$elsewhere['port'].'/clip.mp4", true, 302);');
+test('a video redirect is followed, each hop pinned to its own checked address', function (string $method): void {
+    fakeDns(['cdn.example.com' => ['93.184.216.34'], 'video.example.net' => ['93.184.216.35']]);
+    $sent = [];
+    Http::fake(function ($request, array $options) use (&$sent) {
+        $sent[] = [$request->url(), $options['curl'][CURLOPT_RESOLVE] ?? null];
+
+        return str_contains($request->url(), 'cdn.example.com')
+            ? Http::response('', 302, ['Location' => 'https://video.example.net/clip.mp4'])
+            : Http::response(fakeMp4Bytes());
+    });
     $path = (string) tempnam(sys_get_temp_dir(), 'test');
 
     try {
-        $url = "http://media.test:{$server['port']}/clip.mp4";
-        $fetch = $method === 'fetch'
-            ? fn () => app(SafeVideoFetcher::class)->fetch($url)
-            : fn () => app(SafeVideoFetcher::class)->fetchToFile($url, $path);
+        if ($method === 'fetch') {
+            $bytes = app(SafeVideoFetcher::class)->fetch('https://cdn.example.com/clip.mp4')['bytes'];
+        } else {
+            app(SafeVideoFetcher::class)->fetchToFile('https://cdn.example.com/clip.mp4', $path);
+            $bytes = (string) file_get_contents($path);
+        }
 
-        expect($fetch)->toThrow(RuntimeException::class, 'HTTP 302');
-        expect((string) file_get_contents($elsewhere['log']))->toBe('');
+        expect($bytes)->toBe(fakeMp4Bytes())
+            ->and($sent)->toBe([
+                ['https://cdn.example.com/clip.mp4', ['cdn.example.com:443:93.184.216.34']],
+                ['https://video.example.net/clip.mp4', ['video.example.net:443:93.184.216.35']],
+            ]);
     } finally {
-        ($server['stop'])();
-        ($elsewhere['stop'])();
+        @unlink($path);
+    }
+})->with(['fetch', 'fetchToFile']);
+
+test('a video redirect to an internal address is refused', function (string $method): void {
+    fakeDns(['cdn.example.com' => ['93.184.216.34'], 'internal.example' => ['10.0.0.5']]);
+    $requested = [];
+    Http::fake(function ($request) use (&$requested) {
+        $requested[] = $request->url();
+
+        return Http::response('', 302, ['Location' => 'https://internal.example/clip.mp4']);
+    });
+    $path = (string) tempnam(sys_get_temp_dir(), 'test');
+
+    try {
+        $fetch = $method === 'fetch'
+            ? fn () => app(SafeVideoFetcher::class)->fetch('https://cdn.example.com/clip.mp4')
+            : fn () => app(SafeVideoFetcher::class)->fetchToFile('https://cdn.example.com/clip.mp4', $path);
+
+        expect($fetch)->toThrow(RuntimeException::class, 'private or reserved address');
+        expect($requested)->toBe(['https://cdn.example.com/clip.mp4']);
+    } finally {
         @unlink($path);
     }
 })->with(['fetch', 'fetchToFile']);

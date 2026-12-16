@@ -117,20 +117,70 @@ test('an image body past the cap is stopped while streaming, compressed or not',
     'plain, aborted at the cap' => [false, 'Image exceeds the 8 MiB limit.'],
 ]);
 
-test('an image redirect is refused and not followed', function (): void {
+test('an image redirect is followed, each hop pinned to its own checked address', function (): void {
     allowLoopbackMediaHost();
-    $elsewhere = startLocalHttpServer('file_put_contents(getenv("ROUTER_LOG"), "hit\n", FILE_APPEND);');
-    $server = startLocalHttpServer('header("Location: http://127.0.0.1:'.$elsewhere['port'].'/a.png", true, 302);');
+    $png = transparentPng();
+    $file = (string) tempnam(sys_get_temp_dir(), 'png');
+    file_put_contents($file, $png);
+    $elsewhere = startLocalHttpServer('file_put_contents(getenv("ROUTER_LOG"), "hit\n", FILE_APPEND); header("Content-Type: image/png"); readfile('.var_export($file, true).');');
+    $server = startLocalHttpServer('header("Location: http://media.test:'.$elsewhere['port'].'/b.png", true, 302);');
 
     try {
-        expect(fn () => app(SafeImageFetcher::class)->fetch("http://media.test:{$server['port']}/a.png"))
-            ->toThrow(RuntimeException::class, 'HTTP 302');
-        expect((string) file_get_contents($elsewhere['log']))->toBe('');
+        $result = app(SafeImageFetcher::class)->fetch("http://media.test:{$server['port']}/a.png");
+
+        expect($result['bytes'])->toBe($png)
+            ->and((string) file_get_contents($elsewhere['log']))->toBe("hit\n");
     } finally {
         ($server['stop'])();
         ($elsewhere['stop'])();
+        @unlink($file);
     }
 });
+
+test('an image redirect hop is checked and pinned like the first request', function (): void {
+    fakeDns(['cdn.example.com' => ['93.184.216.34'], 'img.example.net' => ['93.184.216.35']]);
+    $sent = [];
+    Http::fake(function ($request, array $options) use (&$sent) {
+        $sent[] = [$request->url(), $options['curl'][CURLOPT_RESOLVE] ?? null, $options['proxy'] ?? null];
+
+        return str_contains($request->url(), 'cdn.example.com')
+            ? Http::response('', 301, ['Location' => 'https://img.example.net/b.png'])
+            : Http::response(transparentPng(), 200, ['Content-Type' => 'image/png']);
+    });
+
+    app(SafeImageFetcher::class)->fetch('https://cdn.example.com/a.png');
+
+    expect($sent)->toBe([
+        ['https://cdn.example.com/a.png', ['cdn.example.com:443:93.184.216.34'], ''],
+        ['https://img.example.net/b.png', ['img.example.net:443:93.184.216.35'], ''],
+    ]);
+});
+
+test('an image redirect to an internal address or too many hops away is refused', function (array $chain, string $message): void {
+    fakeDns(['cdn.example.com' => ['93.184.216.34'], 'internal.example' => ['10.0.0.5']], othersPublic: true);
+    $requested = [];
+    Http::fake(function ($request) use (&$requested, $chain) {
+        $requested[] = $request->url();
+        $next = $chain[$request->url()] ?? null;
+
+        return $next !== null
+            ? Http::response('', 302, ['Location' => $next])
+            : Http::response(transparentPng(), 200, ['Content-Type' => 'image/png']);
+    });
+
+    expect(fn () => app(SafeImageFetcher::class)->fetch('https://cdn.example.com/a.png'))
+        ->toThrow(RuntimeException::class, $message);
+    expect(array_filter($requested, fn (string $url): bool => str_contains($url, 'internal.example')))->toBe([]);
+})->with([
+    'internal address' => [['https://cdn.example.com/a.png' => 'https://internal.example/latest/meta-data'], 'private or reserved address'],
+    'four hops' => [[
+        'https://cdn.example.com/a.png' => 'https://cdn.example.com/1.png',
+        'https://cdn.example.com/1.png' => 'https://cdn.example.com/2.png',
+        'https://cdn.example.com/2.png' => 'https://cdn.example.com/3.png',
+        'https://cdn.example.com/3.png' => 'https://cdn.example.com/4.png',
+    ], 'Could not'],
+    'non-http scheme' => [['https://cdn.example.com/a.png' => 'file:///etc/passwd'], 'Could not'],
+]);
 
 test('an image the server compressed unasked is unpacked', function (string $encoding, Closure $encode): void {
     fakeDns(['cdn.example.com' => ['93.184.216.34']]);

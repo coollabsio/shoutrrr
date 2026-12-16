@@ -13,11 +13,12 @@ use RuntimeException;
  * allow-list, host/DNS private-range rejection, IP pinning, size cap, and
  * content-type + magic-byte validation.
  *
- * Redirect safety: redirects are disabled (`allow_redirects: false`) so a public
- * URL cannot 302 to a private host that bypasses the pre-fetch check.
+ * Redirect safety: at most PublicUrlGuard::MAX_REDIRECTS http(s) redirects are
+ * followed, and every hop goes through the same host check and address pin as
+ * the first request, so a public URL cannot 302 to a private host.
  *
- * DNS-rebinding safety: the hostname is resolved once and validated, then curl is
- * pinned to that exact IP via CURLOPT_RESOLVE. This closes the time-of-check /
+ * DNS-rebinding safety: each hostname is resolved and validated, then curl is
+ * pinned to the checked addresses via CURLOPT_RESOLVE. This closes the time-of-check /
  * time-of-use gap where an attacker-controlled short-TTL record could return a
  * public IP for our check and a private IP for curl's own connect-time lookup. TLS
  * SNI and certificate verification still use the original hostname, so HTTPS is
@@ -72,8 +73,10 @@ class SafeImageFetcher
             $response = $this->http
                 ->timeout(10)
                 ->connectTimeout(5)
+                ->withMiddleware($this->guard->middleware())
                 ->withOptions([
                     ...$transport,
+                    ...$this->guard->redirectOptions(),
                     'progress' => static function (int $total, int $received) use (&$tooLarge): void {
                         if ($total > self::MAX_BYTES || $received > self::MAX_BYTES) {
                             $tooLarge = true;

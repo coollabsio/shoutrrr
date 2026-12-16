@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use Closure;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Promise\PromiseInterface;
+use Psr\Http\Message\RequestInterface;
+
 /**
  * Decides whether the host of a user-supplied URL is safe to call: not a
  * local-only name, and (unless private networks are explicitly allowed) every
@@ -13,7 +18,58 @@ namespace App\Support;
  */
 class PublicUrlGuard
 {
+    /**
+     * The most redirect hops a request sent through middleware() may follow.
+     */
+    public const int MAX_REDIRECTS = 3;
+
     public function __construct(private readonly DnsResolver $dns) {}
+
+    /**
+     * HTTP client options that let a request follow up to MAX_REDIRECTS http(s)
+     * redirects. Use them only together with middleware(), which checks and pins
+     * every hop.
+     *
+     * @return array{allow_redirects: array{max: int, protocols: list<string>, referer: false, track_redirects: false}}
+     */
+    public function redirectOptions(): array
+    {
+        return ['allow_redirects' => ['max' => self::MAX_REDIRECTS, 'protocols' => ['http', 'https'], 'referer' => false, 'track_redirects' => false]];
+    }
+
+    /**
+     * An HTTP client middleware that runs on every request actually sent,
+     * redirect hops included: it checks the URL ($assertUrl first, when given,
+     * then the host as requestOptions() does) and applies the same transport
+     * options, so a redirect cannot reach an address the first request could
+     * not. A host that does not resolve fails like an unreachable one; a refused
+     * host throws RefusedHostException.
+     *
+     * @param  (Closure(string): void)|null  $assertUrl
+     * @return Closure(callable): Closure
+     */
+    public function middleware(bool $allowPrivate = false, ?Closure $assertUrl = null): Closure
+    {
+        return fn (callable $handler): Closure => function (RequestInterface $request, array $options) use ($handler, $allowPrivate, $assertUrl): PromiseInterface {
+            $url = (string) $request->getUri();
+
+            try {
+                if ($assertUrl instanceof Closure) {
+                    $assertUrl($url);
+                }
+
+                $transport = $this->requestOptions($url, $allowPrivate);
+            } catch (UnresolvableHostException $e) {
+                throw new ConnectException($e->getMessage(), $request, $e);
+            }
+
+            $options['proxy'] = $transport['proxy'];
+            $options['decode_content'] = $transport['decode_content'];
+            $options['curl'] = array_replace($options['curl'] ?? [], $transport['curl']);
+
+            return $handler($request, $options);
+        };
+    }
 
     /**
      * Check the URL's host and return the HTTP client options that keep the

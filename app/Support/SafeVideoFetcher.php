@@ -12,10 +12,11 @@ use RuntimeException;
 
 /**
  * Downloads an MP4 from a user-supplied URL with the same SSRF protections as
- * SafeImageFetcher (scheme allow-list, private-range rejection, IP pinning, no
- * redirects, no environment proxy, size cap enforced while streaming and again
- * while unpacking a body the server compressed unasked), but capped at the video ceiling and validated by the ISO-BMFF
- * `ftyp` box rather than by image headers.
+ * SafeImageFetcher (scheme allow-list, private-range rejection, IP pinning,
+ * redirects followed only through the same checks, no environment proxy, size
+ * cap enforced while streaming and again while unpacking a body the server
+ * compressed unasked), but capped at the video ceiling and validated by the
+ * ISO-BMFF `ftyp` box rather than by image headers.
  */
 class SafeVideoFetcher
 {
@@ -127,8 +128,10 @@ class SafeVideoFetcher
             $response = $this->http
                 ->timeout($timeout)
                 ->connectTimeout(5)
+                ->withMiddleware($this->guard->middleware())
                 ->withOptions([
                     ...$transport,
+                    ...$this->guard->redirectOptions(),
                     'progress' => static function (int $total, int $received) use ($ceiling, $tooLargeMessage, &$tooLarge): void {
                         if ($total > $ceiling || $received > $ceiling) {
                             $tooLarge = true;
