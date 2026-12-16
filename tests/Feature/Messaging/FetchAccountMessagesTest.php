@@ -9,6 +9,8 @@ use App\Models\ConnectedAccountSecret;
 use App\Models\Conversation;
 use App\Models\DirectMessage;
 use App\Services\Atproto\DPoP;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(fn () => config()->set('messages.enabled', true));
@@ -75,4 +77,105 @@ test('job skips bluesky oauth accounts, which have no chat scope', function () {
 
     Http::assertNothingSent();
     expect($account->secret->refresh()->refresh_token)->toBe('old-refresh');
+});
+
+/** An X account whose stored token is still valid, so no refresh call is made. */
+function dmPolledXAccount(): ConnectedAccount
+{
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::X,
+        'remote_account_id' => '123',
+        'token_expires_at' => now()->addDay(),
+        'capabilities' => ['dm_enabled' => true],
+    ]);
+    ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id, 'access_token' => 'tok']);
+
+    return $account;
+}
+
+/**
+ * Serve X's DM events the way X does: newest first, only those created at or
+ * after `start_time`. Events are read from $inbox on each call, so a test can
+ * add one mid-run.
+ *
+ * @param  ArrayObject<int, array{id: string, conversation: string, at: CarbonImmutable}>  $inbox
+ */
+function serveXDmEvents(ArrayObject $inbox, ?Closure $whileFetching = null): void
+{
+    Http::fake(['api.twitter.com/2/dm_events*' => function (Request $request) use ($inbox, $whileFetching) {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+        $startTime = isset($query['start_time']) ? CarbonImmutable::parse((string) $query['start_time']) : null;
+
+        $events = collect($inbox->getArrayCopy())
+            ->filter(fn (array $event): bool => $startTime === null || $event['at']->gte($startTime))
+            ->sortByDesc(fn (array $event): int => $event['at']->getTimestamp())
+            ->map(fn (array $event): array => [
+                'id' => $event['id'],
+                'event_type' => 'MessageCreate',
+                'text' => "text of {$event['id']}",
+                'sender_id' => '999',
+                'dm_conversation_id' => $event['conversation'],
+                'created_at' => $event['at']->toIso8601ZuluString(),
+            ])
+            ->values()
+            ->all();
+
+        if ($whileFetching !== null) {
+            $whileFetching();
+        }
+
+        return Http::response([
+            'data' => $events,
+            'includes' => ['users' => [['id' => '999', 'username' => 'alice', 'name' => 'Alice']]],
+            'meta' => [],
+        ]);
+    }]);
+}
+
+test('a dm import that fails part way leaves the next poll able to fetch what it missed', function () {
+    $this->freezeSecond();
+    $account = dmPolledXAccount();
+
+    // X lists the newer message, in another conversation, first.
+    $inbox = new ArrayObject([
+        ['id' => 'older', 'conversation' => '999-123', 'at' => CarbonImmutable::now()->subMinutes(10)],
+        ['id' => 'newer', 'conversation' => '123-888', 'at' => CarbonImmutable::now()->subMinutes(5)],
+    ]);
+    serveXDmEvents($inbox);
+    failNthInsert(DirectMessage::class, 2);
+
+    expect(fn () => FetchAccountMessages::dispatchSync($account))->toThrow(RuntimeException::class, 'insert 2 failed');
+    expect(DirectMessage::withoutGlobalScopes()->pluck('remote_message_id')->all())->toBe(['newer']);
+
+    $this->travel(31)->minutes();
+    FetchAccountMessages::dispatchSync($account);
+
+    expect(DirectMessage::withoutGlobalScopes()->pluck('remote_message_id')->sort()->values()->all())->toBe(['newer', 'older']);
+});
+
+test('a dm sent while a poll is under way is fetched by the next poll', function () {
+    $this->freezeSecond();
+    $account = dmPolledXAccount();
+    $pollStartedAt = CarbonImmutable::now();
+
+    $inbox = new ArrayObject([
+        ['id' => 'before', 'conversation' => '999-123', 'at' => $pollStartedAt->subMinute()],
+    ]);
+
+    // X answers as of the moment it got the request; a message sent a moment
+    // later is not in that answer, and the run is still storing when it lands.
+    serveXDmEvents($inbox, function () use ($inbox, $pollStartedAt): void {
+        if ($inbox->count() === 1) {
+            $inbox->append(['id' => 'during', 'conversation' => '999-123', 'at' => $pollStartedAt->addSeconds(2)]);
+            $this->travelTo($pollStartedAt->addSeconds(5));
+        }
+    });
+
+    FetchAccountMessages::dispatchSync($account);
+    expect(DirectMessage::withoutGlobalScopes()->pluck('remote_message_id')->all())->toBe(['before']);
+
+    $this->travel(31)->minutes();
+    FetchAccountMessages::dispatchSync($account);
+
+    expect(DirectMessage::withoutGlobalScopes()->pluck('remote_message_id')->sort()->values()->all())->toBe(['before', 'during']);
 });

@@ -10,18 +10,27 @@ use App\Events\DirectMessageReceived;
 use App\Models\ConnectedAccount;
 use App\Models\Conversation;
 use App\Models\DirectMessage;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 
 class MessagePersister
 {
     /**
+     * The fetched conversations' `last_synced_at`, which the next X poll asks for
+     * messages after, moves only once every message here is stored. A run that
+     * fails part way leaves it where it was, so the next poll fetches again what
+     * this one missed; messages already stored match by remote id.
+     *
      * @param  list<FetchedConversation>  $conversations
+     * @param  CarbonInterface|null  $fetchedAt  when the platform was asked; a message sent after it is not in $conversations
      * @return int number of newly inserted inbound messages
      */
-    public function persist(ConnectedAccount $account, array $conversations): int
+    public function persist(ConnectedAccount $account, array $conversations, ?CarbonInterface $fetchedAt = null): int
     {
+        $fetchedAt ??= Date::now();
         $insertedInbound = 0;
+        $synced = [];
 
         foreach ($conversations as $fetched) {
             $existing = Conversation::withoutGlobalScopes()
@@ -47,9 +56,10 @@ class MessagePersister
                     'counterpart_avatar_url' => $fetched->counterpartAvatarUrl ?? $existing?->counterpart_avatar_url,
                     'counterpart_remote_id' => $fetched->counterpartRemoteId ?? $existing?->counterpart_remote_id,
                     'messaging_window_expires_at' => $fetched->messagingWindowExpiresAt,
-                    'last_synced_at' => Date::now(),
                 ]
             );
+
+            $synced[] = $conversation->id;
 
             // Only a finished import writes the preview, so a conversation without one is
             // still on its first, even if another worker, or a run that died, created it.
@@ -95,6 +105,10 @@ class MessagePersister
                     }
                 });
             }
+        }
+
+        if ($synced !== []) {
+            Conversation::withoutGlobalScopes()->whereKey($synced)->update(['last_synced_at' => $fetchedAt]);
         }
 
         return $insertedInbound;

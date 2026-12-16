@@ -97,6 +97,8 @@ class FetchAccountMessages implements ReleasableJob, ShouldBeUnique, ShouldQueue
             ->where('connected_account_id', $account->id)
             ->max('last_synced_at');
 
+        $fetchedAt = CarbonImmutable::now();
+
         $result = $connector->fetchConversations(
             $account,
             $credentials,
@@ -116,7 +118,7 @@ class FetchAccountMessages implements ReleasableJob, ShouldBeUnique, ShouldQueue
             return;
         }
 
-        $inserted = $persister->persist($account, $result->conversations);
+        $inserted = $persister->persist($account, $result->conversations, $fetchedAt);
         $this->logFetchOutcome($account->platform->value, $account->id, 'dm', 'ok', $inserted);
     }
 }
