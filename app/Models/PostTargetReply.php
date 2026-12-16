@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\HidesQueryValues;
 use App\Enums\Platform;
 use App\Enums\ReplyStatus;
 use App\Enums\SendStatus;
@@ -71,6 +72,7 @@ class PostTargetReply extends Model
     use HasFactory, HasUuids;
 
     use HasWorkspaceScope;
+    use HidesQueryValues;
 
     /**
      * The conversation root a direct child of this reply belongs to.
