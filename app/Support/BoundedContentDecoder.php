@@ -11,7 +11,9 @@ use RuntimeException;
  * Unpacks a gzip or deflate response body a server sent without being asked,
  * refusing it as soon as the unpacked size passes a cap. Input is fed in small
  * slices, so one step can expand to a few MiB at most (deflate tops out near
- * 1032:1) and a compression bomb never reaches memory or disk whole.
+ * 1032:1) and a compression bomb never reaches memory or disk whole. A
+ * "deflate" body may be zlib-wrapped (as the HTTP spec says) or raw (as some
+ * servers send it); the first two bytes tell which.
  */
 class BoundedContentDecoder
 {
@@ -22,12 +24,13 @@ class BoundedContentDecoder
      */
     public function decode(string $bytes, string $contentEncoding, int $cap, string $tooLargeMessage): string
     {
-        $context = $this->inflater($contentEncoding);
+        $encoding = $this->encoding($contentEncoding);
 
-        if ($context === null) {
+        if ($encoding === null) {
             return $bytes;
         }
 
+        $context = $this->inflater($encoding, $bytes);
         $decoded = '';
         $length = strlen($bytes);
 
@@ -51,11 +54,13 @@ class BoundedContentDecoder
      */
     public function decodeFile(string $path, string $contentEncoding, int $cap, string $tooLargeMessage): void
     {
-        $context = $this->inflater($contentEncoding);
+        $encoding = $this->encoding($contentEncoding);
 
-        if ($context === null) {
+        if ($encoding === null) {
             return;
         }
+
+        $context = $this->inflater($encoding, (string) @file_get_contents($path, length: 2));
 
         $target = $path.'.decoded';
         $in = fopen($path, 'rb');
@@ -98,21 +103,30 @@ class BoundedContentDecoder
     }
 
     /**
-     * Null when the body is not encoded.
+     * The zlib encoding for a Content-Encoding header, null when the body is not encoded.
      *
      * @throws RuntimeException
      */
-    private function inflater(string $contentEncoding): ?InflateContext
+    private function encoding(string $contentEncoding): ?int
     {
-        $encoding = match (strtolower(trim($contentEncoding))) {
+        return match (strtolower(trim($contentEncoding))) {
             '', 'identity' => null,
             'gzip', 'x-gzip' => ZLIB_ENCODING_GZIP,
             'deflate' => ZLIB_ENCODING_DEFLATE,
             default => throw new RuntimeException('The response uses an unsupported content encoding.'),
         };
+    }
 
-        if ($encoding === null) {
-            return null;
+    /**
+     * A deflate body without a zlib header (compression method 8, header
+     * checksum a multiple of 31) is read as raw deflate.
+     *
+     * @throws RuntimeException
+     */
+    private function inflater(int $encoding, string $head): InflateContext
+    {
+        if ($encoding === ZLIB_ENCODING_DEFLATE && ! $this->hasZlibHeader($head)) {
+            $encoding = ZLIB_ENCODING_RAW;
         }
 
         $context = inflate_init($encoding);
@@ -122,6 +136,17 @@ class BoundedContentDecoder
         }
 
         return $context;
+    }
+
+    private function hasZlibHeader(string $head): bool
+    {
+        if (strlen($head) < 2) {
+            return false;
+        }
+
+        $cmf = ord($head[0]);
+
+        return ($cmf & 0x0F) === 8 && (($cmf << 8) | ord($head[1])) % 31 === 0;
     }
 
     /**

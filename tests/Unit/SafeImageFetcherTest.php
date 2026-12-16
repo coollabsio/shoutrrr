@@ -194,6 +194,7 @@ test('an image the server compressed unasked is unpacked', function (string $enc
     'gzip' => ['gzip', fn (string $bytes): string => gzencode($bytes)],
     'x-gzip' => ['x-gzip', fn (string $bytes): string => gzencode($bytes)],
     'deflate' => ['deflate', fn (string $bytes): string => gzcompress($bytes)],
+    'raw deflate' => ['deflate', fn (string $bytes): string => gzdeflate($bytes)],
 ]);
 
 test('an image in an encoding that cannot be unpacked is refused', function (string $encoding, string $body): void {
