@@ -16,6 +16,12 @@ use Illuminate\Http\Request;
 
 class PublishController extends Controller
 {
+    /**
+     * Statuses a publish must not start from: sending one of these again would
+     * post twice, or bring back a post that was deleted.
+     */
+    private const array ALREADY_SENT = [PostStatus::Publishing, PostStatus::Published, PostStatus::Deleted];
+
     public function store(
         Request $request,
         Post $post,
@@ -24,6 +30,10 @@ class PublishController extends Controller
         PublishPrecheck $precheck,
     ): JsonResponse {
         abort_unless($request->user()->can('update', $post), 403);
+
+        if (in_array($post->status, self::ALREADY_SENT, true)) {
+            return $this->alreadySent($post);
+        }
 
         $workspace = $post->workspace()->firstOrFail();
 
@@ -48,10 +58,36 @@ class PublishController extends Controller
             ], 409);
         }
 
-        $post->forceFill(['status' => PostStatus::Publishing->value])->save();
+        if (! $this->claim($post)) {
+            return $this->alreadySent($post);
+        }
 
         $dispatcher->dispatchForPost($post);
 
         return response()->json(['post' => PostView::make($post->fresh(['targets.account', 'media']))]);
+    }
+
+    /**
+     * Flip the post to `publishing` only while it is still in a status a publish
+     * may start from, so of two clicks or two tabs only one sends it.
+     */
+    private function claim(Post $post): bool
+    {
+        return Post::withoutGlobalScopes()
+            ->whereKey($post->getKey())
+            ->whereNotIn('status', array_map(fn (PostStatus $status): string => $status->value, self::ALREADY_SENT))
+            ->update(['status' => PostStatus::Publishing->value]) === 1;
+    }
+
+    private function alreadySent(Post $post): JsonResponse
+    {
+        $current = $post->fresh(['targets.account', 'media']);
+
+        abort_if($current === null || $current->status === PostStatus::Deleted, 404);
+
+        return response()->json([
+            'message' => 'This post is already publishing or published.',
+            'post' => PostView::make($current),
+        ], 409);
     }
 }

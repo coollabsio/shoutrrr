@@ -10,8 +10,10 @@ use App\Models\PostTarget;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
+use App\Services\Posts\PublishPrecheck;
 use App\Support\InstanceSettings;
 use Illuminate\Support\Facades\Bus;
+use Mockery\MockInterface;
 
 function publishingMember(): array
 {
@@ -210,4 +212,59 @@ test('publish-now is blocked (409) when a target is over the limit and does not 
 
     expect($post->refresh()->status)->toBe(PostStatus::Draft);
     Bus::assertNotDispatched(PublishPostTarget::class);
+});
+
+test('publish-now refuses (409) a post that is already publishing or published and dispatches nothing', function (PostStatus $status, PostTargetStatus $targetStatus) {
+    Bus::fake();
+    [$user, $workspace] = publishingMember();
+    $post = Post::factory()->create(['workspace_id' => $workspace->id, 'status' => $status]);
+    addPublishableTarget($post)->update(['status' => $targetStatus]);
+
+    test()->postJson("/posts/{$post->id}/publish")
+        ->assertStatus(409)
+        ->assertJsonPath('message', 'This post is already publishing or published.')
+        ->assertJsonPath('post.status', $status->value);
+
+    expect($post->refresh()->status)->toBe($status);
+    Bus::assertNotDispatched(PublishPostTarget::class);
+})->with([
+    'publishing' => [PostStatus::Publishing, PostTargetStatus::Pending],
+    'published' => [PostStatus::Published, PostTargetStatus::Published],
+]);
+
+test('publish-now refuses when another request publishes or deletes the post first', function (PostStatus $meanwhile, int $code) {
+    Bus::fake();
+    [$user, $workspace] = publishingMember();
+    $post = Post::factory()->create(['workspace_id' => $workspace->id, 'status' => PostStatus::Draft]);
+    addPublishableTarget($post);
+
+    // The other tab's request lands after this one read the post as a draft.
+    $this->partialMock(PublishPrecheck::class, function (MockInterface $mock) use ($post, $meanwhile): void {
+        $mock->shouldReceive('blockingTargets')->andReturnUsing(function () use ($post, $meanwhile): array {
+            Post::query()->whereKey($post->id)->toBase()->update(['status' => $meanwhile->value]);
+
+            return [];
+        });
+    });
+
+    test()->postJson("/posts/{$post->id}/publish")->assertStatus($code);
+
+    expect($post->refresh()->status)->toBe($meanwhile);
+    Bus::assertNotDispatched(PublishPostTarget::class);
+})->with([
+    'publishing' => [PostStatus::Publishing, 409],
+    'deleted' => [PostStatus::Deleted, 404],
+]);
+
+test('publish-now sends a failed post again', function () {
+    Bus::fake();
+    [$user, $workspace] = publishingMember();
+    $post = Post::factory()->create(['workspace_id' => $workspace->id, 'status' => PostStatus::Failed]);
+    addPublishableTarget($post)->update(['status' => PostTargetStatus::Failed, 'error_message' => 'rejected']);
+
+    test()->postJson("/posts/{$post->id}/publish")
+        ->assertOk()
+        ->assertJsonPath('post.status', 'publishing');
+
+    Bus::assertDispatchedTimes(PublishPostTarget::class, 1);
 });
