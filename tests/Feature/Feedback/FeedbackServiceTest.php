@@ -3,7 +3,9 @@
 use App\Dto\Feedback\FeedbackReport;
 use App\Enums\FeedbackType;
 use App\Services\Feedback\FeedbackService;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 
 const FEEDBACK_HOOK = 'https://discord.com/api/webhooks/1/tok';
 
@@ -121,4 +123,13 @@ it('truncates an oversized url to fit the Discord field value limit', function (
 
         return $field !== null && mb_strlen($field['value']) <= 1024;
     });
+});
+
+it('throws without the webhook token when the webhook cannot be reached', function () {
+    $token = Str::random(68);
+    config(['feedback.webhook_url' => "https://discord.com/api/webhooks/123456789/{$token}"]);
+    Http::fake(fn () => throw new ConnectionException("cURL error 28: Connection timed out for https://discord.com/api/webhooks/123456789/{$token}"));
+
+    expect(fn () => app(FeedbackService::class)->send(makeReport()))
+        ->toThrow(fn (ConnectionException $e) => expect((string) $e)->toContain('webhooks/123456789/')->not->toContain($token));
 });

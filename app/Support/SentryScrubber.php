@@ -31,9 +31,10 @@ final class SentryScrubber
 {
     /**
      * Names that are secret in an incoming request though not on Sentry's list:
-     * an OAuth callback's `code`, a two-factor `code` or `recovery_code`.
+     * an OAuth callback's `code`, a two-factor `code` or `recovery_code`, and the
+     * `signature` of a signed URL, which grants what the URL points at.
      */
-    private const array REQUEST_SECRETS = ['code'];
+    private const array REQUEST_SECRETS = ['code', 'signature'];
 
     /**
      * Sentry's before_send hook (see config/sentry.php).
@@ -54,7 +55,7 @@ final class SentryScrubber
 
         foreach ($stacktraces as $stacktrace) {
             foreach ($stacktrace->getFrames() as $frame) {
-                $frame->setVars($hidesEverything ? [] : SecretRedactor::data($frame->getVars()));
+                $frame->setVars($hidesEverything ? [] : self::withoutSecrets($frame->getVars()));
             }
         }
 
@@ -82,6 +83,13 @@ final class SentryScrubber
             $scrubbed['http.query'] = SecretRedactor::queryString($query);
         }
 
+        $message = $breadcrumb->getMessage();
+        $scrubbedMessage = $message === null ? null : SecretRedactor::text($message);
+
+        if ($scrubbed === $metadata && $scrubbedMessage === $message) {
+            return WebhookSender::beforeBreadcrumb($breadcrumb);
+        }
+
         foreach (array_keys($metadata) as $name) {
             $breadcrumb = $breadcrumb->withoutMetadata((string) $name);
         }
@@ -90,16 +98,17 @@ final class SentryScrubber
             $breadcrumb = $breadcrumb->withMetadata((string) $name, $value);
         }
 
-        if ($breadcrumb->getMessage() !== null) {
-            $breadcrumb = $breadcrumb->withMessage(SecretRedactor::text($breadcrumb->getMessage()));
+        if ($scrubbedMessage !== null) {
+            $breadcrumb = $breadcrumb->withMessage($scrubbedMessage);
         }
 
         return WebhookSender::beforeBreadcrumb($breadcrumb);
     }
 
     /**
-     * Sentry's before_send_transaction hook (see config/sentry.php): a span of
-     * an outgoing request names its URL in the description and the data.
+     * Sentry's before_send_transaction hook (see config/sentry.php). A transaction
+     * carries the incoming request like an error does, its own path in its name
+     * and trace data, and the URL of every outgoing request in a span.
      */
     public static function beforeSendTransaction(Event $transaction): Event
     {
@@ -108,16 +117,30 @@ final class SentryScrubber
                 $value = $span->getData($field);
 
                 if (is_string($value)) {
-                    $span->setData([$field => $field === 'http.query' ? SecretRedactor::queryString($value) : SecretRedactor::text($value)]);
+                    $span->setData([$field => $field === 'http.query' ? SecretRedactor::queryString($value) : self::withoutUrlSecrets($value)]);
                 }
             }
 
             if ($span->getDescription() !== null) {
-                $span->setDescription(SecretRedactor::text($span->getDescription()));
+                $span->setDescription(self::withoutUrlSecrets($span->getDescription()));
             }
         }
 
-        return $transaction;
+        if ($transaction->getTransaction() !== null) {
+            $transaction->setTransaction(SecretRoutePaths::redact($transaction->getTransaction()));
+        }
+
+        $trace = $transaction->getContexts()['trace'] ?? null;
+
+        if (is_array($trace) && is_array($trace['data'] ?? null)) {
+            $trace['data'] = array_map(
+                static fn (mixed $value): mixed => is_string($value) ? self::withoutUrlSecrets($value, self::REQUEST_SECRETS) : $value,
+                $trace['data'],
+            );
+            $transaction->setContext('trace', $trace);
+        }
+
+        return $transaction->setRequest(self::withoutRequestSecrets($transaction->getRequest()));
     }
 
     /**
@@ -127,20 +150,76 @@ final class SentryScrubber
     private static function withoutRequestSecrets(array $request): array
     {
         if (is_string($request['url'] ?? null)) {
-            $request['url'] = SecretRedactor::text($request['url'], self::REQUEST_SECRETS);
+            $request['url'] = self::withoutUrlSecrets($request['url'], self::REQUEST_SECRETS);
         }
 
         if (is_string($request['query_string'] ?? null)) {
             $request['query_string'] = SecretRedactor::queryString($request['query_string'], self::REQUEST_SECRETS);
         }
 
+        if (is_array($request['headers'] ?? null)) {
+            // Named like a secret (an XSRF token), or a URL that holds one: the page a
+            // request came from (Referer) can be a password-reset link.
+            $request['headers'] = self::withoutSecrets($request['headers'], self::REQUEST_SECRETS);
+        }
+
         if (is_array($request['data'] ?? null)) {
             $request['data'] = SecretRedactor::data($request['data'], self::REQUEST_SECRETS);
         } elseif (is_string($request['data'] ?? null)) {
-            $request['data'] = SecretRedactor::text($request['data'], self::REQUEST_SECRETS);
+            $request['data'] = self::withoutBodySecrets($request['data']);
         }
 
         return $request;
+    }
+
+    /**
+     * SecretRedactor::data, and the secret segments of the app's own paths cut out
+     * of every string left.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @param  list<string>  $alsoSensitive
+     * @return array<array-key, mixed>
+     */
+    private static function withoutSecrets(array $data, array $alsoSensitive = []): array
+    {
+        $filtered = SecretRedactor::data($data, $alsoSensitive);
+
+        array_walk_recursive($filtered, static function (mixed &$value): void {
+            if (is_string($value)) {
+                $value = SecretRoutePaths::redact($value);
+            }
+        });
+
+        return $filtered;
+    }
+
+    /**
+     * A body Sentry could not parse: read as JSON or as a form when it is one,
+     * and dropped when it is neither, since its secrets cannot be told apart.
+     */
+    private static function withoutBodySecrets(string $body): mixed
+    {
+        $json = json_decode($body, true);
+
+        if (is_array($json)) {
+            return SecretRedactor::data($json, self::REQUEST_SECRETS);
+        }
+
+        parse_str($body, $form);
+
+        if ($form !== [] && Str::contains($body, '=') && ! Str::contains($body, ' ')) {
+            return SecretRedactor::data($form, self::REQUEST_SECRETS);
+        }
+
+        return SecretRedactor::FILTERED;
+    }
+
+    /**
+     * @param  list<string>  $alsoSensitive
+     */
+    private static function withoutUrlSecrets(string $url, array $alsoSensitive = []): string
+    {
+        return SecretRoutePaths::redact(SecretRedactor::text($url, $alsoSensitive));
     }
 
     private static function passesThroughWebhooks(Stacktrace $stacktrace): bool
