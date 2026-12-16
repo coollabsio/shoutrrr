@@ -464,6 +464,34 @@ test('a poll that finds nothing new writes no reply, and an edited reply is the 
     expect(array_count_values($unchanged)['select'] ?? 0)->toBe(3);
 });
 
+test('a poll reads back only the stored replies it fetched, not the whole thread', function () {
+    $target = targetWithPost();
+    fakeFetch([
+        fanReply('at://r1', CarbonImmutable::now()->subMinutes(3)),
+        fanReply('at://r2', CarbonImmutable::now()->subMinutes(2)),
+        fanReply('at://r3', CarbonImmutable::now()->subMinute()),
+    ]);
+    fetchTargetReplies($target);
+
+    $fullRowsRead = 0;
+    $counting = false;
+    DB::listen(function (QueryExecuted $query) use (&$fullRowsRead, &$counting): void {
+        if ($counting || ! str_starts_with(str_replace(['"', '`'], '', $query->sql), 'select * from post_target_replies')) {
+            return;
+        }
+
+        $counting = true;
+        $fullRowsRead += count(DB::select($query->sql, $query->bindings));
+        $counting = false;
+    });
+
+    $this->travel(1)->hour();
+    fakeFetch([fanReply('at://r3', CarbonImmutable::now()->subMinutes(61))]);
+    fetchTargetReplies($target);
+
+    expect($fullRowsRead)->toBe(1);
+});
+
 test('a refused update of a stored reply is skipped and the rest still arrive', function () {
     Log::spy();
     $target = targetWithPost();

@@ -58,12 +58,18 @@ class ReplyPersister
         $oldestFirst = $result->replies;
         usort($oldestFirst, fn (FetchedReply $a, FetchedReply $b): int => $a->remoteCreatedAt <=> $b->remoteCreatedAt);
 
-        // One read of what is stored, so a platform that returns the whole thread on
-        // every poll costs no query per reply it already has.
-        $stored = PostTargetReply::withoutGlobalScopes()
-            ->where('post_target_id', $target->id)
-            ->get()
-            ->keyBy('remote_reply_id');
+        // One read of the fetched replies already stored, so a platform that returns the
+        // whole thread on every poll costs no query per reply it already has.
+        $stored = new Collection;
+
+        foreach (array_chunk(array_map(fn (FetchedReply $fetched): string => $fetched->remoteReplyId, $oldestFirst), 500) as $remoteIds) {
+            $stored = $stored->merge(PostTargetReply::withoutGlobalScopes()
+                ->where('post_target_id', $target->id)
+                ->whereIn('remote_reply_id', $remoteIds)
+                ->get());
+        }
+
+        $stored = $stored->keyBy('remote_reply_id');
 
         try {
             foreach ($oldestFirst as $fetched) {
