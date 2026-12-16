@@ -6,6 +6,7 @@ namespace App\Support;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Str;
 
 /**
@@ -27,5 +28,20 @@ final class UuidKey
     public static function find(Builder $query, string $id): ?Model
     {
         return Str::isUuid($id) ? $query->whereKey($id)->first() : null;
+    }
+
+    /**
+     * As find(), but a missing model is a 404, for a route binding.
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $query
+     * @return TModel
+     *
+     * @throws ModelNotFoundException<TModel>
+     */
+    public static function findOrFail(Builder $query, string $id): Model
+    {
+        return self::find($query, $id) ?? throw (new ModelNotFoundException)->setModel($query->getModel()::class, [$id]);
     }
 }

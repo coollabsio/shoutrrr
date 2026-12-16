@@ -9,6 +9,7 @@ use App\Models\Workspace;
 use App\Services\Auth\Socialite\ThreadsProvider;
 use App\Services\Media\ImageCompressor;
 use App\Services\Media\ImageToJpegConverter;
+use App\Support\UuidKey;
 use App\Support\ValueHidingDatabaseSessionHandler;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -243,14 +244,13 @@ class AppServiceProvider extends ServiceProvider
      *
      * Route-model binding runs before WorkspaceMiddleware sets the Context, so
      * the lookup scopes to the authed user's current workspace explicitly (a
-     * foreign id 404s) instead of relying on PostMedia's global scope.
+     * foreign id 404s) instead of relying on PostMedia's global scope. UuidKey
+     * keeps a malformed id from the query, which Postgres would refuse.
      */
     private function bindWorkspaceMedia(): void
     {
-        Route::bind('media', fn (string $value): PostMedia => PostMedia::query()
-            ->where('workspace_id', request()->user()?->current_workspace_id)
-            ->whereKey($value)
-            ->firstOrFail());
+        Route::bind('media', fn (string $value): PostMedia => UuidKey::findOrFail(PostMedia::query()
+            ->where('workspace_id', request()->user()?->current_workspace_id), $value));
     }
 
     /**

@@ -9,20 +9,18 @@ use App\Http\Controllers\Engagement\ReplyVideoUploadController;
 use App\Http\Controllers\Gifs\ReplyGifController;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
+use App\Support\UuidKey;
 use Illuminate\Support\Facades\Route;
 
 // Route-model binding runs before WorkspaceMiddleware sets the Context, so scope
 // the lookup to the authed user's current workspace (a foreign id 404s).
-Route::bind('reply', fn (string $value): PostTargetReply => PostTargetReply::query()
+// UuidKey: Postgres refuses a malformed id, so it must not reach the query.
+Route::bind('reply', fn (string $value): PostTargetReply => UuidKey::findOrFail(PostTargetReply::query()
     ->withoutGlobalScopes()
-    ->where('workspace_id', request()->user()?->current_workspace_id)
-    ->whereKey($value)
-    ->firstOrFail());
+    ->where('workspace_id', request()->user()?->current_workspace_id), $value));
 
-Route::bind('target', fn (string $value): PostTarget => PostTarget::query()
-    ->whereKey($value)
-    ->whereHas('post', fn ($q) => $q->where('workspace_id', request()->user()?->current_workspace_id))
-    ->firstOrFail());
+Route::bind('target', fn (string $value): PostTarget => UuidKey::findOrFail(PostTarget::query()
+    ->whereHas('post', fn ($q) => $q->where('workspace_id', request()->user()?->current_workspace_id)), $value));
 
 Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::get('engagement', [EngagementController::class, 'index'])

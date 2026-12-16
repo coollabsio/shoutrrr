@@ -23,6 +23,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -44,9 +45,10 @@ class PostController extends Controller
 
         // The status-tab counts and the paginated list share the same set/platform/
         // search predicates (only the status filter differs), so define them once to
-        // keep the two queries from drifting apart.
+        // keep the two queries from drifting apart. A malformed set id finds
+        // nothing without reaching the query, which Postgres would refuse.
         $applyFilters = fn ($query) => $query
-            ->when($set !== '', fn ($q2) => $q2->where('account_set_id', $set))
+            ->when($set !== '', fn ($q2) => $q2->whereIn('account_set_id', Str::isUuid($set) ? [$set] : []))
             ->when($platform !== '', fn ($q2) => $q2->whereHas('targets',
                 fn ($t) => $t->where('platform', $platform)))
             ->when($q !== '', fn ($q2) => $q2->whereLike('base_text', "%{$q}%"));

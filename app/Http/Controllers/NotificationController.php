@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Support\Notifications\NotificationPresenter;
+use App\Support\UuidKey;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -37,7 +38,7 @@ class NotificationController extends Controller
      */
     public function markRead(Request $request, string $notification): RedirectResponse|Response
     {
-        $record = $request->user()->notifications()->findOrFail($notification);
+        $record = UuidKey::findOrFail($request->user()->notifications()->getQuery(), $notification);
         $record->markAsRead();
 
         if ($request->expectsJson()) {
@@ -76,7 +77,7 @@ class NotificationController extends Controller
      */
     public function destroy(Request $request, string $notification): RedirectResponse|Response
     {
-        $request->user()->notifications()->findOrFail($notification)->delete();
+        UuidKey::findOrFail($request->user()->notifications()->getQuery(), $notification)->delete();
 
         if ($request->expectsJson()) {
             return response()->noContent();

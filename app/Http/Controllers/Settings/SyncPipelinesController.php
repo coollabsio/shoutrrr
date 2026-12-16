@@ -90,9 +90,9 @@ class SyncPipelinesController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'enabled' => ['sometimes', 'boolean'],
-            'source_connected_account_id' => ['required', 'string', $this->accountRule($workspace->id)],
+            'source_connected_account_id' => ['required', 'uuid', $this->accountRule($workspace->id)],
             'destination_connected_account_ids' => ['required', 'array', 'min:1', 'max:3'],
-            'destination_connected_account_ids.*' => [$this->accountRule($workspace->id), 'different:source_connected_account_id'],
+            'destination_connected_account_ids.*' => ['uuid', $this->accountRule($workspace->id), 'different:source_connected_account_id'],
             'track_source' => ['sometimes', 'boolean'],
         ]);
 
@@ -160,9 +160,9 @@ class SyncPipelinesController extends Controller
         $validated = $request->validate([
             'name' => ['sometimes', 'string', 'max:255'],
             'enabled' => ['sometimes', 'boolean'],
-            'source_connected_account_id' => ['sometimes', 'string', $this->accountRule($syncPipeline->workspace_id)],
+            'source_connected_account_id' => ['sometimes', 'uuid', $this->accountRule($syncPipeline->workspace_id)],
             'destination_connected_account_ids' => ['sometimes', 'array', 'min:1', 'max:3'],
-            'destination_connected_account_ids.*' => [$this->accountRule($syncPipeline->workspace_id)],
+            'destination_connected_account_ids.*' => ['uuid', $this->accountRule($syncPipeline->workspace_id)],
         ]);
 
         // Enforce the source∉destinations invariant against the *final* config,
