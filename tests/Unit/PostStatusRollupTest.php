@@ -168,3 +168,15 @@ test('a post with no targets left rolls up to Failed', function () {
         ->and($post->fresh()->published_at)->toBeNull();
     Event::assertDispatched(PostFinished::class, fn (PostFinished $event): bool => $event->post->status === PostStatus::Failed);
 });
+
+test('a deleted post stays deleted whatever its targets say', function () {
+    Event::fake([PostFinished::class]);
+    $post = rollupPost([PostTargetStatus::Deleting, PostTargetStatus::Deleted, PostTargetStatus::Failed]);
+    $post->forceFill(['status' => PostStatus::Deleted])->save();
+
+    app(PostStatusRollup::class)->recompute($post);
+
+    expect($post->refresh()->status)->toBe(PostStatus::Deleted)
+        ->and($post->published_at)->toBeNull();
+    Event::assertNotDispatched(PostFinished::class);
+});

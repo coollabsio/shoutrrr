@@ -17,6 +17,8 @@ class PostStatusRollup
      * Derive the post's status from its targets and raise PostFinished on the one
      * call that takes it out of `publishing`. $post is reloaded from the database,
      * so unsaved changes on it are lost and its loaded relations are read again.
+     * A deleted post is left alone: a job or an undo that finishes after the
+     * delete must not bring it back.
      */
     public function recompute(Post $post): void
     {
@@ -24,6 +26,10 @@ class PostStatusRollup
             $post->lockRow();
             $post->refresh();
             $before = $post->status;
+
+            if ($before === PostStatus::Deleted) {
+                return false;
+            }
 
             $this->applyTargetStatuses($post);
 
