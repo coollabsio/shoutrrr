@@ -18,8 +18,13 @@ use App\Notifications\WebhookDisabledNotification;
 use App\Services\Webhooks\WebhookHealth;
 use App\Support\DnsResolver;
 use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Database\QueryException;
+use Illuminate\Notifications\ChannelManager;
+use Illuminate\Queue\Events\JobQueued;
+use Illuminate\Queue\Events\JobQueueing;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
@@ -562,6 +567,89 @@ test('the owner is still told a webhook was turned off when the first try to tel
         ->and($notifications->faults)->toBeLessThan(0);
     $notifications->assertSentTimes(WebhookDisabledNotification::class, 1);
     $notifications->assertSentTo($webhook->workspace->owner, WebhookDisabledNotification::class);
+});
+
+test('on a queue apart from the database the notice is queued only once the switch-off is committed', function (): void {
+    Http::fake(['*' => Http::response('', 500)]);
+    $notifications = new class extends NotificationFake
+    {
+        /** @var list<int> */
+        public array $levels = [];
+
+        public function send($notifiables, $notification): void
+        {
+            $this->levels[] = DB::transactionLevel();
+            parent::send($notifiables, $notification);
+        }
+    };
+    Notification::swap($notifications);
+    $webhook = Webhook::factory()->failingSince(now()->subDays(5)->subMinute())->create();
+
+    runDelivery(pendingDeliveryFor($webhook));
+
+    expect($notifications->levels)->toBe([1]);
+});
+
+test('on the database queue of the app the notice is queued in the switch-off transaction', function (): void {
+    config(['queue.default' => 'database']);
+    Http::fake(['*' => Http::response('', 500)]);
+    $levels = [];
+    Event::listen(JobQueued::class, function (JobQueued $event) use (&$levels): void {
+        if ($event->job instanceof NotifyWebhookDisabled) {
+            $levels[] = DB::transactionLevel();
+        }
+    });
+    $webhook = Webhook::factory()->failingSince(now()->subDays(5)->subMinute())->create();
+
+    runDelivery(pendingDeliveryFor($webhook));
+
+    expect($levels)->toBe([2]);
+});
+
+test('a queue that refuses the notice after the switch-off leaves the webhook off and reports it', function (): void {
+    config([
+        'database.connections.elsewhere' => ['driver' => 'sqlite', 'database' => storage_path('framework/testing/missing/queue.sqlite')],
+        'queue.default' => 'database',
+        'queue.connections.database.connection' => 'elsewhere',
+    ]);
+    Exceptions::fake();
+    Http::fake(['*' => Http::response('', 500)]);
+    $levels = [];
+    Event::listen(JobQueueing::class, function (JobQueueing $event) use (&$levels): void {
+        $levels[] = DB::transactionLevel();
+    });
+    $webhook = Webhook::factory()->failingSince(now()->subDays(5)->subMinute())->create();
+
+    runDelivery(pendingDeliveryFor($webhook));
+
+    expect($levels)->toBe([1])
+        ->and($webhook->fresh()->disabled_reason)->toBe(WebhookDisabledReason::Failing);
+    Exceptions::assertReported(fn (QueryException $e): bool => $e->getConnectionName() === 'elsewhere');
+});
+
+test('when the queue drops one notice of a turned-off webhook, no one is told twice', function (): void {
+    config(['queue.default' => 'database']);
+    Notification::swap(new ChannelManager(app()));
+    Http::fake(['*' => Http::response('', 500)]);
+    $webhook = Webhook::factory()->failingSince(now()->subDays(5)->subMinute())->create();
+    $creator = WorkspaceMembership::factory()->create(['workspace_id' => $webhook->workspace_id])->user;
+    $webhook->forceFill(['created_by_user_id' => $creator->id])->save();
+    $pushes = 0;
+    DB::beforeExecuting(function (string $sql, array $bindings) use (&$pushes): void {
+        if (str_starts_with(unquotedSql($sql), 'insert into jobs') && str_contains(implode(' ', array_map(strval(...), $bindings)), 'SendQueuedNotifications') && ++$pushes === 2) {
+            throw new RuntimeException('The queue is down.');
+        }
+    });
+
+    runDelivery(pendingDeliveryFor($webhook));
+    foreach (range(1, 4) as $ignored) {
+        Artisan::call('queue:work', ['connection' => 'database', '--stop-when-empty' => true, '--sleep' => 0]);
+        $this->travel(1)->hour();
+    }
+
+    expect($pushes)->toBeGreaterThan(2)
+        ->and(DB::table('notifications')->where('type', WebhookDisabledNotification::class)->pluck('notifiable_id')->sort()->values()->all())
+        ->toBe(collect([$webhook->workspace->owner_id, $creator->id])->sort()->values()->all());
 });
 
 test('no one is told a webhook was turned off once it is back on or off for another reason', function (?WebhookDisabledReason $now): void {

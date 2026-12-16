@@ -73,8 +73,8 @@ class WebhookHealth
     /**
      * Switch the webhook off unless another worker already did. With $calledUrl,
      * only while that is still its URL; with $failingSince, only if its streak
-     * started by then and hasn't ended. The notice is queued in the same
-     * transaction, so it is not lost when sending it fails.
+     * started by then and hasn't ended. The notice is queued as a job, so it is
+     * retried when sending it fails.
      */
     private function switchOff(Webhook $webhook, WebhookDisabledReason $reason, ?string $calledUrl = null, ?DateTimeInterface $failingSince = null): void
     {
@@ -102,7 +102,8 @@ class WebhookHealth
                 ]);
 
             if ($reason !== WebhookDisabledReason::Manual) {
-                NotifyWebhookDisabled::dispatch($webhook->id, $reason);
+                $notice = new NotifyWebhookDisabled($webhook->id, $reason);
+                dispatch(NotifyWebhookDisabled::queueSharesTransaction() ? $notice : $notice->afterCommit());
             }
 
             return true;

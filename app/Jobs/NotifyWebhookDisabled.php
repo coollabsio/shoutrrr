@@ -16,8 +16,8 @@ use Illuminate\Support\Facades\Notification;
 
 /**
  * Tells the workspace owner, and the member who created the webhook, that it was
- * turned off. It is queued inside the transaction that turns the webhook off, so
- * the notice is kept exactly when the switch-off is, and a failed send is tried again.
+ * turned off. WebhookHealth queues it with the switch-off, and a failed send is
+ * tried again.
  */
 class NotifyWebhookDisabled implements ShouldQueue
 {
@@ -55,22 +55,43 @@ class NotifyWebhookDisabled implements ShouldQueue
             $creatorIsMember ? $webhook->created_by_user_id : null,
         ]));
 
-        Notification::send(
-            User::query()->whereKey($recipientIds)->get(),
-            new WebhookDisabledNotification($workspace->id, $webhook->name, $this->reason),
-        );
+        $recipients = User::query()->whereKey($recipientIds)->get();
+        $notice = new WebhookDisabledNotification($workspace->id, $webhook->name, $this->reason);
+
+        if (! self::queueSharesTransaction()) {
+            Notification::send($recipients, $notice);
+
+            return;
+        }
+
+        // One job per recipient and channel is queued; in one transaction a retry never queues a second copy.
+        DB::transaction(fn () => Notification::send($recipients, $notice->beforeCommit()));
     }
 
     /**
-     * The webhook while it is still off for this reason. The locking read waits for
-     * the switch-off to commit when a queue other than the database one ran this early.
+     * Whether the queue writes its jobs through the database connection the app
+     * writes through. Then the switch-off queues this job in its own transaction,
+     * and it is kept exactly when the switch-off is. Any other queue takes it after
+     * the commit, so a worker never reads the webhook before it is off; if that
+     * queue then refuses it, the fault goes up to the caller, which reports it.
+     * On such a queue the notices are queued one by one, so a retry after only
+     * some were queued can tell someone twice.
+     */
+    public static function queueSharesTransaction(): bool
+    {
+        $queue = config()->array('queue.connections.'.config()->string('queue.default'));
+
+        return ($queue['driver'] ?? null) === 'database'
+            && in_array($queue['connection'] ?? null, [null, DB::getDefaultConnection()], true);
+    }
+
+    /**
+     * The webhook while it is still off for this reason: someone may have turned
+     * it back on, or off by hand, since.
      */
     private function stillOff(): ?Webhook
     {
-        $webhook = DB::transaction(fn (): ?Webhook => Webhook::withoutGlobalScopes()
-            ->whereKey($this->webhookId)
-            ->lockForUpdate()
-            ->first());
+        $webhook = Webhook::withoutGlobalScopes()->whereKey($this->webhookId)->first();
 
         if ($webhook === null || $webhook->disabled_at === null || $webhook->disabled_reason !== $this->reason) {
             return null;
