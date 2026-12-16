@@ -706,12 +706,15 @@ function expectMatchesSchema(array $schema, mixed $value, string $path = '$'): v
 
 /**
  * Add webhooks one after another, each by someone else, and check that listing
- * them never takes more queries.
+ * them never takes more queries. The clock stands still meanwhile: an API key
+ * records when it was last used only when that second changes, so calls that
+ * straddle a second would differ by that one write.
  *
  * @param  Closure(): mixed  $list
  */
 function expectSteadyWebhookQueries(Workspace $workspace, Closure $list): void
 {
+    test()->freezeSecond();
     $count = function () use ($list): int {
         DB::flushQueryLog();
         DB::enableQueryLog();
