@@ -180,8 +180,9 @@ class FetchAccountReplies implements ReleasableJob, ShouldBeUnique, ShouldQueue
 
     /**
      * The oldest per-target "since" across the batch (a single query uses one
-     * start_time). If any due target has never been fetched, poll the full window
-     * so nothing is missed; per-target upsert dedupes the overlap.
+     * start_time), each moved back by the overlap. If any due target has never been
+     * fetched, poll the full window so nothing is missed; per-target upsert dedupes
+     * the overlap. The connector keeps the result inside recent search's 7 days.
      *
      * @param  Collection<int, PostTarget>  $due
      * @param  array<string, string|null>  $latestByTarget
@@ -194,7 +195,7 @@ class FetchAccountReplies implements ReleasableJob, ShouldBeUnique, ShouldQueue
             $latest = $latestByTarget[$target->id] ?? null;
 
             if ($latest !== null) {
-                $sinces[] = Date::parse($latest)->toImmutable();
+                $sinces[] = Date::parse($latest)->toImmutable()->subSeconds(self::SINCE_OVERLAP_SECONDS);
 
                 continue;
             }
@@ -205,7 +206,7 @@ class FetchAccountReplies implements ReleasableJob, ShouldBeUnique, ShouldQueue
                 return null;
             }
 
-            $sinces[] = $target->reply_fetched_at;
+            $sinces[] = $target->reply_fetched_at->subSeconds(self::SINCE_OVERLAP_SECONDS);
         }
 
         return $sinces === [] ? null : min($sinces);

@@ -3,6 +3,7 @@
 use App\Enums\ConnectedAccountStatus;
 use App\Enums\Platform;
 use App\Enums\PostTargetStatus;
+use App\Events\CommentReceived;
 use App\Jobs\FetchAccountReplies;
 use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
@@ -17,6 +18,7 @@ use App\Services\Publishing\TokenManager;
 use App\Support\InstanceSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 
 function runAccountFetch(ConnectedAccount $account): void
@@ -104,10 +106,11 @@ test('it does not fetch replies for a disabled account', function () {
 
 /**
  * Serve X's recent search the way X does: newest first, only tweets created at
- * or after `start_time`. Replies are read from $replies on each call, so a test
- * can add one mid-run.
+ * or after `start_time` and, with no `end_time`, at least 30 seconds before the
+ * request. A reply with `visible` is not indexed before that moment. Replies are
+ * read from $replies on each call, so a test can add one mid-run.
  *
- * @param  ArrayObject<int, array{id: string, conversation: string, at: CarbonImmutable}>  $replies
+ * @param  ArrayObject<int, array{id: string, conversation: string, at: CarbonImmutable, visible?: CarbonImmutable}>  $replies
  */
 function serveXReplySearch(ArrayObject $replies, ?Closure $whileFetching = null): void
 {
@@ -116,7 +119,9 @@ function serveXReplySearch(ArrayObject $replies, ?Closure $whileFetching = null)
         $startTime = isset($query['start_time']) ? CarbonImmutable::parse((string) $query['start_time']) : null;
 
         $tweets = collect($replies->getArrayCopy())
-            ->filter(fn (array $reply): bool => $startTime === null || $reply['at']->gte($startTime))
+            ->filter(fn (array $reply): bool => ($startTime === null || $reply['at']->gte($startTime))
+                && $reply['at']->lte(CarbonImmutable::now()->subSeconds(30))
+                && ($reply['visible'] ?? $reply['at'])->lte(CarbonImmutable::now()))
             ->sortByDesc(fn (array $reply): int => $reply['at']->getTimestamp())
             ->map(fn (array $reply): array => [
                 'id' => $reply['id'],
@@ -213,4 +218,64 @@ test('a reply that can never be stored is skipped and the rest of the account st
         && $context['remote_reply_id'] === '901'
         && $context['sqlstate'] === '22001'
         && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR), 'text of'));
+});
+
+test('a reply posted just before polling a post with no replies is fetched by the next poll', function () {
+    $this->freezeSecond();
+    $account = xBatchAccountWithToken();
+    $account->forceFill(['token_expires_at' => now()->addMonth()])->save();
+    $target = xTargetFor($account, '500');
+
+    // Recent search ends 30 seconds before the request, so this one is not in the first answer.
+    serveXReplySearch(new ArrayObject([
+        ['id' => '901', 'conversation' => '500', 'at' => CarbonImmutable::now()->subSeconds(20)],
+    ]));
+
+    runAccountFetch($account);
+    expect(PostTargetReply::withoutGlobalScopes()->count())->toBe(0);
+
+    $this->travel(3)->days();
+    runAccountFetch($account);
+
+    expect(PostTargetReply::withoutGlobalScopes()->where('post_target_id', $target->id)->pluck('remote_reply_id')->all())->toBe(['901']);
+});
+
+test('a reply indexed after a newer one is fetched by the next poll, and the newer one is not announced again', function () {
+    $this->freezeSecond();
+    $account = xBatchAccountWithToken();
+    $account->forceFill(['token_expires_at' => now()->addMonth()])->save();
+    $target = xTargetFor($account, '500');
+
+    serveXReplySearch(new ArrayObject([
+        ['id' => '901', 'conversation' => '500', 'at' => CarbonImmutable::now()->subMinutes(6), 'visible' => CarbonImmutable::now()->addMinute()],
+        ['id' => '902', 'conversation' => '500', 'at' => CarbonImmutable::now()->subMinutes(5)],
+    ]));
+
+    runAccountFetch($account);
+    expect(PostTargetReply::withoutGlobalScopes()->pluck('remote_reply_id')->all())->toBe(['902']);
+
+    $this->travel(3)->days();
+    Event::fake([CommentReceived::class]);
+    runAccountFetch($account);
+
+    expect(PostTargetReply::withoutGlobalScopes()->where('post_target_id', $target->id)->pluck('remote_reply_id')->sort()->values()->all())->toBe(['901', '902']);
+    Event::assertDispatchedTimes(CommentReceived::class, 1);
+    Event::assertDispatched(CommentReceived::class, fn (CommentReceived $event): bool => $event->comment->remote_reply_id === '901');
+});
+
+test('the overlap never takes the search start_time out of the seven days X allows', function () {
+    $this->freezeSecond();
+    $account = xBatchAccountWithToken();
+    $account->forceFill(['token_expires_at' => now()->addMonth()])->save();
+    $target = xTargetFor($account, '500');
+    $target->forceFill(['posted_at' => now()->subDays(8), 'reply_fetched_at' => now()->subDays(7)->addMinute()])->save();
+
+    serveXReplySearch(new ArrayObject);
+    runAccountFetch($account);
+
+    Http::assertSent(function ($request): bool {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+        return CarbonImmutable::parse((string) $query['start_time'])->gt(CarbonImmutable::now()->subDays(7));
+    });
 });

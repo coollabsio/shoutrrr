@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Enums\Platform;
+use App\Events\DirectMessageReceived;
 use App\Jobs\FetchAccountMessages;
 use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
@@ -11,6 +12,7 @@ use App\Models\DirectMessage;
 use App\Services\Atproto\DPoP;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -96,10 +98,11 @@ function dmPolledXAccount(): ConnectedAccount
 
 /**
  * Serve X's DM events the way X does: newest first, only those created at or
- * after `start_time`. Events are read from $inbox on each call, so a test can
- * add one mid-run.
+ * after `start_time`. An event with `visible` is not listed before that moment
+ * (X's lag, or our clock running ahead of X's). Events are read from $inbox on
+ * each call, so a test can add one mid-run.
  *
- * @param  ArrayObject<int, array{id: string, conversation: string, at: CarbonImmutable}>  $inbox
+ * @param  ArrayObject<int, array{id: string, conversation: string, at: CarbonImmutable, visible?: CarbonImmutable}>  $inbox
  */
 function serveXDmEvents(ArrayObject $inbox, ?Closure $whileFetching = null): void
 {
@@ -108,7 +111,8 @@ function serveXDmEvents(ArrayObject $inbox, ?Closure $whileFetching = null): voi
         $startTime = isset($query['start_time']) ? CarbonImmutable::parse((string) $query['start_time']) : null;
 
         $events = collect($inbox->getArrayCopy())
-            ->filter(fn (array $event): bool => $startTime === null || $event['at']->gte($startTime))
+            ->filter(fn (array $event): bool => ($startTime === null || $event['at']->gte($startTime))
+                && ($event['visible'] ?? $event['at'])->lte(CarbonImmutable::now()))
             ->sortByDesc(fn (array $event): int => $event['at']->getTimestamp())
             ->map(fn (array $event): array => [
                 'id' => $event['id'],
@@ -203,4 +207,25 @@ test('a dm that can never be stored is skipped and the rest of the inbox still a
         && $context['remote_message_id'] === 'unstorable'
         && $context['sqlstate'] === '22001'
         && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR), 'text of'));
+});
+
+test('a dm x lists only after the poll that should have seen it is fetched by the next poll, and others are not announced again', function () {
+    $this->freezeSecond();
+    $account = dmPolledXAccount();
+
+    serveXDmEvents(new ArrayObject([
+        ['id' => 'early', 'conversation' => '999-123', 'at' => CarbonImmutable::now()->subMinute()],
+        ['id' => 'late', 'conversation' => '999-123', 'at' => CarbonImmutable::now()->subSeconds(10), 'visible' => CarbonImmutable::now()->addSeconds(5)],
+    ]));
+
+    FetchAccountMessages::dispatchSync($account);
+    expect(DirectMessage::withoutGlobalScopes()->pluck('remote_message_id')->all())->toBe(['early']);
+
+    $this->travel(31)->minutes();
+    Event::fake([DirectMessageReceived::class]);
+    FetchAccountMessages::dispatchSync($account);
+
+    expect(DirectMessage::withoutGlobalScopes()->pluck('remote_message_id')->sort()->values()->all())->toBe(['early', 'late']);
+    Event::assertDispatchedTimes(DirectMessageReceived::class, 1);
+    Event::assertDispatched(DirectMessageReceived::class, fn (DirectMessageReceived $event): bool => $event->message->remote_message_id === 'late');
 });

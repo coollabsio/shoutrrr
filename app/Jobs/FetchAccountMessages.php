@@ -102,7 +102,8 @@ class FetchAccountMessages implements ReleasableJob, ShouldBeUnique, ShouldQueue
         $result = $connector->fetchConversations(
             $account,
             $credentials,
-            $since !== null ? CarbonImmutable::parse($since) : null,
+            // Only X reads it; the overlap is asked again and matched by remote id.
+            $since !== null ? CarbonImmutable::parse($since)->subSeconds(self::SINCE_OVERLAP_SECONDS) : null,
         );
 
         if ($result->status === EngagementStatus::RateLimited) {
