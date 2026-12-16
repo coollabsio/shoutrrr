@@ -72,7 +72,7 @@ test('a fault while creating a webhook is a plain server error and hides its val
     Exceptions::assertReportedCount(1);
     $fault = Exceptions::reported()[0];
     expect($fault)->toBeInstanceOf(QueryException::class);
-    expectWebhookFaultHidesValues(renderWebhookFault($fault), '"webhooks"');
+    expectWebhookFaultHidesValues(unquotedSql(renderWebhookFault($fault)), 'insert into webhooks');
 })->with([
     'REST' => function ($test): TestResponse {
         [, , $token] = issuedKey();
@@ -118,7 +118,7 @@ test('a fault while keeping the answer for an Idempotency-Key hides the URL in i
 
     Exceptions::assertReportedCount(1);
     expectWebhookFaultHidesValues(renderWebhookFault(Exceptions::reported()[0]), 'api_idempotency_keys');
-})->skip(fn (): bool => DB::getDriverName() === 'pgsql', 'A check constraint would refuse the key itself.');
+})->skip(fn (): bool => DB::getDriverName() === 'pgsql', 'The fault ends the transaction of the test, so what reads the database after it fails too.');
 
 test('a fault while storing a delivery is swallowed and hides its body', function (): void {
     Exceptions::fake();
@@ -156,7 +156,9 @@ test('a fault keeps the type and the words other code recognises it by', functio
     $duplicate = rescue($again, fn (Throwable $e): Throwable => $e, report: false);
 
     expect($duplicate)->toBeInstanceOf(UniqueConstraintViolationException::class)
-        ->and($duplicate->columns)->toBe(['scope', 'key'])
+        // MySQL names only the index; the others name the columns.
+        ->and(DB::getDriverName() === 'mysql' ? $duplicate->index : $duplicate->columns)
+        ->toBe(DB::getDriverName() === 'mysql' ? 'api_idempotency_keys_scope_key_unique' : ['scope', 'key'])
         ->and(renderWebhookFault($duplicate))->not->toContain('url-secret');
 });
 

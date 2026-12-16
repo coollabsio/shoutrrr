@@ -592,7 +592,7 @@ test('switching off starts with a write, so it cannot deadlock on SQLite', funct
 
     app(WebhookHealth::class)->disable($webhook, WebhookDisabledReason::Manual);
 
-    expect(collect(DB::getQueryLog())->pluck('query')->first())->toStartWith('update "webhooks"');
+    expect(unquotedSql(collect(DB::getQueryLog())->pluck('query')->first()))->toStartWith('update webhooks');
 });
 
 test('a job from before the webhook was turned off never sends', function (): void {

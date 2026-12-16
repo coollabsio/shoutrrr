@@ -276,7 +276,7 @@ test('a second fault while sending what was stored does not hide the first', fun
     commentWebhook($target);
     failNthInsert(PostTargetReply::class, 2);
     DB::listen(function (QueryExecuted $query): void {
-        if (str_starts_with($query->sql, 'select "id", "post_target_id"')) {
+        if (str_starts_with(unquotedSql($query->sql), 'select id, post_target_id')) {
             throw new RuntimeException('threading failed');
         }
     });
@@ -292,7 +292,7 @@ test('a fault reading the stored comments again still notifies the author', func
     Exceptions::fake();
     $target = commentedTarget();
     DB::listen(function (QueryExecuted $query): void {
-        if (str_starts_with($query->sql, 'select * from "post_target_replies" where "id" in')) {
+        if (str_starts_with(unquotedSql($query->sql), 'select * from post_target_replies where id in')) {
             throw new RuntimeException('read failed');
         }
     });
@@ -324,7 +324,7 @@ test('comments nobody subscribed to cost one webhook lookup each and one account
     $target = commentedTarget();
     $tables = [];
     DB::listen(function (QueryExecuted $query) use (&$tables): void {
-        if (preg_match('/^select \* from "(webhooks|connected_accounts)"/', $query->sql, $match) === 1) {
+        if (preg_match('/^select \* from (webhooks|connected_accounts)\b/', unquotedSql($query->sql), $match) === 1) {
             $tables[] = $match[1];
         }
     });

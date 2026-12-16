@@ -40,9 +40,7 @@ test('conversation remote ids are backfilled in batched updates', function () {
     $postTargetReplyUpdates = 0;
 
     DB::listen(function (QueryExecuted $query) use (&$postTargetReplyUpdates): void {
-        $sql = strtolower($query->sql);
-
-        if (str_starts_with($sql, 'update "post_target_replies"') || str_starts_with($sql, 'update `post_target_replies`')) {
+        if (str_starts_with(strtolower(unquotedSql($query->sql)), 'update post_target_replies')) {
             $postTargetReplyUpdates++;
         }
     });

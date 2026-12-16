@@ -375,10 +375,19 @@ function failInsertsWithDataError(string $model, string $column, string $value):
 function storeAfterLookup(string $table, Model $row): void
 {
     DB::listen(function (QueryExecuted $query) use ($table, $row): void {
-        if (! $row->exists && str_starts_with($query->sql, "select * from \"{$table}\"")) {
+        if (! $row->exists && str_starts_with(unquotedSql($query->sql), "select * from {$table} ")) {
             $row->save();
         }
     });
+}
+
+/**
+ * SQL without the quotes around its names, so a test can match it on any
+ * database: MySQL quotes names with backticks, SQLite and Postgres with double quotes.
+ */
+function unquotedSql(string $sql): string
+{
+    return str_replace(['"', '`'], '', $sql);
 }
 
 /**
@@ -818,13 +827,31 @@ function wipeDatabaseAfterSchemaChange(): void
 }
 
 /**
- * Make the database refuse every insert or update of a table from now on, with a
- * message that quotes the row, as Postgres does for a broken constraint.
+ * Make the database refuse every $operation ('insert' or 'update') of a table from
+ * now on, with a constraint fault whose message quotes the row, as Postgres does.
+ * Postgres quotes the real row; SQLite and MySQL, which can't, quote $quoted.
  */
 function refuseWebhookWrites(string $table, string $operation, string $quoted): void
 {
     if (DB::getDriverName() === 'pgsql') {
-        DB::unprepared("alter table {$table} add constraint forced_fault check (false) not valid");
+        DB::unprepared(<<<'SQL'
+            create or replace function forced_fault() returns trigger language plpgsql as $$
+            begin
+                raise exception using
+                    errcode = '23514',
+                    message = format('new row for relation "%s" violates check constraint "forced_fault"', tg_table_name),
+                    detail = format('Failing row contains %s.', new);
+            end
+            $$
+            SQL);
+        DB::unprepared("create trigger forced_fault before {$operation} on {$table} for each row execute function forced_fault()");
+
+        return;
+    }
+
+    if (in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) {
+        DB::unprepared("create trigger forced_fault before {$operation} on {$table} for each row signal sqlstate '23000' set message_text = 'Failing row contains ({$quoted}).'");
+        resumeTestTransactionAfterSchemaChange();
 
         return;
     }

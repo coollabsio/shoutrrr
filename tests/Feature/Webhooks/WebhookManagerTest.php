@@ -294,7 +294,7 @@ test('every change locks with a write first, and the webhook before its deliveri
         $action();
 
         return array_map(
-            fn (array $query): string => Str::match('/^insert into|^update|count|exists/', $query['query']).' '.Str::match('/(?:from|into|update) "(\w+)"/', $query['query']),
+            fn (array $query): string => Str::match('/^insert into|^update|count|exists/', $query['query']).' '.Str::match('/(?:from|into|update) (\w+)/', unquotedSql($query['query'])),
             DB::getQueryLog(),
         );
     };

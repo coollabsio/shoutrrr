@@ -308,8 +308,8 @@ test('a partial reload runs only the queries of the props it asks for', function
     $tables = [];
     $this->get(WEBHOOK_PAGE."?webhook={$webhook->id}&delivery={$delivery->id}")->assertInertia(function (AssertableInertia $page) use (&$tables, $delivery): void {
         DB::listen(function ($query) use (&$tables): void {
-            if (str_contains($query->sql, 'from "webhook')) {
-                $tables[] = $query->sql;
+            if (str_contains(unquotedSql($query->sql), 'from webhook')) {
+                $tables[] = unquotedSql($query->sql);
             }
         });
 
@@ -322,8 +322,8 @@ test('a partial reload runs only the queries of the props it asks for', function
 
     // The chosen webhook, then the delivery.
     expect($tables)->toHaveCount(2)
-        ->and($tables[0])->toContain('from "webhooks"')
-        ->and($tables[1])->toContain('from "webhook_deliveries"');
+        ->and($tables[0])->toContain('from webhooks')
+        ->and($tables[1])->toContain('from webhook_deliveries');
 });
 
 test('a background refresh of a webhook that was deleted meanwhile closes its log', function (): void {

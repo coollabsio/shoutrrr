@@ -36,7 +36,7 @@ function retryTargetMeanwhile(PostTarget $target): void
 {
     $done = false;
     DB::listen(function (QueryExecuted $query) use ($target, &$done): void {
-        if (! $done && str_contains($query->sql, 'from "post_targets" where "post_id" = ? and "post_targets"."id" != ?')) {
+        if (! $done && str_contains(unquotedSql($query->sql), 'from post_targets where post_id = ? and post_targets.id != ?')) {
             $done = true;
             PostTarget::query()->whereKey($target->id)->toBase()->update(['status' => PostTargetStatus::Pending->value, 'error_message' => null]);
         }

@@ -476,7 +476,7 @@ test('a poll reads back only the stored replies it fetched, not the whole thread
     $fullRowsRead = 0;
     $counting = false;
     DB::listen(function (QueryExecuted $query) use (&$fullRowsRead, &$counting): void {
-        if ($counting || ! str_starts_with(str_replace(['"', '`'], '', $query->sql), 'select * from post_target_replies')) {
+        if ($counting || ! str_starts_with(unquotedSql($query->sql), 'select * from post_target_replies')) {
             return;
         }
 
