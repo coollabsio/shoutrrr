@@ -802,6 +802,22 @@ function resumeTestTransactionAfterSchemaChange(): void
 }
 
 /**
+ * On MySQL, where a schema change outlives the test, put the schema back with
+ * $restore after the test, whether it passed or not. Call it before the change.
+ *
+ * @param  Closure(): void  $restore
+ */
+function restoreSchemaAfterTest(Closure $restore): void
+{
+    if (! in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) {
+        return;
+    }
+
+    app()->instance('tests.schema-changed', true);
+    app()->instance('tests.schema-restores', [...(app()->bound('tests.schema-restores') ? app('tests.schema-restores') : []), $restore]);
+}
+
+/**
  * Leave the database as a fresh migration does after a test that changed its
  * schema on MySQL, then open the transaction RefreshDatabase rolls back, which
  * would otherwise migrate afresh for the next test, a far slower way.
@@ -816,6 +832,10 @@ function wipeDatabaseAfterSchemaChange(): void
 
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
+    }
+
+    foreach (app()->bound('tests.schema-restores') ? app('tests.schema-restores') : [] as $restore) {
+        $restore();
     }
 
     DB::unprepared('drop trigger if exists forced_fault');
