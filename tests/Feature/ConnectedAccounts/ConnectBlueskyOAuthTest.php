@@ -6,6 +6,7 @@ use App\Models\ConnectedAccount;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
+use App\Services\Atproto\AtprotoHttp;
 use App\Services\ConnectedAccounts\BlueskyOAuthConnector;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -316,20 +317,30 @@ test('bluesky oauth refuses a discovered authorization server whose name resolve
 
 test('bluesky oauth callback refuses a token endpoint that now resolves to an internal address', function () {
     blueskyOAuthOwner();
-    fakeDefaultBlueskyOAuthDiscovery();
+    Http::fake([
+        'https://pds.example/.well-known/oauth-protected-resource' => Http::response(['authorization_servers' => ['https://auth.example']]),
+        'https://auth.example/.well-known/oauth-authorization-server' => Http::response([
+            'issuer' => 'https://auth.example',
+            'authorization_endpoint' => 'https://auth.example/oauth/authorize',
+            'token_endpoint' => 'https://auth.example/oauth/token',
+            'pushed_authorization_request_endpoint' => 'https://auth.example/oauth/par',
+        ]),
+        'https://auth.example/oauth/par' => Http::response(['request_uri' => 'urn:request:456'], 201),
+        '*' => Http::response([], 404),
+    ]);
 
-    test()->get(route('accounts.bluesky.oauth'));
+    test()->get(route('accounts.bluesky.oauth', ['pds_url' => 'https://pds.example']));
     $state = array_key_first(session('accounts.bluesky.oauth'));
 
-    fakeDns(['bsky.social' => ['127.0.0.1']], othersPublic: true);
+    fakeDns(['auth.example' => ['127.0.0.1']], othersPublic: true);
 
     test()->from(route('accounts.index'))->get(route('accounts.bluesky.oauth.callback', [
         'state' => $state,
         'code' => 'code-123',
-        'iss' => 'https://bsky.social',
+        'iss' => 'https://auth.example',
     ]))->assertRedirect(route('accounts.index'))->assertSessionHas('error');
 
-    Http::assertNotSent(fn (Request $request): bool => $request->url() === 'https://bsky.social/oauth/token');
+    Http::assertNotSent(fn (Request $request): bool => $request->url() === 'https://auth.example/oauth/token');
     expect(ConnectedAccount::withoutGlobalScopes()->count())->toBe(0);
 });
 
@@ -378,13 +389,12 @@ test('bluesky oauth requests to the pds and authorization server are pinned, ski
         ->assertRedirect();
 
     $pins = [
-        'bsky.social' => 'bsky.social:443:18.218.53.40',
         'pds.example' => 'pds.example:443:93.184.216.34',
         'auth.example' => 'auth.example:443:93.184.216.35',
     ];
-    $userInfluenced = array_filter($recorded, fn (array $entry): bool => parse_url($entry[0], PHP_URL_HOST) !== 'public.api.bsky.app');
+    $userInfluenced = array_filter($recorded, fn (array $entry): bool => ! AtprotoHttp::isBlueskyHost((string) parse_url($entry[0], PHP_URL_HOST)));
 
-    expect($userInfluenced)->toHaveCount(4);
+    expect($userInfluenced)->toHaveCount(3);
 
     foreach ($userInfluenced as [$url, $options]) {
         expect($options['curl'][CURLOPT_RESOLVE] ?? null)->toBe([$pins[parse_url($url, PHP_URL_HOST)]])

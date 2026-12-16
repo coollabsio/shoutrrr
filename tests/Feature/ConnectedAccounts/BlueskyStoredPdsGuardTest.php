@@ -20,7 +20,6 @@ use App\Services\ConnectedAccounts\BlueskyConnector;
 use App\Services\Engagement\Connectors\BlueskyEngagementConnector;
 use App\Services\Messaging\Connectors\BlueskyDirectMessageConnector;
 use App\Services\Messaging\MessageActions;
-use App\Services\Metrics\Connectors\BlueskyMetricsConnector;
 use App\Services\Publishing\Connectors\BlueskyPublishConnector;
 use App\Services\Publishing\TokenManager;
 use App\Support\RefusedHostException;
@@ -107,24 +106,63 @@ test('publishing does not reach a stored pds that now resolves to an internal ad
     expectNothingSentTo($sent, 'pds.example');
 });
 
-test('publishing to the stored pds is pinned to the checked address, bluesky hosts included', function (string $pds, string $pin) {
-    fakeDns(['pds.example' => ['93.184.216.34'], 'bsky.social' => ['18.218.53.40']], othersPublic: true);
+test('publishing to a self-hosted pds is pinned to the checked address, with no proxy and no compression', function () {
+    fakeDns(['pds.example' => ['93.184.216.34']], othersPublic: true);
     $sent = recordStoredPdsRequests();
 
-    $result = app(BlueskyPublishConnector::class)->publish(storedPdsPublishContext($pds));
+    $result = withEnvironmentProxy('http://proxy.test:3128', fn () => app(BlueskyPublishConnector::class)->publish(storedPdsPublishContext('https://pds.example')));
 
     expect($result->isSuccessful())->toBeTrue();
-    $toPds = array_values(array_filter($sent->getArrayCopy(), fn (array $entry): bool => str_starts_with($entry['url'], $pds.'/')));
+    $toPds = array_values(array_filter($sent->getArrayCopy(), fn (array $entry): bool => str_starts_with($entry['url'], 'https://pds.example/')));
     expect($toPds)->not->toBe([]);
 
     foreach ($toPds as $entry) {
-        expect($entry['options']['curl'][CURLOPT_RESOLVE] ?? null)->toBe([$pin])
-            ->and($entry['options']['proxy'] ?? null)->toBe('');
+        expect($entry['options']['curl'][CURLOPT_RESOLVE] ?? null)->toBe(['pds.example:443:93.184.216.34'])
+            ->and($entry['options']['proxy'] ?? null)->toBe('')
+            ->and($entry['options']['decode_content'] ?? null)->toBeFalse();
     }
+});
+
+test('requests to bluesky\'s own hosts use the environment proxy and normal compression, without a pin', function (string $url) {
+    fakeDns([]);
+    $sent = recordStoredPdsRequests();
+
+    withEnvironmentProxy('http://proxy.test:3128', fn () => app(AtprotoHttp::class)->get($url));
+
+    expect($sent)->toHaveCount(1)
+        ->and($sent[0]['options']['curl'][CURLOPT_RESOLVE] ?? null)->toBeNull()
+        ->and($sent[0]['options']['proxy'] ?? null)->toMatchArray(['https' => 'http://proxy.test:3128'])
+        ->and($sent[0]['options']['decode_content'] ?? true)->not->toBeFalse();
 })->with([
-    'self-hosted' => ['https://pds.example', 'pds.example:443:93.184.216.34'],
-    'bsky.social' => ['https://bsky.social', 'bsky.social:443:18.218.53.40'],
+    'https://bsky.social/xrpc/com.atproto.server.describeServer',
+    'https://BSKY.SOCIAL/xrpc/com.atproto.server.describeServer',
+    'https://morel.us-east.host.bsky.network/xrpc/com.atproto.repo.getRecord',
+    'https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile',
+    'https://video.bsky.app/xrpc/app.bsky.video.getJobStatus',
+    'https://api.bsky.chat/xrpc/chat.bsky.convo.listConvos',
+    'https://plc.directory/did:plc:me',
 ]);
+
+test('a lookalike of a bluesky host is still checked and refused', function (string $url) {
+    fakeDns([parse_url($url, PHP_URL_HOST) => ['10.0.0.5']]);
+    $sent = recordStoredPdsRequests();
+
+    expect(fn () => app(AtprotoHttp::class)->get($url))
+        ->toThrow(RefusedHostException::class, 'private or reserved address');
+    expect($sent)->toBeEmpty();
+})->with([
+    'https://evilbsky.social/xrpc/x',
+    'https://bsky.social.evil.example/xrpc/x',
+    'https://evil-bsky.network/xrpc/x',
+    'https://bsky.app.evil.example/xrpc/x',
+    'https://plc.directory.evil.example/did:plc:me',
+    'https://notapi.bsky.chat.evil.example/xrpc/x',
+]);
+
+test('bluesky\'s own hosts still require https', function () {
+    expect(fn () => app(AtprotoHttp::class)->get('http://bsky.social/xrpc/x'))
+        ->toThrow(RefusedHostException::class, 'must use https');
+});
 
 test('liking a reply does not reach a stored pds that resolves internally', function () {
     $sent = recordStoredPdsRequests();
@@ -187,19 +225,6 @@ test('an oauth refresh does not post the refresh token to a stored endpoint that
 
     expectNothingSentTo($sent, 'auth.example');
     expectRefusedBlueskyServer($account);
-});
-
-test('bluesky appview requests pass the guard and are pinned', function () {
-    fakeDns(['public.api.bsky.app' => ['18.218.53.41']], othersPublic: true);
-    $sent = recordStoredPdsRequests();
-    $account = ConnectedAccount::factory()->bluesky()->create(['remote_account_id' => 'did:plc:me']);
-
-    app(BlueskyMetricsConnector::class)->fetchAccount($account, ['session' => ['pds' => 'https://bsky.social', 'accessJwt' => 'jwt']]);
-
-    expect($sent)->not->toBeEmpty();
-    foreach ($sent as $entry) {
-        expect($entry['options']['curl'][CURLOPT_RESOLVE] ?? null)->toBe(['public.api.bsky.app:443:18.218.53.41']);
-    }
 });
 
 test('a self-hoster can allow a pds on a private address', function () {
