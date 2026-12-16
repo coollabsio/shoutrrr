@@ -9,7 +9,6 @@ use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Services\Webhooks\WebhookDispatcher;
 use App\Services\Webhooks\WebhookHealth;
-use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\ConcurrencyErrorDetector;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -19,16 +18,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
-use Sentry\ClientBuilder;
-use Sentry\Event;
-use Sentry\Laravel\Http\SetRequestMiddleware;
-use Sentry\Options;
 use Sentry\SentrySdk;
-use Sentry\Serializer\PayloadSerializer;
-use Sentry\State\HubInterface;
-use Sentry\Transport\Result;
-use Sentry\Transport\ResultStatus;
-use Sentry\Transport\TransportInterface;
 
 /*
  * Laravel puts a failed query's values into its exception, and some databases
@@ -209,43 +199,6 @@ test('a locked database is still recognised, without the rest of its message', f
     expect((new ConcurrencyErrorDetector)->causedByConcurrencyError($fault))->toBeTrue()
         ->and(renderWebhookFault($fault))->toContain($webhook->id)->not->toContain('url-secret');
 })->skip(fn (): bool => DB::getDriverName() === 'pgsql', 'Postgres has its own words for the same faults.');
-
-/**
- * Send what is reported from now on to a list instead of Sentry, through the
- * app's own Sentry settings.
- *
- * @return ArrayObject<int, string> each event as it would leave this server
- */
-function collectSentryEvents(): ArrayObject
-{
-    /** @var ArrayObject<int, string> $events */
-    $events = new ArrayObject;
-    config(['sentry.dsn' => 'https://public@o1.ingest.sentry.io/1', 'sentry.traces_sample_rate' => null]);
-
-    app()->extend(ClientBuilder::class, fn (ClientBuilder $builder): ClientBuilder => $builder->setTransport(new class($events, $builder->getOptions()) implements TransportInterface
-    {
-        /** @param ArrayObject<int, string> $events */
-        public function __construct(private readonly ArrayObject $events, private readonly Options $options) {}
-
-        public function send(Event $event): Result
-        {
-            $this->events->append((new PayloadSerializer($this->options))->serialize($event));
-
-            return new Result(ResultStatus::success(), $event);
-        }
-
-        public function close(?int $timeout = null): Result
-        {
-            return new Result(ResultStatus::success());
-        }
-    }));
-    // Pushed at boot only when Sentry is set up.
-    app(Kernel::class)->pushMiddleware(SetRequestMiddleware::class);
-    app()->forgetInstance(HubInterface::class);
-    SentrySdk::setCurrentHub(app(HubInterface::class));
-
-    return $events;
-}
 
 test('Sentry gets a fault without the request that led to it', function (): void {
     [, $workspace, $token] = issuedKey();

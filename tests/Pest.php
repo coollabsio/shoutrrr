@@ -21,6 +21,7 @@ use App\Services\Api\ApiKeyManager;
 use App\Services\Publishing\Contracts\PublishConnector;
 use App\Services\Publishing\PublishConnectorRegistry;
 use App\Support\DnsResolver;
+use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
@@ -37,6 +38,16 @@ use Laravel\Passport\Passport;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\AbstractProvider;
 use Laravel\Socialite\Two\User as SocialiteUser;
+use Sentry\ClientBuilder;
+use Sentry\Event;
+use Sentry\Laravel\Http\SetRequestMiddleware;
+use Sentry\Options;
+use Sentry\SentrySdk;
+use Sentry\Serializer\PayloadSerializer;
+use Sentry\State\HubInterface;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
 use Tests\TestCase;
 
 ini_set('memory_limit', '512M');
@@ -605,4 +616,41 @@ function expectSteadyWebhookQueries(Workspace $workspace, Closure $list): void
     $add();
 
     expect($one)->toBeGreaterThan(0)->and($count())->toBe($one);
+}
+
+/**
+ * Send what is reported from now on to a list instead of Sentry, through the
+ * app's own Sentry settings.
+ *
+ * @return ArrayObject<int, string> each event as it would leave this server
+ */
+function collectSentryEvents(): ArrayObject
+{
+    /** @var ArrayObject<int, string> $events */
+    $events = new ArrayObject;
+    config(['sentry.dsn' => 'https://public@o1.ingest.sentry.io/1', 'sentry.traces_sample_rate' => null]);
+
+    app()->extend(ClientBuilder::class, fn (ClientBuilder $builder): ClientBuilder => $builder->setTransport(new class($events, $builder->getOptions()) implements TransportInterface
+    {
+        /** @param ArrayObject<int, string> $events */
+        public function __construct(private readonly ArrayObject $events, private readonly Options $options) {}
+
+        public function send(Event $event): Result
+        {
+            $this->events->append((new PayloadSerializer($this->options))->serialize($event));
+
+            return new Result(ResultStatus::success(), $event);
+        }
+
+        public function close(?int $timeout = null): Result
+        {
+            return new Result(ResultStatus::success());
+        }
+    }));
+    // Pushed at boot only when Sentry is set up.
+    app(Kernel::class)->pushMiddleware(SetRequestMiddleware::class);
+    app()->forgetInstance(HubInterface::class);
+    SentrySdk::setCurrentHub(app(HubInterface::class));
+
+    return $events;
 }

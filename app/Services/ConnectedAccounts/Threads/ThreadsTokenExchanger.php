@@ -12,6 +12,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Date;
+use SensitiveParameter;
 
 class ThreadsTokenExchanger
 {
@@ -26,7 +27,7 @@ class ThreadsTokenExchanger
      *
      * @return array{token: string, expiresAt: CarbonImmutable}
      */
-    public function exchangeForLongLived(string $shortToken): array
+    public function exchangeForLongLived(#[SensitiveParameter] string $shortToken): array
     {
         $response = $this->http->get(self::BASE_URL.'/access_token', [
             'grant_type' => 'th_exchange_token',
@@ -48,7 +49,7 @@ class ThreadsTokenExchanger
      *
      * @return array{token: string, expiresAt: CarbonImmutable}
      */
-    public function refresh(string $longToken): array
+    public function refresh(#[SensitiveParameter] string $longToken): array
     {
         try {
             $response = $this->http->get(self::BASE_URL.'/refresh_access_token', [
@@ -77,7 +78,7 @@ class ThreadsTokenExchanger
      * token failures are debuggable in production. The text is shown to users and
      * sent to webhooks, and Meta can quote the token it refused.
      */
-    private function errorDetail(Response $response, string $token): string
+    private function errorDetail(Response $response, #[SensitiveParameter] string $token): string
     {
         $message = TokenEndpointError::message($response);
 
