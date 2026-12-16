@@ -8,7 +8,9 @@ use App\Models\ConnectedAccountSecret;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Sentry\Breadcrumb;
 use Sentry\Laravel\Features\HttpClientIntegration;
 use Sentry\SentrySdk;
 use Sentry\Tracing\TransactionContext;
@@ -113,4 +115,59 @@ test('a graph call that fails reaches Sentry without the token it was given', fu
     expect($events)->toHaveCount(1)
         ->and($events[0])->toContain('Timed out')->toContain('fields')
         ->not->toContain($token);
+});
+
+test('a fault reaches Sentry without the passwords, codes and tokens of the request', function (): void {
+    $password = Str::random(24);
+    $code = Str::random(30);
+    $bearer = Str::random(40);
+    $events = collectSentryEvents();
+    Route::post('/fault-with-secrets', fn () => throw new RuntimeException('fault with secrets'));
+
+    $this->withToken($bearer)
+        ->postJson("/fault-with-secrets?code={$code}&page=2", [
+            'email' => 'ada@example.com',
+            'password' => $password,
+            'app_password' => $password,
+            'recovery_code' => $code,
+            'field' => 'a value',
+        ])
+        ->assertStatus(500);
+
+    // Only the request: the test client's own frames hold the body it was given.
+    $items = array_map(fn (string $line): mixed => json_decode($line, true), explode("\n", $events[0]));
+    $request = json_encode(array_column(array_filter($items, 'is_array'), 'request'), JSON_UNESCAPED_SLASHES);
+    expect($events)->toHaveCount(1)
+        ->and($request)->toContain('a value')->toContain('page=2')->toContain('ada@example.com')
+        ->not->toContain($password)->not->toContain($code)->not->toContain($bearer);
+});
+
+test('an argument holding a url with a token in its query reaches Sentry without the token', function (): void {
+    $token = 'EA'.Str::random(60);
+    $events = collectSentryEvents();
+    $follow = fn (string $next) => throw new RuntimeException('paging failed');
+
+    try {
+        $follow("https://graph.facebook.com/v25.0/me/accounts?access_token={$token}&after=cursor2");
+    } catch (RuntimeException $exception) {
+        report($exception);
+    }
+
+    expect($events)->toHaveCount(1)
+        ->and($events[0])->toContain('after=cursor2')->not->toContain($token);
+});
+
+test('a log breadcrumb reaches Sentry without its secret context', function (): void {
+    $sessionId = Str::random(40);
+    $events = collectSentryEvents();
+
+    SentrySdk::getCurrentHub()->addBreadcrumb(new Breadcrumb(Breadcrumb::LEVEL_WARNING, Breadcrumb::TYPE_DEFAULT, 'log.warning', 'Meta OAuth callback failed.', [
+        'session_id' => $sessionId,
+        'has_code' => true,
+    ]));
+    report(new RuntimeException('a later fault'));
+
+    expect($events)->toHaveCount(1)
+        ->and($events[0])->toContain('Meta OAuth callback failed.')->toContain('has_code')
+        ->not->toContain($sessionId);
 });

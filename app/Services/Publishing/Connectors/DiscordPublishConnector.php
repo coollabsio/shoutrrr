@@ -15,6 +15,7 @@ use App\Services\Publishing\Connectors\Concerns\MapsHttpErrors;
 use App\Services\Publishing\Contracts\PublishConnector;
 use App\Services\Usage\Concerns\TracksUsage;
 use App\Support\ConnectionFailure;
+use App\Support\SecretRedactor;
 use App\Support\UsageOperation;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
@@ -93,7 +94,7 @@ class DiscordPublishConnector implements PublishConnector
                 ])->save();
             }
         } catch (ConnectionException $e) {
-            return PublishResult::failure(ErrorKind::Network, ConnectionFailure::report($e), excerpt: $e->getMessage());
+            return PublishResult::failure(ErrorKind::Network, ConnectionFailure::report($e), excerpt: SecretRedactor::text($e->getMessage()));
         }
 
         return PublishResult::success(array_values($remoteIds));
@@ -149,7 +150,12 @@ class DiscordPublishConnector implements PublishConnector
         }
 
         foreach ($ids as $id) {
-            $response = $this->http()->delete($webhookUrl.'/messages/'.$id);
+            try {
+                $response = $this->http()->delete($webhookUrl.'/messages/'.$id);
+            } catch (ConnectionException $e) {
+                // The message names the URL, token included; the exception it wraps does too.
+                throw new ConnectionException(SecretRedactor::text($e->getMessage()));
+            }
 
             // 404 = already gone; any 2xx (Discord returns 204) = deleted.
             $succeeded = $response->successful() || $response->status() === 404;

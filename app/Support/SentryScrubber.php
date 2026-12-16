@@ -9,26 +9,31 @@ use App\Services\Webhooks\WebhookSender;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Sentry\Breadcrumb;
-use Sentry\DataCollection\KeyValueCollectionBehavior;
-use Sentry\DataCollection\KeyValueDataFilter;
 use Sentry\Event;
 use Sentry\Stacktrace;
 
 /**
  * Keeps secrets out of what goes to Sentry.
  *
- * Sentry adds the arguments of every call to an exception and the query string
- * of every outgoing request to its breadcrumbs and spans. Meta's Graph APIs take
- * the access token, and for an exchange the app secret, in the query string, so
- * call arguments and query values whose names Sentry itself counts as sensitive
- * (token, secret, key, auth, ...) are filtered everywhere. Around webhooks the
- * request body and arguments hold URLs, signing secrets and the text of direct
- * messages, so such an event goes without them altogether.
+ * Sentry adds the arguments of every call to an exception, the incoming request
+ * (its URL, query string and body), and the URL and query string of every
+ * outgoing request to its breadcrumbs and spans. Meta's Graph APIs take the
+ * access token, and for an exchange the app secret, in the query string; a
+ * Discord webhook URL has its token in the path; a login form sends a password.
+ * So all of these go through SecretRedactor: values whose names Sentry itself
+ * counts as sensitive (token, secret, key, auth, session, password, ...) are
+ * filtered, and webhook tokens and sensitive query values are cut out of every
+ * string. Around webhooks the request body and arguments hold URLs, signing
+ * secrets and the text of direct messages, so such an event goes without them
+ * altogether.
  */
 final class SentryScrubber
 {
-    /** The breadcrumb and span fields that carry an outgoing request's query string, alone or in its URL. */
-    private const array QUERY_FIELDS = ['http.query' => false, 'url.full' => true];
+    /**
+     * Names that are secret in an incoming request though not on Sentry's list:
+     * an OAuth callback's `code`, a two-factor `code` or `recovery_code`.
+     */
+    private const array REQUEST_SECRETS = ['code'];
 
     /**
      * Sentry's before_send hook (see config/sentry.php).
@@ -39,59 +44,76 @@ final class SentryScrubber
         $hidesValues = false;
 
         foreach ($event->getExceptions() as $exception) {
+            $exception->setValue(SecretRedactor::text($exception->getValue()));
             $stacktraces[] = $exception->getStacktrace();
             $hidesValues = $hidesValues || $exception->getType() === ValuesHiddenException::class;
         }
 
         $stacktraces = array_filter($stacktraces);
-
-        if (! $hidesValues && ! Arr::some($stacktraces, self::passesThroughWebhooks(...))) {
-            foreach ($stacktraces as $stacktrace) {
-                foreach ($stacktrace->getFrames() as $frame) {
-                    $frame->setVars(self::filter()->filterKeyValueData($frame->getVars()) ?? []);
-                }
-            }
-
-            return $event;
-        }
+        $hidesEverything = $hidesValues || Arr::some($stacktraces, self::passesThroughWebhooks(...));
 
         foreach ($stacktraces as $stacktrace) {
             foreach ($stacktrace->getFrames() as $frame) {
-                $frame->setVars([]);
+                $frame->setVars($hidesEverything ? [] : SecretRedactor::data($frame->getVars()));
             }
         }
 
-        return $event->setRequest(Arr::except($event->getRequest(), 'data'));
+        $request = $event->getRequest();
+
+        if ($hidesEverything) {
+            unset($request['data']);
+        }
+
+        return $event->setRequest(self::withoutRequestSecrets($request));
     }
 
     /**
-     * Sentry's before_breadcrumb hook (see config/sentry.php).
+     * Sentry's before_breadcrumb hook (see config/sentry.php): HTTP breadcrumbs
+     * carry the URL and query string of a request, log breadcrumbs the context
+     * of the line.
      */
     public static function beforeBreadcrumb(Breadcrumb $breadcrumb): ?Breadcrumb
     {
-        foreach (self::QUERY_FIELDS as $field => $isUrl) {
-            $value = $breadcrumb->getMetadata()[$field] ?? null;
+        $metadata = $breadcrumb->getMetadata();
+        $query = $metadata['http.query'] ?? null;
+        $scrubbed = SecretRedactor::data(Arr::except($metadata, 'http.query'));
 
-            if (is_string($value)) {
-                $breadcrumb = $breadcrumb->withMetadata($field, self::withoutSecretQueryValues($value, $isUrl));
-            }
+        if (is_string($query)) {
+            $scrubbed['http.query'] = SecretRedactor::queryString($query);
+        }
+
+        foreach (array_keys($metadata) as $name) {
+            $breadcrumb = $breadcrumb->withoutMetadata((string) $name);
+        }
+
+        foreach ($scrubbed as $name => $value) {
+            $breadcrumb = $breadcrumb->withMetadata((string) $name, $value);
+        }
+
+        if ($breadcrumb->getMessage() !== null) {
+            $breadcrumb = $breadcrumb->withMessage(SecretRedactor::text($breadcrumb->getMessage()));
         }
 
         return WebhookSender::beforeBreadcrumb($breadcrumb);
     }
 
     /**
-     * Sentry's before_send_transaction hook (see config/sentry.php).
+     * Sentry's before_send_transaction hook (see config/sentry.php): a span of
+     * an outgoing request names its URL in the description and the data.
      */
     public static function beforeSendTransaction(Event $transaction): Event
     {
         foreach ($transaction->getSpans() as $span) {
-            foreach (self::QUERY_FIELDS as $field => $isUrl) {
+            foreach (['url', 'url.full', 'http.query'] as $field) {
                 $value = $span->getData($field);
 
                 if (is_string($value)) {
-                    $span->setData([$field => self::withoutSecretQueryValues($value, $isUrl)]);
+                    $span->setData([$field => $field === 'http.query' ? SecretRedactor::queryString($value) : SecretRedactor::text($value)]);
                 }
+            }
+
+            if ($span->getDescription() !== null) {
+                $span->setDescription(SecretRedactor::text($span->getDescription()));
             }
         }
 
@@ -99,28 +121,26 @@ final class SentryScrubber
     }
 
     /**
-     * Filter the sensitive values of a query string, or of the query of a URL.
+     * @param  array<string, mixed>  $request
+     * @return array<string, mixed>
      */
-    private static function withoutSecretQueryValues(string $value, bool $isUrl): string
+    private static function withoutRequestSecrets(array $request): array
     {
-        if (! $isUrl) {
-            return (string) self::filter()->filterQueryString($value);
+        if (is_string($request['url'] ?? null)) {
+            $request['url'] = SecretRedactor::text($request['url'], self::REQUEST_SECRETS);
         }
 
-        if (! Str::contains($value, '?')) {
-            return $value;
+        if (is_string($request['query_string'] ?? null)) {
+            $request['query_string'] = SecretRedactor::queryString($request['query_string'], self::REQUEST_SECRETS);
         }
 
-        $query = Str::after($value, '?');
-        $fragment = Str::contains($query, '#') ? '#'.Str::after($query, '#') : '';
+        if (is_array($request['data'] ?? null)) {
+            $request['data'] = SecretRedactor::data($request['data'], self::REQUEST_SECRETS);
+        } elseif (is_string($request['data'] ?? null)) {
+            $request['data'] = SecretRedactor::text($request['data'], self::REQUEST_SECRETS);
+        }
 
-        return Str::before($value, '?').'?'.self::filter()->filterQueryString(Str::before($query, '#')).$fragment;
-    }
-
-    /** Sentry's own list of sensitive names. */
-    private static function filter(): KeyValueDataFilter
-    {
-        return new KeyValueDataFilter(KeyValueCollectionBehavior::denyList());
+        return $request;
     }
 
     private static function passesThroughWebhooks(Stacktrace $stacktrace): bool
