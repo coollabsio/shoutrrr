@@ -31,6 +31,7 @@ use Illuminate\Pipeline\Pipeline;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Testing\Fluent\AssertableJson;
 use Laravel\Mcp\Server\Testing\TestResponse;
@@ -73,6 +74,9 @@ pest()->extend(TestCase::class)
     ->beforeEach(function (): void {
         DnsResolver::forget();
         fakeDns([], othersPublic: true);
+    })
+    ->afterEach(function (): void {
+        wipeDatabaseAfterSchemaChange();
     })
     ->in('Feature', 'Unit');
 
@@ -756,6 +760,61 @@ function collectSentryEvents(): ArrayObject
     SentrySdk::setCurrentHub(app(HubInterface::class));
 
     return $events;
+}
+
+/**
+ * MySQL commits the open transaction before every schema change, which ends the
+ * one each test runs in, and the savepoints of the transactions the code under
+ * test is in. Open them again, so the rest of the test is still rolled back.
+ * What was written before the change is kept, so it is wiped after the test.
+ * Other databases change their schema inside the transaction.
+ */
+function resumeTestTransactionAfterSchemaChange(): void
+{
+    if (! in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) {
+        return;
+    }
+
+    app()->instance('tests.schema-changed', true);
+    $pdo = DB::getPdo();
+
+    if ($pdo->inTransaction()) {
+        return;
+    }
+
+    $pdo->beginTransaction();
+
+    for ($level = 2; $level <= DB::transactionLevel(); $level++) {
+        $pdo->exec("savepoint trans{$level}");
+    }
+}
+
+/**
+ * Leave the database as a fresh migration does after a test that changed its
+ * schema on MySQL, then open the transaction RefreshDatabase rolls back, which
+ * would otherwise migrate afresh for the next test, a far slower way.
+ */
+function wipeDatabaseAfterSchemaChange(): void
+{
+    if (! app()->bound('tests.schema-changed')) {
+        return;
+    }
+
+    $pdo = DB::getPdo();
+
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+
+    DB::unprepared('drop trigger if exists forced_fault');
+    Schema::withoutForeignKeyConstraints(function (): void {
+        foreach (Schema::getTableListing(schemaQualified: false) as $table) {
+            if ($table !== 'migrations') {
+                DB::table($table)->delete();
+            }
+        }
+    });
+    $pdo->beginTransaction();
 }
 
 /**
