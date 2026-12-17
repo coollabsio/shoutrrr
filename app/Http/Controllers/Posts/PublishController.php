@@ -37,6 +37,13 @@ class PublishController extends Controller
             ], 409);
         }
 
+        if (! $dispatcher->hasTargetsToSend($post)) {
+            return response()->json([
+                'message' => PublishDispatcher::NOTHING_TO_SEND,
+                'post' => PostView::make($post->fresh(['targets.account', 'media']) ?? $post),
+            ], 409);
+        }
+
         if (! $subscriptions->canPublish($workspace)) {
             return response()->json([
                 'message' => 'Subscribe to publish this post.',

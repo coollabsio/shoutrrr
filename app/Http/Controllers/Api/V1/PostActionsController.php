@@ -104,7 +104,8 @@ class PostActionsController extends Controller
      *
      * Returns 202 and publishes asynchronously; poll `GET /posts/{id}` for
      * per-target status. Returns 409 when the post is already publishing or
-     * published, or was deleted (nothing is dispatched), 402 when the
+     * published, was deleted, or has nothing left to send (every target was
+     * published or skipped; nothing is dispatched), 402 when the
      * workspace's subscription does not allow publishing, and 422 with
      * `issues`/`blocked` when the post could not publish.
      */
@@ -119,6 +120,13 @@ class PostActionsController extends Controller
 
         if (in_array($model->status, [PostStatus::Publishing, PostStatus::Published], true)) {
             return $this->refuseAlreadySent($model);
+        }
+
+        if ($model->targets()->exists() && ! $dispatcher->hasTargetsToSend($model)) {
+            return response()->json([
+                'message' => PublishDispatcher::NOTHING_TO_SEND,
+                'post' => PostView::withReadiness($model->fresh(['targets.account', 'media']) ?? $model),
+            ], 409);
         }
 
         if ($refusal = $this->refuseUnpublishable($model, $readiness, $subscriptions)) {

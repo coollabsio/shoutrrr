@@ -26,6 +26,19 @@ class PublishDispatcher
         private readonly PostStatusRollup $rollup,
     ) {}
 
+    /** Why a publish that would send nothing is refused. */
+    public const string NOTHING_TO_SEND = 'Nothing is left to send: every account already has this post or was skipped. Retry a skipped account on its own.';
+
+    /**
+     * Whether a publish would send anything: some target is still to go, or failed.
+     * Without one, a publish would only flip the post and report it finished again.
+     */
+    public function hasTargetsToSend(Post $post): bool
+    {
+        return $post->loadMissing('targets')->targets
+            ->contains(fn (PostTarget $target): bool => ! in_array($target->status, self::TERMINAL, true));
+    }
+
     /**
      * Fan out one publish job per non-terminal target, but first drop any target
      * the precheck would reject (empty, media-required, over-limit). Enforcing the

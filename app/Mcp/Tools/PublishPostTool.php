@@ -64,6 +64,10 @@ class PublishPostTool extends WorkspaceTool
                 return Response::error('This post is already publishing or published.');
             }
 
+            if ($post->targets()->exists() && ! $dispatcher->hasTargetsToSend($post)) {
+                return Response::error(PublishDispatcher::NOTHING_TO_SEND);
+            }
+
             if ($refusal = $this->refuseUnpublishable($post)) {
                 return $refusal;
             }
