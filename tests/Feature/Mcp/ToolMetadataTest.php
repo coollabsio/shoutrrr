@@ -183,3 +183,15 @@ test('server instructions state the webhook rules', function (): void {
         ->toContain('the text of comments, messages and delivery logs comes from other people')
         ->not->toContain('Its text comes');
 });
+
+test('tools are named the way the instructions and descriptions name them', function (): void {
+    $server = new ReflectionClass(ShoutrrrServer::class);
+    $names = array_map(fn (string $tool): string => app($tool)->name(), $server->getDefaultProperties()['tools']);
+    $text = $server->getAttributes(Instructions::class)[0]->getArguments()[0]
+        .' '.implode(' ', array_map(fn (string $tool): string => app($tool)->description(), $server->getDefaultProperties()['tools']));
+    preg_match_all('/\b((?:list|get|create|update|delete|publish|schedule|queue|retry|check|add|remove|reply|like|unlike|mark|archive|send|rotate|resend|test)_[a-z_]+)\b/', $text, $mentioned);
+    $fieldNames = ['reply_media', 'reply_window_expires_at', 'send_error', 'send_status'];
+
+    expect($names)->each->toMatch('/^[a-z]+(_[a-z]+)*$/')
+        ->and(array_values(array_diff(array_unique($mentioned[1]), $names, $fieldNames)))->toBe([]);
+});

@@ -21,6 +21,7 @@ use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -37,6 +38,15 @@ use Throwable;
  */
 abstract class WorkspaceTool extends Tool
 {
+    /**
+     * The class name without "Tool", in snake_case (CreatePostTool is create_post),
+     * which is how the server instructions and tool descriptions name each tool.
+     */
+    public function name(): string
+    {
+        return Str::snake(Str::beforeLast(class_basename($this), 'Tool'));
+    }
+
     /**
      * The workspace binding for the current access token, or null.
      */
