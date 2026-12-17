@@ -47,11 +47,9 @@ class RemovePostMediaTool extends WorkspaceTool
             return $denied;
         }
 
-        if (($refusal = $media->removalRefusal()) !== null) {
+        if (($refusal = $media->removeUnlessRefused($media->post_id)) !== null) {
             return Response::error($refusal);
         }
-
-        $media->delete();
 
         return Response::structured(['deleted' => true, 'id' => $validated['media_id']]);
     }

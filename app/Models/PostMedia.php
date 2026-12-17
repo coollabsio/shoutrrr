@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\DB;
 
 /**
  * @property string $id
@@ -114,11 +115,49 @@ class PostMedia extends Model
         return $this->belongsTo(PostTargetReply::class, 'post_target_reply_id');
     }
 
+    /** Why media is kept when it moved to another post after the caller checked it. */
+    public const string CHANGED_REFUSAL = 'This media was just attached to another post. Check it and try again.';
+
+    /**
+     * Delete this media unless it may no longer be removed, deciding under a
+     * lock: its post first, the lock a publish claim waits on, then the media
+     * row, which a reply or message claims. The caller has authorized removal
+     * for $expectedPostId (null for an unattached upload); media that has
+     * moved since is kept.
+     *
+     * @return string|null why the media was kept, or null once it is gone
+     */
+    public function removeUnlessRefused(?string $expectedPostId): ?string
+    {
+        return DB::transaction(function () use ($expectedPostId): ?string {
+            if ($expectedPostId !== null) {
+                Post::withoutGlobalScopes()->whereKey($expectedPostId)->toBase()->update(['updated_at' => DB::raw('updated_at')]);
+            }
+            static::withoutGlobalScopes()->whereKey($this->getKey())->toBase()->update(['updated_at' => DB::raw('updated_at')]);
+
+            $media = static::withoutGlobalScopes()->whereKey($this->getKey())->first();
+            if ($media === null) {
+                return null;
+            }
+
+            if ($media->post_id !== $expectedPostId) {
+                return self::CHANGED_REFUSAL;
+            }
+
+            $refusal = $media->removalRefusal();
+            if ($refusal === null) {
+                $media->delete();
+            }
+
+            return $refusal;
+        });
+    }
+
     /**
      * Why this media can't be removed, or null when it can: it went out with a
      * reply or message, or belongs to a post that is publishing or was sent.
      */
-    public function removalRefusal(): ?string
+    private function removalRefusal(): ?string
     {
         if ($this->post_target_reply_id !== null || $this->direct_message_id !== null) {
             return 'This media was sent with a reply or message and can no longer be removed.';

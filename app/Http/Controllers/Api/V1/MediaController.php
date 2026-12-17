@@ -129,11 +129,9 @@ class MediaController extends Controller
             $this->authorize('update', $post);
         }
 
-        if (($refusal = $model->removalRefusal()) !== null) {
+        if (($refusal = $model->removeUnlessRefused($model->post_id)) !== null) {
             abort(409, $refusal);
         }
-
-        $model->delete();
 
         return response()->json(['deleted' => true, 'id' => $mediaId]);
     }

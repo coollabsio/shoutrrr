@@ -12,6 +12,7 @@ use App\Models\PostTarget;
 use App\Models\PostTargetReply;
 use App\Models\User;
 use App\Models\Workspace;
+use Illuminate\Support\Facades\DB;
 
 const SENT_POST_EDIT_REFUSAL = 'Only drafts and scheduled posts can be edited.';
 
@@ -109,4 +110,48 @@ test('REST and MCP refuse to remove media a reply was sent with', function (): v
         ->assertHasErrors(['This media was sent with a reply or message and can no longer be removed.']);
 
     expect(PostMedia::query()->whereKey([$first->id, $second->id])->count())->toBe(2);
+});
+
+test('the web refuses to remove media from a post that was sent', function (): void {
+    [$user, $workspace] = ownerActingIn();
+    $post = Post::factory()->for($workspace)->create(['author_id' => $user->id, 'status' => PostStatus::Published]);
+    $media = PostMedia::factory()->for($workspace)->create(['post_id' => $post->id]);
+
+    $this->deleteJson("/posts/{$post->id}/media/{$media->id}")
+        ->assertStatus(409)
+        ->assertJsonPath('message', SENT_POST_EDIT_REFUSAL);
+
+    expect($media->fresh())->not->toBeNull();
+});
+
+test('the web removes media only through the post it belongs to', function (): void {
+    [$user, $workspace] = ownerActingIn();
+    [$draft, $other] = Post::factory()->for($workspace)->count(2)->create(['author_id' => $user->id]);
+    $media = PostMedia::factory()->for($workspace)->create(['post_id' => $other->id]);
+
+    $this->deleteJson("/posts/{$draft->id}/media/{$media->id}")->assertNotFound();
+    $this->deleteJson("/posts/{$other->id}/media/{$media->id}")->assertOk();
+
+    expect($media->fresh())->toBeNull();
+});
+
+test('removing media locks its post before deciding, so a publish cannot start in between', function (): void {
+    $post = Post::factory()->create();
+    $media = PostMedia::factory()->for($post->workspace)->create(['post_id' => $post->id]);
+
+    DB::enableQueryLog();
+    expect($media->removeUnlessRefused($post->id))->toBeNull();
+    $statements = array_map(fn (array $query): string => unquotedSql($query['query']), DB::getQueryLog());
+
+    // SQLite can't wait for a lock once a transaction has read, so the lock is the first statement.
+    expect($statements[0])->toStartWith('update posts')
+        ->and($media->fresh())->toBeNull();
+});
+
+test('media attached to another post since it was checked is not removed', function (): void {
+    $post = Post::factory()->create();
+    $media = PostMedia::factory()->for($post->workspace)->create(['post_id' => $post->id]);
+
+    expect($media->removeUnlessRefused(null))->toBe(PostMedia::CHANGED_REFUSAL)
+        ->and($media->fresh())->not->toBeNull();
 });
