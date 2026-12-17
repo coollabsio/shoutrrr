@@ -49,10 +49,12 @@ class NotifyWebhookDisabled implements ShouldQueue
             return;
         }
 
-        $creatorIsMember = $workspace->members()->where('user_id', $webhook->created_by_user_id)->exists();
+        // The notice links to the webhooks page, so a creator who can no longer open it isn't told.
+        $creator = $webhook->created_by_user_id === null ? null : User::query()->find($webhook->created_by_user_id);
+        $creatorCanManage = $creator?->hasAllPermissions(['workspace.settings.manage'], $workspace->id) ?? false;
         $recipientIds = array_unique(array_filter([
             $workspace->owner_id,
-            $creatorIsMember ? $webhook->created_by_user_id : null,
+            $creatorCanManage ? $webhook->created_by_user_id : null,
         ]));
 
         $recipients = User::query()->whereKey($recipientIds)->get();

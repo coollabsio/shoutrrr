@@ -477,7 +477,7 @@ test('410 turns the webhook off', function (): void {
     $owner = User::factory()->create();
     $creator = User::factory()->create();
     $workspace = Workspace::factory()->create(['owner_id' => $owner->id]);
-    WorkspaceMembership::factory()->create(['workspace_id' => $workspace->id, 'user_id' => $creator->id, 'role' => WorkspaceRole::Member]);
+    WorkspaceMembership::factory()->create(['workspace_id' => $workspace->id, 'user_id' => $creator->id, 'role' => WorkspaceRole::Admin]);
     $bystander = WorkspaceMembership::factory()->create(['workspace_id' => $workspace->id])->user_id;
     $webhook = Webhook::factory()->create(['workspace_id' => $workspace->id, 'created_by_user_id' => $creator->id, 'name' => 'Zap']);
     $delivery = pendingDeliveryFor($webhook);
@@ -628,12 +628,24 @@ test('a queue that refuses the notice after the switch-off leaves the webhook of
     Exceptions::assertReported(fn (QueryException $e): bool => $e->getConnectionName() === 'elsewhere');
 });
 
+test('a creator who can no longer manage webhooks is not told one was turned off', function (): void {
+    $owner = User::factory()->create();
+    $workspace = Workspace::factory()->create(['owner_id' => $owner->id]);
+    $demoted = WorkspaceMembership::factory()->create(['workspace_id' => $workspace->id, 'role' => WorkspaceRole::Member])->user;
+    $webhook = Webhook::factory()->create(['workspace_id' => $workspace->id, 'created_by_user_id' => $demoted->id, 'disabled_at' => now(), 'disabled_reason' => WebhookDisabledReason::Gone]);
+
+    (new NotifyWebhookDisabled($webhook->id, WebhookDisabledReason::Gone))->handle();
+
+    Notification::assertSentTo($owner, WebhookDisabledNotification::class);
+    Notification::assertNotSentTo($demoted, WebhookDisabledNotification::class);
+});
+
 test('when the queue drops one notice of a turned-off webhook, no one is told twice', function (): void {
     config(['queue.default' => 'database']);
     Notification::swap(new ChannelManager(app()));
     Http::fake(['*' => Http::response('', 500)]);
     $webhook = Webhook::factory()->failingSince(now()->subDays(5)->subMinute())->create();
-    $creator = WorkspaceMembership::factory()->create(['workspace_id' => $webhook->workspace_id])->user;
+    $creator = WorkspaceMembership::factory()->create(['workspace_id' => $webhook->workspace_id, 'role' => WorkspaceRole::Admin])->user;
     $webhook->forceFill(['created_by_user_id' => $creator->id])->save();
     $pushes = 0;
     DB::beforeExecuting(function (string $sql, array $bindings) use (&$pushes): void {
