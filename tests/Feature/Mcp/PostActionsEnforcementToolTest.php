@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Posts\PostReadiness;
 use App\Services\Posts\PublishPrecheck;
+use App\Services\Publishing\PublishDispatcher;
 use Illuminate\Support\Facades\Queue;
 
 /**
@@ -107,7 +108,7 @@ test('publish_post_now refuses when another call publishes or deletes the post f
     addPublishableTarget($post);
 
     // The other call lands after this one read the post as a draft.
-    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class)])->makePartial();
+    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class), app(PublishDispatcher::class)])->makePartial();
     $readiness->shouldReceive('ensurePublishable')->andReturnUsing(function () use ($post, $meanwhile): void {
         Post::query()->whereKey($post->id)->toBase()->update(['status' => $meanwhile->value]);
     });
@@ -129,7 +130,7 @@ test('publish_post_now says the post was deleted when a draft is removed before 
     $post = Post::factory()->for($workspace)->create();
     addPublishableTarget($post);
 
-    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class)])->makePartial();
+    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class), app(PublishDispatcher::class)])->makePartial();
     $readiness->shouldReceive('ensurePublishable')->andReturnUsing(fn () => Post::query()->findOrFail($post->id)->delete());
     app()->instance(PostReadiness::class, $readiness);
 

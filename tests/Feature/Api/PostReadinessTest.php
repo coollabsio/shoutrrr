@@ -1,6 +1,10 @@
 <?php
 
 use App\Enums\Platform;
+use App\Enums\PostStatus;
+use App\Enums\PostTargetStatus;
+use App\Mcp\Servers\ShoutrrrServer;
+use App\Mcp\Tools\CheckPostTool;
 use App\Models\ConnectedAccount;
 use App\Models\Post;
 use App\Models\PostTarget;
@@ -86,4 +90,34 @@ test('check endpoint is scoped to the workspace', function (): void {
     $foreign = Post::factory()->create();
 
     $this->withToken($token)->getJson("/api/v1/posts/{$foreign->id}/check")->assertNotFound();
+});
+
+test('a post that is publishing or was sent is not publishable, and says why', function (PostStatus $status, PostTargetStatus $targetStatus, string $issue): void {
+    [$user, $workspace, $token] = issuedKey('read');
+    $user->forceFill(['current_workspace_id' => $workspace->id])->save();
+    bindTokenToWorkspace($user, $workspace);
+    $post = Post::factory()->for($workspace)->create(['author_id' => $user->id, 'status' => $status]);
+    addPublishableTarget($post)->update(['status' => $targetStatus]);
+
+    $this->withToken($token)->getJson("/api/v1/posts/{$post->id}/check")
+        ->assertOk()
+        ->assertJsonPath('readiness.publishable', false)
+        ->assertJsonPath('readiness.issues', [$issue]);
+    $readiness = structuredContentOf(ShoutrrrServer::actingAs($user)->tool(CheckPostTool::class, ['post_id' => $post->id]))['readiness'];
+    expect($readiness['publishable'])->toBeFalse()->and($readiness['issues'])->toBe([$issue]);
+})->with([
+    'publishing' => [PostStatus::Publishing, PostTargetStatus::Publishing, 'publishing'],
+    'published' => [PostStatus::Published, PostTargetStatus::Published, 'published'],
+    'partly sent, the rest skipped' => [PostStatus::Partial, PostTargetStatus::Skipped, 'nothing_to_send'],
+]);
+
+test('a failed post with an account left to send is still publishable', function (): void {
+    [$user, $workspace, $token] = issuedKey('read');
+    $post = Post::factory()->for($workspace)->create(['author_id' => $user->id, 'status' => PostStatus::Failed]);
+    addPublishableTarget($post)->update(['status' => PostTargetStatus::Failed]);
+
+    $this->withToken($token)->getJson("/api/v1/posts/{$post->id}/check")
+        ->assertOk()
+        ->assertJsonPath('readiness.publishable', true)
+        ->assertJsonPath('readiness.issues', []);
 });

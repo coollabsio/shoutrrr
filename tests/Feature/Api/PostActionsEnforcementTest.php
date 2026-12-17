@@ -7,6 +7,7 @@ use App\Models\Post;
 use App\Models\PostTarget;
 use App\Services\Posts\PostReadiness;
 use App\Services\Posts\PublishPrecheck;
+use App\Services\Publishing\PublishDispatcher;
 use Illuminate\Support\Facades\Queue;
 
 test('rest schedule refuses a post with no targets', function (): void {
@@ -124,7 +125,7 @@ test('rest publish refuses when another call publishes or deletes the post first
     addPublishableTarget($post);
 
     // The other call lands after this one read the post as a draft.
-    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class)])->makePartial();
+    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class), app(PublishDispatcher::class)])->makePartial();
     $readiness->shouldReceive('ensurePublishable')->andReturnUsing(function () use ($post, $meanwhile): void {
         Post::query()->whereKey($post->id)->toBase()->update(['status' => $meanwhile->value]);
     });
@@ -147,7 +148,7 @@ test('rest publish says the post was deleted when a draft is removed before it i
     $post = Post::factory()->for($workspace)->create(['author_id' => $user->id]);
     addPublishableTarget($post);
 
-    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class)])->makePartial();
+    $readiness = Mockery::mock(PostReadiness::class, [app(PublishPrecheck::class), app(PublishDispatcher::class)])->makePartial();
     $readiness->shouldReceive('ensurePublishable')->andReturnUsing(fn () => Post::query()->findOrFail($post->id)->delete());
     app()->instance(PostReadiness::class, $readiness);
 

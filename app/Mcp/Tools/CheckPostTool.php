@@ -17,7 +17,7 @@ use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Check whether a post can publish right now. Returns readiness: publishable, post-level issues (no_targets), and blocked accounts with issue codes and a human-readable message. Call it after changing a draft or once attached media finishes, before scheduling or publishing.')]
+#[Description('Check whether a post can publish right now. Returns readiness: publishable, post-level issues (no_targets, publishing, published, deleted, nothing_to_send), and blocked accounts with issue codes and a human-readable message. Call it after changing a draft or once attached media finishes, before scheduling or publishing.')]
 #[IsReadOnly]
 class CheckPostTool extends WorkspaceTool
 {

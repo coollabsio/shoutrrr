@@ -62,8 +62,10 @@ class PostsController extends Controller
      * Check whether a post can publish.
      *
      * Returns the same `readiness` block every single-post response carries:
-     * `publishable`, post-level `issues` (`no_targets`), and `blocked` accounts
-     * with their issue codes and a human-readable message.
+     * `publishable`, post-level `issues`, and `blocked` accounts with their
+     * issue codes and a human-readable message. Post-level issues are
+     * `no_targets`, `publishing`, `published`, `deleted`, and `nothing_to_send`
+     * (every account already has the post or was skipped).
      */
     public function check(string $id, PostReadiness $readiness): JsonResponse
     {
