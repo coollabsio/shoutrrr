@@ -107,27 +107,22 @@ class CapturePostTargetMetrics implements ShouldBeUnique, ShouldQueue
         if ($result->isOk()) {
             $now = Date::now();
 
+            $counts = [];
+
+            foreach ([...PostTarget::COUNTS, 'impressions'] as $count) {
+                $counts[$count] = $result->{$count};
+            }
+
             $unchanged = $target->metrics_captured_at !== null
-                && $target->likes === $result->likes
-                && $target->comments === $result->comments
-                && $target->reposts === $result->reposts
-                && $target->impressions === $result->impressions;
+                && collect($counts)->every(fn (?int $value, string $count): bool => $target->{$count} === $value);
 
             PostTargetMetric::updateOrCreate(
                 ['post_target_id' => $target->id, 'captured_at' => $now],
-                [
-                    'likes' => $result->likes,
-                    'comments' => $result->comments,
-                    'reposts' => $result->reposts,
-                    'impressions' => $result->impressions,
-                ],
+                $counts,
             );
 
             $target->forceFill([
-                'likes' => $result->likes,
-                'comments' => $result->comments,
-                'reposts' => $result->reposts,
-                'impressions' => $result->impressions,
+                ...$counts,
                 'metrics_status' => $result->status->value,
                 'metrics_captured_at' => $now,
                 'metrics_unchanged_streak' => $unchanged ? $target->metrics_unchanged_streak + 1 : 0,

@@ -12,6 +12,8 @@ export type PostStatTarget = {
     likes: number;
     comments: number;
     reposts: number;
+    shares: number;
+    saves: number;
     impressions: number | null;
     captured_at: string | null;
     series: {
@@ -19,6 +21,8 @@ export type PostStatTarget = {
         likes: number;
         comments: number;
         reposts: number;
+        shares: number;
+        saves: number;
         impressions: number | null;
     }[];
 };
@@ -26,7 +30,13 @@ export type PostStatTarget = {
 export type PostStatsPayload = {
     supported: boolean;
     captured_at: string | null;
-    totals: { likes: number; comments: number; reposts: number };
+    totals: {
+        likes: number;
+        comments: number;
+        reposts: number;
+        shares: number;
+        saves: number;
+    };
     targets: PostStatTarget[];
 };
 

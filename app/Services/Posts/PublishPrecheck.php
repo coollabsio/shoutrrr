@@ -10,6 +10,7 @@ use App\Models\PostMedia;
 use App\Models\PostMediaPlacement;
 use App\Models\PostTarget;
 use App\Services\Publishing\SegmentMediaResolver;
+use App\Support\Links;
 use Illuminate\Support\Collection;
 
 class PublishPrecheck
@@ -45,7 +46,7 @@ class PublishPrecheck
         foreach ($post->targets as $target) {
             /** @var PostTarget $target */
             $issues = $this->hasContent($target, $mediaCount)
-                ? $this->targetIssues($target, $media)
+                ? $this->targetIssues($target, $media, trim((string) $post->first_comment))
                 : ['empty'];
 
             if ($issues === []) {
@@ -76,6 +77,8 @@ class PublishPrecheck
 
         $messages = array_map(static fn (string $issue): string => match ($issue) {
             'empty' => 'Add text or media before publishing.',
+            'link_blocked' => Links::BLOCKED_MESSAGE,
+            'first_comment_too_long' => "The first comment is over {$label}'s length limit.",
             'media_required' => "{$label} needs at least one image or video.",
             'section_too_long' => "A section is over {$label}'s length limit.",
             'too_many_sections' => "Too many thread sections for {$label}.",
@@ -85,6 +88,7 @@ class PublishPrecheck
             'video_too_large' => "The video is larger than {$label} allows.",
             'video_bad_aspect_ratio' => "The video's aspect ratio is outside {$label}'s allowed range (widest 3:1, tallest 1:3).",
             'gif_not_mixable' => "{$label} allows only one GIF and won't mix it with other media.",
+            'tags_need_photos' => 'Photo tags need at least one image; remove the tags or attach a photo.',
             'unplaced_media' => "Some attached media isn't placed in this post — remove it or add it to a thread section.",
             default => "{$label} can't publish this post yet.",
         }, $issues);
@@ -108,7 +112,7 @@ class PublishPrecheck
      * @param  Collection<int, PostMedia>  $media
      * @return list<string>
      */
-    private function targetIssues(PostTarget $target, Collection $media): array
+    private function targetIssues(PostTarget $target, Collection $media, string $firstComment): array
     {
         $platform = $target->platform;
 
@@ -119,12 +123,28 @@ class PublishPrecheck
             $target->account?->maxTextLength(),
         );
 
+        if ($firstComment !== ''
+            && $target->takesFirstComment()
+            && in_array('section_too_long', $this->splitter->validateSections([$firstComment], $platform, 0, $target->account?->maxTextLength()), true)) {
+            $issues[] = 'first_comment_too_long';
+        }
+
+        if ($target->hasBlockedLink()) {
+            $issues[] = 'link_blocked';
+        }
+
         if ($media->count() === 0 && $platform->requiresMedia()) {
             $issues[] = 'media_required';
         }
 
         foreach ($this->mediaIssues($target, $platform, $media) as $issue) {
             $issues[] = $issue;
+        }
+
+        // X only accepts tagged_user_ids alongside photos, never video or a GIF.
+        if (($target->tagged_users ?? []) !== []
+            && ! $media->contains(fn (PostMedia $item): bool => ! $item->isVideo() && $item->mime !== 'image/gif')) {
+            $issues[] = 'tags_need_photos';
         }
 
         return array_values(array_unique($issues));

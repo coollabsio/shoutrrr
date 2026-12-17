@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Enums;
 
 use App\Support\InstanceSettings;
+use Illuminate\Support\Arr;
 
 enum Platform: string
 {
@@ -15,6 +16,19 @@ enum Platform: string
     case Instagram = 'instagram';
     case Threads = 'threads';
     case Discord = 'discord';
+
+    public function supportsFirstComment(): bool
+    {
+        return in_array($this, [self::Bluesky, self::LinkedIn, self::Facebook, self::Instagram, self::Threads], true);
+    }
+
+    public static function firstCommentLabels(): string
+    {
+        return Arr::join(array_map(
+            fn (self $platform): string => $platform->label(),
+            array_values(array_filter(self::cases(), fn (self $platform): bool => $platform->supportsFirstComment())),
+        ), ', ', ' and ');
+    }
 
     public function label(): string
     {
@@ -554,6 +568,7 @@ enum Platform: string
         return [
             'platform' => $this->value,
             'maxLength' => $this->maxLength(),
+            'supportsFirstComment' => $this->supportsFirstComment(),
             'maxBytes' => $this->maxBytes(),
             'maxMedia' => $this->maxMedia(),
             'requiresMedia' => $this->requiresMedia(),

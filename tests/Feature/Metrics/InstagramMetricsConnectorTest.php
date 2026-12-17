@@ -18,7 +18,8 @@ test('fetchPost maps insights metrics to ok', function () {
                 ['name' => 'likes', 'period' => 'lifetime', 'values' => [['value' => 9]]],
                 ['name' => 'comments', 'period' => 'lifetime', 'values' => [['value' => 3]]],
                 ['name' => 'saved', 'period' => 'lifetime', 'values' => [['value' => 1]]],
-                ['name' => 'shares', 'period' => 'lifetime', 'values' => [['value' => 2]]],
+                ['name' => 'reposts', 'period' => 'lifetime', 'values' => [['value' => 2]]],
+                ['name' => 'shares', 'period' => 'lifetime', 'values' => [['value' => 7]]],
                 ['name' => 'reach', 'period' => 'lifetime', 'values' => [['value' => 300]]],
                 ['name' => 'views', 'period' => 'lifetime', 'values' => [['value' => 250]]],
             ],
@@ -34,6 +35,8 @@ test('fetchPost maps insights metrics to ok', function () {
     expect($r->likes)->toBe(9);
     expect($r->comments)->toBe(3);
     expect($r->reposts)->toBe(2);
+    expect($r->shares)->toBe(7);
+    expect($r->saves)->toBe(1);
     expect($r->impressions)->toBe(250);
 });
 

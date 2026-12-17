@@ -523,3 +523,22 @@ test('x compresses oversized images via the compressor before upload', function 
     Http::assertSent(fn ($request) => str_contains($request->url(), 'media/upload')
         && str_contains((string) $request->body(), 'small-bytes'));
 });
+
+test('x refuses a whole thread with a link when links are blocked', function (string $link) {
+    Http::fake();
+    $context = xContext(['first', "see {$link}"]);
+    $context->account->forceFill(['block_links' => true]);
+
+    $result = app(XConnector::class)->publish($context);
+
+    expect($result->errorKind)->toBe(ErrorKind::Validation);
+    Http::assertNothingSent();
+})->with(['https://example.com/a', 'example.com.au', 'www.example.org/page.']);
+
+test('x still posts handles, emails and abbreviations when links are blocked', function () {
+    Http::fake(['https://api.twitter.com/2/tweets' => Http::response(['data' => ['id' => '111']])]);
+    $context = xContext(['ask @someone.bsky.social or me@example.com, e.g. today.']);
+    $context->account->forceFill(['block_links' => true]);
+
+    expect(app(XConnector::class)->publish($context)->isSuccessful())->toBeTrue();
+});

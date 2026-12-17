@@ -43,6 +43,7 @@ class ComposerController extends Controller
                 'max_video_duration_seconds' => $account->maxVideoDurationSeconds(),
                 'x_premium' => $account->hasXPremium(),
                 'auto_repost_enabled' => $account->autoRepostEnabled(),
+                'block_links' => (bool) $account->block_links,
             ])->values()->all();
 
         $sets = AccountSet::query()

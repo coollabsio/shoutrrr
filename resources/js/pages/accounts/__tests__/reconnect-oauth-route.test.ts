@@ -30,6 +30,7 @@ function account(overrides: Partial<Account>): Account {
         disabled: false,
         pds_url: null,
         auto_repost_enabled: false,
+        block_links: false,
         ...overrides,
     };
 }

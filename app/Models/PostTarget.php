@@ -9,6 +9,7 @@ use App\Enums\MetricsStatus;
 use App\Enums\Platform;
 use App\Enums\PostFormat;
 use App\Enums\PostTargetStatus;
+use App\Support\Links;
 use Carbon\CarbonImmutable;
 use Database\Factories\PostTargetFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -30,6 +31,7 @@ use Override;
  * @property array{text?: string|null, media_ids?: list<string>}|null $content_override
  * @property bool $auto_split
  * @property PostFormat $format
+ * @property list<array{handle: string, id: string|null}>|null $tagged_users
  * @property PostTargetStatus $status
  * @property string|null $remote_id
  * @property list<string>|null $remote_ids
@@ -45,6 +47,8 @@ use Override;
  * @property int $likes
  * @property int $comments
  * @property int $reposts
+ * @property int $shares
+ * @property int $saves
  * @property int|null $impressions
  * @property CarbonImmutable|null $metrics_captured_at
  * @property MetricsStatus|null $metrics_status
@@ -62,6 +66,7 @@ use Override;
     'content_override',
     'auto_split',
     'format',
+    'tagged_users',
     'status',
     'remote_id',
     'remote_ids',
@@ -77,6 +82,8 @@ use Override;
     'likes',
     'comments',
     'reposts',
+    'shares',
+    'saves',
     'impressions',
     'metrics_captured_at',
     'metrics_status',
@@ -88,6 +95,18 @@ class PostTarget extends Model
 {
     /** @use HasFactory<PostTargetFactory> */
     use HasFactory, HasUuids;
+
+    public function takesFirstComment(): bool
+    {
+        return $this->format !== PostFormat::Story && $this->platform->supportsFirstComment();
+    }
+
+    public const array COUNTS = ['likes', 'comments', 'reposts', 'shares', 'saves'];
+
+    public function engagement(): int
+    {
+        return array_sum(array_map(fn (string $count): int => (int) $this->getAttribute($count), self::COUNTS));
+    }
 
     /**
      * @return array<string, string>
@@ -104,6 +123,7 @@ class PostTarget extends Model
             'content_override' => 'array',
             'auto_split' => 'boolean',
             'format' => PostFormat::class,
+            'tagged_users' => 'array',
             'remote_ids' => 'array',
             'media_upload_state' => 'array',
             'error_kind' => ErrorKind::class,
@@ -114,6 +134,8 @@ class PostTarget extends Model
             'likes' => 'integer',
             'comments' => 'integer',
             'reposts' => 'integer',
+            'shares' => 'integer',
+            'saves' => 'integer',
             'impressions' => 'integer',
             'metrics_captured_at' => 'immutable_datetime',
             'metrics_status' => MetricsStatus::class,
@@ -163,5 +185,12 @@ class PostTarget extends Model
     public function placements(): HasMany
     {
         return $this->hasMany(PostMediaPlacement::class, 'post_target_id')->orderBy('position');
+    }
+
+    public function hasBlockedLink(): bool
+    {
+        return $this->status !== PostTargetStatus::Published
+            && $this->account?->block_links
+            && Links::containsAny($this->sections);
     }
 }

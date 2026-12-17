@@ -111,3 +111,20 @@ test('postReply falls back to the parent as root when the parent is the original
         && $req['record']['reply']['root']['uri'] === 'at://did:plc:author/app.bsky.feed.post/abc'
         && $req['record']['reply']['root']['cid'] === 'cid1');
 });
+
+test('postReply takes the parent CID from the record and makes links clickable', function () {
+    Http::fake([
+        '*com.atproto.repo.getRecord*' => Http::response(['cid' => 'cidpost', 'value' => []]),
+        '*com.atproto.repo.createRecord*' => Http::response(['uri' => 'at://mine', 'cid' => 'cidmine']),
+    ]);
+
+    $parent = (new PostTargetReply)->forceFill(['remote_reply_id' => 'at://did:plc:author/app.bsky.feed.post/abc']);
+
+    (new BlueskyEngagementConnector(app(Factory::class), app(DPoP::class)))
+        ->postReply(blueskyAccount(), $parent, 'see example.com', ['session' => ['pds' => 'https://bsky.social', 'accessJwt' => 'jwt']]);
+
+    Http::assertSent(fn ($req) => str_contains($req->url(), 'createRecord')
+        && $req['record']['reply']['parent']['cid'] === 'cidpost'
+        && $req['record']['reply']['root']['cid'] === 'cidpost'
+        && $req['record']['facets'][0]['features'][0]['uri'] === 'https://example.com');
+});

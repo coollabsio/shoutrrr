@@ -102,6 +102,10 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
         ->middleware('throttle:30,1')
         ->name('accounts.auto-repost');
 
+    Route::patch('accounts/{account}/block-links', [ConnectedAccountController::class, 'blockLinks'])
+        ->middleware('throttle:30,1')
+        ->name('accounts.block-links');
+
     Route::post('accounts/{account}/refresh-x-tier', [ConnectedAccountController::class, 'refreshXAccountTier'])
         ->middleware('throttle:10,1')
         ->name('accounts.refresh-x-tier');

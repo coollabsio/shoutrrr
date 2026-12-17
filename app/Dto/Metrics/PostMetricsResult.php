@@ -17,12 +17,14 @@ final readonly class PostMetricsResult
         public ?int $impressions = null,
         public ?array $raw = null,
         public ?string $message = null,
+        public int $shares = 0,
+        public int $saves = 0,
     ) {}
 
     /** @param array<string, mixed>|null $raw */
-    public static function ok(int $likes, int $comments, int $reposts, ?int $impressions = null, ?array $raw = null): self
+    public static function ok(int $likes, int $comments, int $reposts, ?int $impressions = null, ?array $raw = null, int $shares = 0, int $saves = 0): self
     {
-        return new self(MetricsStatus::Ok, $likes, $comments, $reposts, $impressions, $raw);
+        return new self(MetricsStatus::Ok, $likes, $comments, $reposts, $impressions, $raw, shares: $shares, saves: $saves);
     }
 
     public static function unsupported(?string $message = null): self

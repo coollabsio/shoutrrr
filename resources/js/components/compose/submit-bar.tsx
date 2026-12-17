@@ -79,6 +79,7 @@ function limitsFor(
             maxMediaBytes: 0,
             allowedMime: [],
             threadMax: null,
+            supportsFirstComment: false,
             maxImageDimensions: { width: 0, height: 0 },
             allowedVideoMime: [],
             maxVideoBytes: 0,

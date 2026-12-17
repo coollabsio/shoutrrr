@@ -4,6 +4,7 @@ use App\Dto\Engagement\ReplyPostResult;
 use App\Enums\Platform;
 use App\Enums\ReplyStatus;
 use App\Enums\WorkspaceRole;
+use App\Jobs\SendReply;
 use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
 use App\Models\Post;
@@ -15,6 +16,7 @@ use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
 use App\Services\Engagement\Contracts\EngagementConnector;
 use App\Services\Engagement\EngagementConnectorRegistry;
+use App\Services\Publishing\TokenManager;
 use Illuminate\Support\Facades\Context;
 
 beforeEach(function (): void {
@@ -183,3 +185,17 @@ test('media is still accepted on x, which does support reply media', function ()
     $this->postJson(route('engagement.respond', $this->reply), ['text' => 'hi', 'media' => [$media->id]])
         ->assertCreated();
 });
+
+test('the reply job hands the connector the account token', function (Platform $platform): void {
+    $this->target->account->update(['platform' => $platform]);
+
+    $connector = Mockery::mock(EngagementConnector::class);
+    $connector->shouldReceive('postReply')->once()
+        ->withArgs(fn (...$args): bool => $args[3] === ['access_token' => 'tok'])
+        ->andReturn(ReplyPostResult::ok('mine'));
+    $registry = Mockery::mock(EngagementConnectorRegistry::class);
+    $registry->shouldReceive('for')->andReturn($connector);
+
+    (new SendReply($this->reply->id, $this->reply->id, [], 'thanks', $platform))
+        ->handle($registry, app(TokenManager::class));
+})->with([Platform::X, Platform::LinkedIn, Platform::Facebook, Platform::Instagram, Platform::Threads]);
