@@ -144,6 +144,29 @@ test('thread list paginates with an opaque cursor and rejects a bad one', functi
     $this->withToken($token)->getJson('/api/v1/comment-threads?limit=101')->assertUnprocessable()->assertJsonValidationErrors('limit');
 });
 
+test('an agent that reads each page of unread threads reaches every thread', function (): void {
+    [, $workspace, $token] = issuedKey('read');
+    // Same timestamp on all five, so only the tie-breakers order them.
+    $expected = collect(['900', '800', '700', '600', '500'])
+        ->map(fn (string $remoteId): string => commentsApiSeed($workspace, $remoteId)['comment']->id)
+        ->all();
+
+    $seen = [];
+    $cursor = null;
+    do {
+        $page = $this->withToken($token)
+            ->getJson('/api/v1/comment-threads?status=unread&limit=2'.($cursor === null ? '' : '&cursor='.urlencode($cursor)))
+            ->assertOk();
+        foreach ($page->json('data') as $thread) {
+            $seen[] = $thread['id'];
+            PostTargetReply::query()->whereKey($thread['id'])->update(['read_at' => now()]);
+        }
+        $cursor = $page->json('next_cursor');
+    } while ($cursor !== null);
+
+    expect($seen)->toHaveCount(5)->toEqualCanonicalizing($expected);
+});
+
 test('thread list never includes another workspace comments', function (): void {
     [, $workspace, $token] = issuedKey('read');
     $mine = commentsApiSeed($workspace, '900');

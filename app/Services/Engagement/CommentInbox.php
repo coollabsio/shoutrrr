@@ -76,13 +76,7 @@ final class CommentInbox
      */
     public function threads(array $filters, int $page, int $perPage): LengthAwarePaginator
     {
-        $apply = $this->filter($filters);
-        $groupsQuery = $apply(PostTargetReply::query())
-            ->selectRaw('post_target_id, conversation_remote_id')
-            ->selectRaw('max(remote_created_at) as latest_remote_created_at')
-            ->selectRaw('count(*) as reply_count')
-            ->selectRaw('sum(case when read_at is null then 1 else 0 end) as unread_count')
-            ->groupBy('post_target_id', 'conversation_remote_id');
+        $groupsQuery = $this->groups($filters);
 
         $total = DB::query()
             ->fromSub((clone $groupsQuery)->toBase(), 'conversation_groups')
@@ -94,33 +88,93 @@ final class CommentInbox
             ->limit($perPage)
             ->get();
 
-        $latestReplies = $groups->isEmpty()
-            ? new EloquentCollection
-            : $apply(PostTargetReply::query()->with(['target.post', 'target.account']))
-                ->where(function ($query) use ($groups): void {
-                    foreach ($groups as $group) {
-                        $query->orWhere(function ($query) use ($group): void {
-                            $query
-                                ->where('post_target_id', $group->post_target_id)
-                                ->where('remote_created_at', $group->getAttribute('latest_remote_created_at'));
+        return new LengthAwarePaginator($this->withLatestReplies($filters, $groups), $total, $perPage, $page);
+    }
 
-                            if ($group->conversation_remote_id === null) {
-                                $query->whereNull('conversation_remote_id');
+    /**
+     * The same conversations as threads(), paged by a keyset on the latest
+     * activity, the post target and the conversation's first reply. Unlike a page
+     * number, the next page starts after the last conversation seen, so reading
+     * or archiving the ones on a page doesn't make the next one skip any.
+     *
+     * @param  array{account?: string|null, platform?: string|null, target?: string|null, post?: string|null, unread?: bool|null, archived?: bool|null, status?: string|null}  $filters
+     * @return array{items: list<array{reply: PostTargetReply, conversation_key: string, reply_count: int, unread_count: int}>, next_cursor: string|null}
+     */
+    public function threadsAfter(array $filters, ?string $cursor, int $perPage): array
+    {
+        $page = DB::query()
+            ->fromSub($this->groups($filters)->toBase(), 'conversation_groups')
+            ->orderByDesc('sort_at')
+            ->orderByDesc('post_target_id')
+            ->orderByDesc('first_id')
+            ->cursorPaginate($perPage, ['*'], 'cursor', $cursor);
 
-                                return;
-                            }
+        return [
+            'items' => $this->withLatestReplies($filters, $page->items()),
+            'next_cursor' => $page->nextCursor()?->encode(),
+        ];
+    }
 
-                            $query->where('conversation_remote_id', $group->conversation_remote_id);
-                        });
-                    }
-                })
-                ->orderByDesc('remote_created_at')
-                ->get()
-                ->keyBy(fn (PostTargetReply $reply): string => $reply->post_target_id.':'.$reply->conversation_remote_id);
+    /**
+     * One row per conversation that has a matching reply, with its counts.
+     *
+     * @param  array{account?: string|null, platform?: string|null, target?: string|null, post?: string|null, unread?: bool|null, archived?: bool|null, status?: string|null}  $filters
+     * @return Builder<PostTargetReply>
+     */
+    private function groups(array $filters): Builder
+    {
+        return ($this->filter($filters))(PostTargetReply::query())
+            ->selectRaw('post_target_id, conversation_remote_id')
+            ->selectRaw('max(remote_created_at) as latest_remote_created_at')
+            // A conversation with no timestamps sorts last instead of being left out of a keyset.
+            ->selectRaw("coalesce(max(remote_created_at), '1970-01-01 00:00:00') as sort_at")
+            // Unique per conversation, since every reply belongs to one: the last tie-breaker.
+            ->selectRaw('min(cast(id as char(36))) as first_id')
+            ->selectRaw('count(*) as reply_count')
+            ->selectRaw('sum(case when read_at is null then 1 else 0 end) as unread_count')
+            ->groupBy('post_target_id', 'conversation_remote_id');
+    }
 
-        $items = $groups
-            ->map(function (PostTargetReply $group) use ($latestReplies): ?array {
-                $latestReply = $latestReplies->get($group->post_target_id.':'.$group->conversation_remote_id);
+    /**
+     * Pair each conversation row with its latest matching reply, in the same order.
+     *
+     * @param  array{account?: string|null, platform?: string|null, target?: string|null, post?: string|null, unread?: bool|null, archived?: bool|null, status?: string|null}  $filters
+     * @param  iterable<int, object>  $rows
+     * @return list<array{reply: PostTargetReply, conversation_key: string, reply_count: int, unread_count: int}>
+     */
+    private function withLatestReplies(array $filters, iterable $rows): array
+    {
+        $groups = collect($rows);
+
+        if ($groups->isEmpty()) {
+            return [];
+        }
+
+        $latestReplies = ($this->filter($filters))(PostTargetReply::query()->with(['target.post', 'target.account']))
+            ->where(function ($query) use ($groups): void {
+                foreach ($groups as $group) {
+                    $query->orWhere(function ($query) use ($group): void {
+                        $query
+                            ->where('post_target_id', data_get($group, 'post_target_id'))
+                            ->where('remote_created_at', data_get($group, 'latest_remote_created_at'));
+
+                        if (data_get($group, 'conversation_remote_id') === null) {
+                            $query->whereNull('conversation_remote_id');
+
+                            return;
+                        }
+
+                        $query->where('conversation_remote_id', data_get($group, 'conversation_remote_id'));
+                    });
+                }
+            })
+            ->orderByDesc('remote_created_at')
+            ->get()
+            ->keyBy(fn (PostTargetReply $reply): string => $reply->post_target_id.':'.$reply->conversation_remote_id);
+
+        return array_values($groups
+            ->map(function (object $group) use ($latestReplies): ?array {
+                $latestReply = $latestReplies->get(data_get($group, 'post_target_id').':'.data_get($group, 'conversation_remote_id'));
 
                 if (! $latestReply instanceof PostTargetReply) {
                     return null;
@@ -129,14 +183,12 @@ final class CommentInbox
                 return [
                     'reply' => $latestReply,
                     'conversation_key' => $this->conversationKey($latestReply),
-                    'reply_count' => (int) $group->getAttribute('reply_count'),
-                    'unread_count' => (int) $group->getAttribute('unread_count'),
+                    'reply_count' => (int) data_get($group, 'reply_count'),
+                    'unread_count' => (int) data_get($group, 'unread_count'),
                 ];
             })
             ->filter()
-            ->values();
-
-        return new LengthAwarePaginator($items, $total, $perPage, $page);
+            ->all());
     }
 
     /**

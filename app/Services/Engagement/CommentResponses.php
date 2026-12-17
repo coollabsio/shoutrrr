@@ -7,6 +7,7 @@ namespace App\Services\Engagement;
 use App\Enums\Platform;
 use App\Enums\SendStatus;
 use App\Models\PostTargetReply;
+use App\Support\ApiCursor;
 use App\Support\CommentThreadView;
 use App\Support\CommentView;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -63,8 +64,8 @@ final readonly class CommentResponses
     }
 
     /**
-     * One page of threads, newest activity first. The inbox paginates by page
-     * number, so the cursor is an opaque encoding of the next page.
+     * One page of threads, newest activity first. The cursor is a keyset, so
+     * reading or archiving threads between pages never skips any.
      *
      * @param  array<string, mixed>  $input  validated input
      * @return array{data: list<array<string, mixed>>, next_cursor: string|null, has_more: bool}
@@ -73,12 +74,14 @@ final readonly class CommentResponses
      */
     public function threads(array $input): array
     {
-        $page = self::decodeCursor(self::stringOrNull($input['cursor'] ?? null));
+        $cursor = ApiCursor::check(self::stringOrNull($input['cursor'] ?? null), [
+            'sort_at' => ApiCursor::TIMESTAMP,
+            'post_target_id' => ApiCursor::UUID,
+            'first_id' => ApiCursor::UUID,
+        ]);
         $limit = (int) ($input['limit'] ?? self::DEFAULT_LIMIT);
-        $paginator = $this->inbox->threads(self::filters($input), $page, $limit);
-
-        /** @var list<array{reply: PostTargetReply, conversation_key: string, reply_count: int, unread_count: int}> $groups */
-        $groups = array_values($paginator->items());
+        $page = $this->inbox->threadsAfter(self::filters($input), $cursor, $limit);
+        $groups = $page['items'];
         $bases = $this->baseComments($groups);
         $responded = $this->respondedConversations($groups);
 
@@ -94,12 +97,10 @@ final readonly class CommentResponses
             ]);
         }, $groups);
 
-        $hasMore = $paginator->hasMorePages();
-
         return [
             'data' => $data,
-            'next_cursor' => $hasMore ? base64_encode((string) ($page + 1)) : null,
-            'has_more' => $hasMore,
+            'next_cursor' => $page['next_cursor'],
+            'has_more' => $page['next_cursor'] !== null,
         ];
     }
 
@@ -119,24 +120,6 @@ final readonly class CommentResponses
                 ->map(fn (PostTargetReply $reply): array => CommentView::make($reply))
                 ->all()),
         ];
-    }
-
-    /**
-     * @throws ValidationException
-     */
-    public static function decodeCursor(?string $cursor): int
-    {
-        if ($cursor === null || $cursor === '') {
-            return 1;
-        }
-
-        $decoded = base64_decode($cursor, true);
-
-        if ($decoded === false || preg_match('/^[1-9]\d{0,8}$/', $decoded) !== 1) {
-            throw ValidationException::withMessages(['cursor' => 'The cursor is not valid. Use the next_cursor from a previous page.']);
-        }
-
-        return (int) $decoded;
     }
 
     /**
