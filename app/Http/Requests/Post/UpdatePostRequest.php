@@ -63,6 +63,7 @@ class UpdatePostRequest extends FormRequest
             'placements.*.position' => ['required', 'integer'],
             'auto_repost' => ['sometimes', 'nullable', 'boolean'],
             'skip_sync' => ['sometimes', 'boolean'],
+            'first_comment' => ['sometimes', 'nullable', 'string', 'max:1250'],
             'expected_updated_at' => ['nullable', 'string'],
         ];
     }

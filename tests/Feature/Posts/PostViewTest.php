@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\Platform;
+use App\Enums\PostFormat;
 use App\Models\ConnectedAccount;
 use App\Models\Post;
 use App\Models\PostMedia;
@@ -48,3 +49,14 @@ test('a post with no targets serializes as a "none" destination', function () {
     expect($view['destination']['kind'])->toBe('none')
         ->and($view['targets'])->toHaveCount(0);
 });
+
+test('the first comment is shown only on targets that posted it', function (Platform $platform, PostFormat $format, ?string $expected) {
+    $post = Post::factory()->create(['first_comment' => 'Read more']);
+    PostTarget::factory()->for($post)->create(['platform' => $platform, 'format' => $format]);
+
+    expect(PostView::make($post->fresh())['targets'][0]['first_comment'])->toBe($expected);
+})->with([
+    'LinkedIn feed' => [Platform::LinkedIn, PostFormat::Feed, 'Read more'],
+    'Instagram story' => [Platform::Instagram, PostFormat::Story, null],
+    'X' => [Platform::X, PostFormat::Feed, null],
+]);

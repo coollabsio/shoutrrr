@@ -84,7 +84,7 @@ class FacebookEngagementConnector implements EngagementConnector
         foreach ((array) $response->json('data', []) as $comment) {
             $id = (string) ($comment['id'] ?? '');
 
-            if ($id === '') {
+            if ($id === '' || ($comment['from']['id'] ?? null) === $account->remote_account_id) {
                 continue;
             }
 

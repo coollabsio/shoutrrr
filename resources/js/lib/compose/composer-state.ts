@@ -60,6 +60,7 @@ export type ComposerState = {
     conflict: PostView | null;
     autoRepost: boolean | null;
     skipSync: boolean;
+    firstComment: string;
 };
 
 export type ComposerAction =
@@ -71,6 +72,7 @@ export type ComposerAction =
     | { type: 'setActiveTab'; tab: string }
     | { type: 'setDestination'; destination: Destination }
     | { type: 'setAutoRepost'; value: boolean | null }
+    | { type: 'setFirstComment'; value: string }
     | { type: 'setSkipSync'; value: boolean }
     | { type: 'toggleAutoSplit'; accountId: string }
     | { type: 'setFormat'; accountId: string; format: PostFormat }
@@ -162,6 +164,7 @@ export function initialComposerState(
         conflict: null,
         autoRepost: null,
         skipSync: false,
+        firstComment: '',
     };
 }
 
@@ -411,6 +414,7 @@ function hydrate(post: PostView): ComposerState {
         conflict: null,
         autoRepost: post.auto_repost ?? null,
         skipSync: post.skip_sync ?? false,
+        firstComment: post.first_comment ?? '',
     };
 }
 
@@ -496,6 +500,13 @@ export function composerReducer(
             return {
                 ...state,
                 autoRepost: action.value,
+                saveState: 'dirty',
+            };
+
+        case 'setFirstComment':
+            return {
+                ...state,
+                firstComment: action.value,
                 saveState: 'dirty',
             };
 
@@ -867,6 +878,7 @@ export type PutBody = {
     expected_updated_at: string | null;
     auto_repost: boolean | null;
     skip_sync: boolean;
+    first_comment: string;
     segment_breaks: string[];
     placements: Placement[];
 };
@@ -940,6 +952,7 @@ export function buildPutBody(
         expected_updated_at: state.baselineUpdatedAt,
         auto_repost: state.autoRepost,
         skip_sync: state.skipSync,
+        first_comment: state.firstComment,
         segment_breaks: state.segmentBreaks,
         placements: flattenPlacements(state.placements),
     };
@@ -956,6 +969,10 @@ export function contentMatchesServer(
     post: PostView,
 ): boolean {
     if (JSON.stringify(state.segments) !== JSON.stringify(post.segments)) {
+        return false;
+    }
+
+    if (state.firstComment.trim() !== (post.first_comment ?? '')) {
         return false;
     }
 

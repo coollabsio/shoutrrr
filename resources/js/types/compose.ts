@@ -158,6 +158,7 @@ export type TargetView = {
     error_message: string | null;
     attempts: number;
     remote_id: string | null;
+    first_comment?: string | null;
     segment_breaks?: string[];
     placements?: Placement[];
 };
@@ -173,6 +174,7 @@ export type PostView = {
     scheduled_at: string | null;
     auto_repost: boolean | null;
     skip_sync?: boolean;
+    first_comment?: string | null;
     destination: { kind: string; id: string | null; ids?: string[] };
     targets: TargetView[];
     media: MediaView[];

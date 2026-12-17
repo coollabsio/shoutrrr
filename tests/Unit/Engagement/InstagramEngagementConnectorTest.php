@@ -87,6 +87,30 @@ test('postReply posts a reply and returns the id', function () {
         && $req['access_token'] === 't');
 });
 
+test('fetchReplies leaves out the account\'s own comments', function () {
+    Http::fake(['graph.facebook.com/*/MEDIA1/comments*' => Http::response(['data' => [
+        ['id' => 'C1', 'text' => 'ours', 'username' => 'just.us', 'timestamp' => '2026-07-01T12:00:00+0000'],
+    ]])]);
+
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Instagram, 'handle' => '@just.us']);
+    $target = PostTarget::factory()->create(['platform' => Platform::Instagram, 'remote_id' => 'MEDIA1']);
+
+    $result = instagramConnector()->fetchReplies($account, $target, ['access_token' => 't'], null);
+
+    expect($result->replies)->toBeEmpty();
+});
+
+test('postReply comments on the post itself through the comments edge', function () {
+    Http::fake(['graph.facebook.com/*/MEDIA1/comments' => Http::response(['id' => 'C9'])]);
+
+    $parent = (new PostTargetReply)->forceFill(['remote_reply_id' => 'MEDIA1', 'parent_remote_id' => 'MEDIA1']);
+
+    $result = instagramConnector()->postReply(instagramAccount(), $parent, 'first', ['access_token' => 't']);
+
+    expect($result->isOk())->toBeTrue()
+        ->and($result->remoteReplyId)->toBe('C9');
+});
+
 test('postReply declines media (Instagram comments cannot carry attachments)', function () {
     Http::preventStrayRequests();
 

@@ -10,6 +10,7 @@ import {
 
 import {
     buildPutBody,
+    contentMatchesServer,
     type ComposerState,
     composerHasContent,
     composerReducer,
@@ -763,6 +764,24 @@ describe('buildPutBody', () => {
         expect(body.segments).toEqual(['hello']);
         expect(body.destination).toEqual({ kind: 'all' });
         expect(body.expected_updated_at).toBe('2026-06-12T10:00:00+00:00');
+    });
+
+    it('carries the first comment and marks the draft dirty', () => {
+        const state = composerReducer(hydrated(), {
+            type: 'setFirstComment',
+            value: 'see example.com',
+        });
+
+        expect(state.saveState).toBe('dirty');
+        expect(buildPutBody(state, ['a1']).first_comment).toBe(
+            'see example.com',
+        );
+        expect(
+            contentMatchesServer(state, {
+                segments: state.segments,
+                first_comment: null,
+            } as PostView),
+        ).toBe(false);
     });
 
     it('carries a custom multi-account destination', () => {
