@@ -51,7 +51,7 @@ class QueuePostTool extends WorkspaceTool
                 return $denied;
             }
 
-            if ($refusal = $this->refuseDeleted($post)) {
+            if ($refusal = $this->refuseDeleted($post) ?? $this->refuseUnschedulable($post)) {
                 return $refusal;
             }
 
@@ -66,9 +66,9 @@ class QueuePostTool extends WorkspaceTool
                 return Response::error('No open posting slot available. Add posting-schedule slots first (see get_posting_schedule).');
             }
 
-            $post->scheduled_at = $slot;
-            $post->status = PostStatus::Scheduled;
-            $post->save();
+            if (! $post->schedule($slot)) {
+                return Response::error(PostStatus::SCHEDULE_REFUSAL);
+            }
 
             return $this->postPayload($post);
         });

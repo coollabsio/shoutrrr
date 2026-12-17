@@ -19,6 +19,10 @@ class PostScheduleController extends Controller
 {
     public function update(SchedulePostRequest $request, Post $post, WorkspaceSubscriptionGate $subscriptions, PostReadiness $readiness): JsonResponse|RedirectResponse
     {
+        if (! $post->status->canBeScheduled()) {
+            return $this->refuseUnschedulable($post);
+        }
+
         $workspace = $post->workspace()->firstOrFail();
 
         if ($request->validated('scheduled_at') !== null && ! $subscriptions->canPublish($workspace)) {
@@ -41,22 +45,25 @@ class PostScheduleController extends Controller
             }
         }
 
-        $scheduledAt = $request->validated('scheduled_at');
-
-        if ($scheduledAt !== null) {
-            $post->scheduled_at = $scheduledAt;
-            $post->status = PostStatus::Scheduled;
-        } else {
-            $post->scheduled_at = null;
-            $post->status = PostStatus::Draft;
+        if (! $post->schedule($request->validated('scheduled_at'))) {
+            return $this->refuseUnschedulable($post);
         }
-
-        $post->save();
 
         if ($request->headers->has('X-Inertia')) {
             return back();
         }
 
         return response()->json(['post' => PostView::make($post->fresh(['targets.account', 'media']))]);
+    }
+
+    /**
+     * 409, not 422: useHttp resolves undefined on a 422 and skips onHttpException.
+     */
+    private function refuseUnschedulable(Post $post): JsonResponse
+    {
+        return response()->json([
+            'message' => PostStatus::SCHEDULE_REFUSAL,
+            'post' => PostView::make($post->fresh(['targets.account', 'media']) ?? $post),
+        ], 409);
     }
 }

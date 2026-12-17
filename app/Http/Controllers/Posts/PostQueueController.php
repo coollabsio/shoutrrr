@@ -24,6 +24,10 @@ class PostQueueController extends Controller
     {
         abort_unless($request->user()->can('update', $post), 403);
 
+        if (! $post->status->canBeScheduled()) {
+            return $this->refuseUnschedulable($post);
+        }
+
         $workspace = $post->workspace()->firstOrFail();
 
         if (! $subscriptions->canPublish($workspace)) {
@@ -58,13 +62,24 @@ class PostQueueController extends Controller
             ], 409);
         }
 
-        $post->scheduled_at = $slot;
-        $post->status = PostStatus::Scheduled;
-        $post->save();
+        if (! $post->schedule($slot)) {
+            return $this->refuseUnschedulable($post);
+        }
 
         return response()->json([
             'post' => PostView::make($post->fresh(['targets.account', 'media'])),
         ]);
+    }
+
+    /**
+     * 409, not 422: useHttp resolves undefined on a 422 and skips onHttpException.
+     */
+    private function refuseUnschedulable(Post $post): JsonResponse
+    {
+        return response()->json([
+            'message' => PostStatus::SCHEDULE_REFUSAL,
+            'post' => PostView::make($post->fresh(['targets.account', 'media']) ?? $post),
+        ], 409);
     }
 
     /**

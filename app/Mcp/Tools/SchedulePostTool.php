@@ -19,7 +19,7 @@ use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
-#[Description('Schedule a post for a specific future time (ISO-8601). Omit scheduled_at or pass null to un-schedule back to draft. Scheduling is refused when the post is not publishable (see check_post) or the workspace has no active subscription.')]
+#[Description('Schedule a post for a specific future time (ISO-8601). Omit scheduled_at or pass null to un-schedule back to draft. Only drafts, scheduled and missed posts can be scheduled. Scheduling is refused when the post is not publishable (see check_post) or the workspace has no active subscription.')]
 #[IsIdempotent]
 #[IsDestructive(false)]
 class SchedulePostTool extends WorkspaceTool
@@ -53,7 +53,7 @@ class SchedulePostTool extends WorkspaceTool
                 return $denied;
             }
 
-            if ($refusal = $this->refuseDeleted($post)) {
+            if ($refusal = $this->refuseDeleted($post) ?? $this->refuseUnschedulable($post)) {
                 return $refusal;
             }
 
@@ -61,14 +61,11 @@ class SchedulePostTool extends WorkspaceTool
                 if ($refusal = $this->refuseUnpublishable($post)) {
                     return $refusal;
                 }
-
-                $post->scheduled_at = $validated['scheduled_at'];
-                $post->status = PostStatus::Scheduled;
-            } else {
-                $post->scheduled_at = null;
-                $post->status = PostStatus::Draft;
             }
-            $post->save();
+
+            if (! $post->schedule($validated['scheduled_at'] ?? null)) {
+                return Response::error(PostStatus::SCHEDULE_REFUSAL);
+            }
 
             return $this->postPayload($post);
         });

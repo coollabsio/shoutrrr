@@ -9,6 +9,7 @@ use App\Enums\PostOrigin;
 use App\Enums\PostStatus;
 use Carbon\CarbonImmutable;
 use Database\Factories\PostFactory;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -181,6 +182,33 @@ class Post extends Model
         }
 
         return $claimed;
+    }
+
+    /**
+     * Schedule the post for $at, or make it a draft again when $at is null, only
+     * while its stored status still allows that, so a publish that started since
+     * the post was read is never pulled back. Returns whether this call did.
+     */
+    public function schedule(DateTimeInterface|string|null $at): bool
+    {
+        $schedulable = array_values(array_map(
+            fn (PostStatus $status): string => $status->value,
+            array_filter(PostStatus::cases(), fn (PostStatus $status): bool => $status->canBeScheduled()),
+        ));
+        $status = $at === null ? PostStatus::Draft : PostStatus::Scheduled;
+        $stored = $at === null ? null : $this->fromDateTime($at);
+
+        $scheduled = static::withoutGlobalScopes()
+            ->whereKey($this->getKey())
+            ->whereIn('status', $schedulable)
+            ->update(['status' => $status->value, 'scheduled_at' => $stored, 'updated_at' => $this->freshTimestampString()]) === 1;
+
+        if ($scheduled) {
+            $this->forceFill(['status' => $status, 'scheduled_at' => $stored]);
+            $this->syncOriginalAttributes(['status', 'scheduled_at']);
+        }
+
+        return $scheduled;
     }
 
     /**

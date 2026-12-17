@@ -33,14 +33,15 @@ class PostActionsController extends Controller
      * subscription does not allow publishing, and 422 with `issues`/`blocked`
      * when the post could not publish (see `GET /posts/{id}/check`).
      * Unscheduling (`scheduled_at: null`) is never refused for those reasons.
-     * Returns 409 when the post was deleted.
+     * Returns 409 when the post was deleted, or is publishing or was sent (only
+     * drafts, scheduled and missed posts can be scheduled).
      */
     public function schedule(Request $request, string $id, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
 
-        if ($refusal = $this->refuseDeleted($model)) {
+        if ($refusal = $this->refuseDeleted($model) ?? $this->refuseUnschedulable($model)) {
             return $refusal;
         }
 
@@ -54,14 +55,11 @@ class PostActionsController extends Controller
             if ($refusal = $this->refuseUnpublishable($model, $readiness, $subscriptions)) {
                 return $refusal;
             }
-
-            $model->scheduled_at = $validated['scheduled_at'];
-            $model->status = PostStatus::Scheduled;
-        } else {
-            $model->scheduled_at = null;
-            $model->status = PostStatus::Draft;
         }
-        $model->save();
+
+        if (! $model->schedule($validated['scheduled_at'] ?? null)) {
+            return $this->refuseUnschedulable($model->fresh() ?? $model) ?? $this->refuseDeleted($model->forceFill(['status' => PostStatus::Deleted]));
+        }
 
         return response()->json(['post' => PostView::withReadiness($model->fresh(['targets.account', 'media']))]);
     }
@@ -70,15 +68,15 @@ class PostActionsController extends Controller
      * Queue a post into the next open posting slot.
      *
      * Returns 402 when the workspace's subscription does not allow publishing,
-     * 409 when the post was deleted, and 422 with `issues`/`blocked` when the
-     * post could not publish.
+     * 409 when the post was deleted, or is publishing or was sent, and 422 with
+     * `issues`/`blocked` when the post could not publish.
      */
     public function queue(string $id, NextSlotResolver $resolver, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
 
-        if ($refusal = $this->refuseDeleted($model)) {
+        if ($refusal = $this->refuseDeleted($model) ?? $this->refuseUnschedulable($model)) {
             return $refusal;
         }
 
@@ -94,9 +92,9 @@ class PostActionsController extends Controller
             abort(422, 'No open posting slot available. Add posting-schedule slots first.');
         }
 
-        $model->scheduled_at = $slot;
-        $model->status = PostStatus::Scheduled;
-        $model->save();
+        if (! $model->schedule($slot)) {
+            return $this->refuseUnschedulable($model->fresh() ?? $model) ?? $this->refuseDeleted($model->forceFill(['status' => PostStatus::Deleted]));
+        }
 
         return response()->json(['post' => PostView::withReadiness($model->fresh(['targets.account', 'media']))]);
     }
@@ -196,6 +194,22 @@ class PostActionsController extends Controller
 
         return response()->json([
             'message' => 'This post was deleted.',
+            'post' => PostView::withReadiness($post->fresh(['targets.account', 'media']) ?? $post),
+        ], 409);
+    }
+
+    /**
+     * The 409 response for a post that is publishing or was sent, which must not
+     * go back into the pipeline or become a draft; null when it may be scheduled.
+     */
+    private function refuseUnschedulable(Post $post): ?JsonResponse
+    {
+        if ($post->status->canBeScheduled() || $post->status === PostStatus::Deleted) {
+            return null;
+        }
+
+        return response()->json([
+            'message' => PostStatus::SCHEDULE_REFUSAL,
             'post' => PostView::withReadiness($post->fresh(['targets.account', 'media']) ?? $post),
         ], 409);
     }

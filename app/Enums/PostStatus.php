@@ -15,6 +15,9 @@ enum PostStatus: string
     case Missed = 'missed';
     case Deleted = 'deleted';
 
+    /** Why a post that is publishing or was sent can't be scheduled, queued or unscheduled. */
+    public const string SCHEDULE_REFUSAL = 'Only drafts, scheduled and missed posts can be scheduled or queued.';
+
     public function label(): string
     {
         return match ($this) {
@@ -37,6 +40,15 @@ enum PostStatus: string
     public function canStartPublishing(): bool
     {
         return ! in_array($this, [self::Publishing, self::Published, self::Deleted], true);
+    }
+
+    /**
+     * Whether the post may be scheduled, queued or unscheduled. A post that is
+     * publishing or was sent must not go back into the pipeline or become a draft.
+     */
+    public function canBeScheduled(): bool
+    {
+        return in_array($this, [self::Draft, self::Scheduled, self::Missed], true);
     }
 
     /**

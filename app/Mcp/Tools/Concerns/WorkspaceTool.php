@@ -268,6 +268,17 @@ abstract class WorkspaceTool extends Tool
     }
 
     /**
+     * Refuse scheduling, queueing or unscheduling a post that is publishing or
+     * was sent, which must not go back into the pipeline or become a draft.
+     */
+    protected function refuseUnschedulable(Post $post): ?Response
+    {
+        return $post->status->canBeScheduled() || $post->status === PostStatus::Deleted
+            ? null
+            : Response::error(PostStatus::SCHEDULE_REFUSAL);
+    }
+
+    /**
      * Refuse scheduling, queueing, or publishing a post the workspace may not
      * publish (subscription) or the platforms would reject (readiness). The
      * readiness body is appended as JSON so an agent sees `issues`/`blocked`.
