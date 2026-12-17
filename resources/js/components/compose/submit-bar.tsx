@@ -144,6 +144,26 @@ function parseServerPost(raw: unknown): PostView | null {
         : null;
 }
 
+/**
+ * Whether a queue 409 is only about the schedule having no open slot: the
+ * refusals about the post itself carry `post`, `blocked` or `issues`.
+ */
+function isSlotRefusal(raw: unknown): boolean {
+    let data: unknown = raw;
+    if (typeof raw === 'string') {
+        try {
+            data = JSON.parse(raw);
+        } catch {
+            return true;
+        }
+    }
+    if (typeof data !== 'object' || data === null) {
+        return true;
+    }
+
+    return !('post' in data) && !('blocked' in data) && !('issues' in data);
+}
+
 type ShortcutEvent = Pick<
     KeyboardEvent,
     'altKey' | 'ctrlKey' | 'key' | 'metaKey' | 'shiftKey'
@@ -343,15 +363,14 @@ export function SubmitBar({
                         revert();
                         setNoSlot(true);
                     },
-                    // A 409 carrying blocked accounts means the post can't
-                    // publish; any other 409 = no open slot in the schedule.
+                    // A bare 409 means no open slot in the schedule. One that
+                    // carries the post, blocked accounts or readiness issues
+                    // says why the post itself was refused.
                     onHttpException: (response) => {
-                        if (parseServerBlocked(response.data).length > 0) {
-                            handleSubmitException(response, revert);
-
-                            return;
-                        }
-                        if (response.status === 409) {
+                        if (
+                            response.status === 409 &&
+                            isSlotRefusal(response.data)
+                        ) {
                             revert();
                             setNoSlot(true);
 

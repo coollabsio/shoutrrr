@@ -94,13 +94,23 @@ describe('WebhookDialog', () => {
         );
         expect(event('Post published')).toBeChecked();
         expect(event('Comment received')).toBeChecked();
-        expect(event('Comment received')).toHaveAttribute(
-            'aria-disabled',
-            'true',
-        );
         expect(event('Message received')).not.toBeChecked();
         expect(
             screen.getByRole('button', { name: 'Save changes' }),
         ).toBeEnabled();
+    });
+
+    it('lets an event that was switched off since be removed, but not added back', () => {
+        show(existing);
+
+        expect(event('Comment received')).not.toHaveAttribute('aria-disabled');
+
+        fireEvent.click(event('Comment received'));
+
+        expect(event('Comment received')).not.toBeChecked();
+        expect(event('Comment received')).toHaveAttribute(
+            'aria-disabled',
+            'true',
+        );
     });
 });

@@ -151,7 +151,13 @@ export default function WebhookDialog({
                                         onCheckedChange={(checked) =>
                                             toggleEvent(option.value, checked)
                                         }
-                                        disabled={!option.available}
+                                        // An event the server stopped sending can still be removed, but not added.
+                                        disabled={
+                                            !option.available &&
+                                            !form.data.events.includes(
+                                                option.value,
+                                            )
+                                        }
                                         aria-describedby={
                                             option.note
                                                 ? `${id}-note`

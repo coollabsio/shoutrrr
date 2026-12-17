@@ -141,6 +141,39 @@ describe('SubmitBar failures', () => {
         expect(unhandledRejection).not.toHaveBeenCalled();
     });
 
+    it('shows the server state when a queued post was already sent', async () => {
+        const serverPost = { id: 'post-1', status: 'published', targets: [] };
+        httpFailure(post, 409, {
+            message:
+                'Only drafts, scheduled and missed posts can be scheduled or queued.',
+            post: serverPost,
+        });
+
+        await submit({ mode: 'queue', pickedAt: null });
+
+        expect(onServerPost).toHaveBeenCalledWith(serverPost);
+        expect(screen.queryByText(/no open slot/i)).not.toBeInTheDocument();
+        expect(toastError).toHaveBeenCalledWith(
+            'Only drafts, scheduled and missed posts can be scheduled or queued.',
+        );
+    });
+
+    it('explains a queue refusal that is not about slots', async () => {
+        httpFailure(post, 409, {
+            message: 'Select at least one account to publish.',
+            issues: ['no_targets'],
+            blocked: [],
+        });
+
+        await submit({ mode: 'queue', pickedAt: null });
+
+        expect(revert).toHaveBeenCalled();
+        expect(screen.queryByText(/no open slot/i)).not.toBeInTheDocument();
+        expect(toastError).toHaveBeenCalledWith(
+            'Select at least one account to publish.',
+        );
+    });
+
     it('reverts and lists accounts the server blocks', async () => {
         httpFailure(post, 409, {
             message: "Some accounts can't be published yet.",
