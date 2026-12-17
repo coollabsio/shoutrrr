@@ -8,13 +8,12 @@ use App\Dto\Post\DraftData;
 use App\Enums\PostStatus;
 use App\Http\Controllers\Api\V1\Concerns\ResolvesWorkspacePost;
 use App\Http\Controllers\Controller;
-use App\Jobs\DeletePostTarget;
 use App\Mcp\Schemas\PostInputSchema;
 use App\Models\Post;
-use App\Models\PostTarget;
 use App\Models\User;
 use App\Services\Analytics\AnalyticsReport;
 use App\Services\Posts\DraftService;
+use App\Services\Posts\PostDeleter;
 use App\Services\Posts\PostNotEditableException;
 use App\Services\Posts\PostReadiness;
 use App\Services\Posts\PostStaleWriteException;
@@ -117,26 +116,14 @@ class PostsController extends Controller
         return response()->json(['post' => PostView::withReadiness($updated->fresh(['targets.account', 'media']))]);
     }
 
-    public function destroy(string $id): JsonResponse
+    public function destroy(string $id, PostDeleter $deleter): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('delete', $model);
 
-        $hadBeenPublished = in_array($model->status, [PostStatus::Published, PostStatus::Partial, PostStatus::Failed], true);
-
-        $model->loadMissing('targets');
-
-        if (! $hadBeenPublished) {
-            $model->delete();
-
+        if (! $deleter->delete($model)) {
             return response()->json(['deleted' => true, 'remote' => false]);
         }
-
-        $model->targets
-            ->filter(fn (PostTarget $t): bool => $t->remote_id !== null)
-            ->each(fn (PostTarget $t) => DeletePostTarget::dispatch($t));
-
-        $model->forceFill(['status' => PostStatus::Deleted->value, 'deleted_at' => now()])->save();
 
         return response()->json(['deleted' => true, 'remote' => true, 'message' => 'Remote deletion queued for published targets.']);
     }
