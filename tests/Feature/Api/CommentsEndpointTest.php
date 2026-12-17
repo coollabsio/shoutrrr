@@ -468,3 +468,19 @@ test('openapi documents the comment endpoints with Idempotency-Key on writes', f
     expect($replyParameters)->toContain('Idempotency-Key')
         ->and($listParameters)->not->toContain('Idempotency-Key');
 });
+
+test('a fault while replying reaches Sentry without the reply text', function (): void {
+    $events = collectSentryEvents();
+    [, $workspace, $token] = issuedKey('write');
+    $seed = commentsApiSeed($workspace);
+    // Thrown inside the call, so its trace passes through the reply, as a real fault's would.
+    commentsApiConnector()->shouldReceive('postReply')->andReturnUsing(fn () => throw new RuntimeException('The connector broke.'));
+    // Built here, so the source lines Sentry sends with the trace can't contain it.
+    $text = implode(' ', ['my', 'private', 'words']);
+
+    $this->withToken($token)->postJson("/api/v1/comments/{$seed['comment']->id}/replies", ['text' => $text])
+        ->assertServerError();
+
+    expect($events)->not->toBeEmpty()
+        ->and(implode("\n", $events->getArrayCopy()))->not->toContain($text);
+});

@@ -44,6 +44,13 @@ final class SentryScrubber
      */
     private const array OUTGOING_SECRETS = ['signature'];
 
+    /** Classes whose calls carry the text of a comment reply or direct message. */
+    private const array PRIVATE_TEXT_CLASSES = [
+        'App\\Services\\Engagement\\CommentActions',
+        'App\\Services\\Messaging\\MessageActions',
+        'App\\Jobs\\SendReply',
+    ];
+
     /**
      * Sentry's before_send hook (see config/sentry.php).
      */
@@ -59,7 +66,7 @@ final class SentryScrubber
         }
 
         $stacktraces = array_filter($stacktraces);
-        $hidesEverything = $hidesValues || Arr::some($stacktraces, self::passesThroughWebhooks(...));
+        $hidesEverything = $hidesValues || Arr::some($stacktraces, self::passesThroughHiddenValues(...));
 
         foreach ($stacktraces as $stacktrace) {
             foreach ($stacktrace->getFrames() as $frame) {
@@ -230,12 +237,18 @@ final class SentryScrubber
         return SecretRoutePaths::redact(SecretRedactor::text($url, $alsoSensitive));
     }
 
-    private static function passesThroughWebhooks(Stacktrace $stacktrace): bool
+    /**
+     * Whether the fault happened while handling webhooks, or sending a comment reply
+     * or direct message: their arguments and the request body hold signing
+     * secrets, or text people wrote in private.
+     */
+    private static function passesThroughHiddenValues(Stacktrace $stacktrace): bool
     {
         return Arr::some($stacktrace->getFrames(), static function ($frame): bool {
             $function = (string) $frame->getRawFunctionName();
 
-            return Str::startsWith($function, 'App\\') && Str::contains($function, 'Webhook');
+            return Str::startsWith($function, self::PRIVATE_TEXT_CLASSES)
+                || (Str::startsWith($function, 'App\\') && Str::contains($function, 'Webhook'));
         });
     }
 }
