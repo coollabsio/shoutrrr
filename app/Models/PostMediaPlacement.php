@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use Database\Factories\PostMediaPlacementFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -28,7 +29,7 @@ use Override;
 class PostMediaPlacement extends Model
 {
     /** @use HasFactory<PostMediaPlacementFactory> */
-    use HasFactory, HasUuids;
+    use HasFactory, HasUuids, StoresDatesInUtc;
 
     protected $table = 'post_media_placements';
 

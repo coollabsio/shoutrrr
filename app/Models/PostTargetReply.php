@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\StoresDatesInUtc;
 use App\Enums\Platform;
 use App\Enums\ReplyStatus;
 use App\Enums\SendStatus;
@@ -67,7 +68,7 @@ use Override;
 class PostTargetReply extends Model
 {
     /** @use HasFactory<PostTargetReplyFactory> */
-    use HasFactory, HasUuids;
+    use HasFactory, HasUuids, StoresDatesInUtc;
 
     use HasWorkspaceScope;
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\StoresDatesInUtc;
 use App\Enums\Platform;
 use Carbon\CarbonImmutable;
 use Database\Factories\ConversationFactory;
@@ -43,7 +44,7 @@ use Override;
 class Conversation extends Model
 {
     /** @use HasFactory<ConversationFactory> */
-    use HasFactory, HasUuids;
+    use HasFactory, HasUuids, StoresDatesInUtc;
 
     use HasWorkspaceScope;
 

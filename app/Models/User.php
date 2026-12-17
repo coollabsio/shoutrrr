@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Casts\NotificationPreferencesCast;
+use App\Concerns\StoresDatesInUtc;
 use App\Enums\InstanceRole;
 use App\Enums\SocialProvider;
 use App\Support\FileStorage;
@@ -48,7 +49,7 @@ use Override;
 class User extends Authenticatable implements MustVerifyEmail, OAuthenticatable, PasskeyUser
 {
     /** @use HasFactory<UserFactory> */
-    use HasApiTokens, HasFactory, HasUuids, Notifiable, PasskeyAuthenticatable, TwoFactorAuthenticatable;
+    use HasApiTokens, HasFactory, HasUuids, Notifiable, PasskeyAuthenticatable, StoresDatesInUtc, TwoFactorAuthenticatable;
 
     /**
      * Get the attributes that should be cast.

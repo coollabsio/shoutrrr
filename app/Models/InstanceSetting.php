@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 
@@ -12,6 +13,8 @@ use Illuminate\Database\Eloquent\Model;
 #[Fillable(['key', 'value'])]
 class InstanceSetting extends Model
 {
+    use StoresDatesInUtc;
+
     public $incrementing = false;
 
     protected $primaryKey = 'key';

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use Carbon\CarbonImmutable;
 use Database\Factories\PostShareFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -25,7 +26,7 @@ use Override;
 class PostShare extends Model
 {
     /** @use HasFactory<PostShareFactory> */
-    use HasFactory, HasUuids;
+    use HasFactory, HasUuids, StoresDatesInUtc;
 
     #[Override]
     protected function casts(): array

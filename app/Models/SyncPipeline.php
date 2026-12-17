@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\StoresDatesInUtc;
 use Database\Factories\SyncPipelineFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -24,7 +25,7 @@ use Override;
 class SyncPipeline extends Model
 {
     /** @use HasFactory<SyncPipelineFactory> */
-    use HasFactory, HasUuids, HasWorkspaceScope;
+    use HasFactory, HasUuids, HasWorkspaceScope, StoresDatesInUtc;
 
     protected $fillable = [
         'workspace_id',

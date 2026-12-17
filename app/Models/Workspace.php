@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Concerns\StoresDatesInUtc;
 use App\Exceptions\CannotDeleteInitialWorkspace;
 use App\Support\FileStorage;
 use Database\Factories\WorkspaceFactory;
@@ -32,7 +33,7 @@ use Stripe\Subscription as StripeSubscription;
 class Workspace extends Model
 {
     /** @use HasFactory<WorkspaceFactory> */
-    use Billable, HasFactory, HasUuids;
+    use Billable, HasFactory, HasUuids, StoresDatesInUtc;
 
     #[Override]
     protected static function booted(): void

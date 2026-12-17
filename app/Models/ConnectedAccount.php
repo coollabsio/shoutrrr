@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\StoresDatesInUtc;
 use App\Enums\ConnectedAccountStatus;
 use App\Enums\MetricsStatus;
 use App\Enums\Platform;
@@ -68,7 +69,7 @@ use Override;
 class ConnectedAccount extends Model
 {
     /** @use HasFactory<ConnectedAccountFactory> */
-    use HasFactory, HasUuids, HasWorkspaceScope;
+    use HasFactory, HasUuids, HasWorkspaceScope, StoresDatesInUtc;
 
     protected static function booted(): void
     {

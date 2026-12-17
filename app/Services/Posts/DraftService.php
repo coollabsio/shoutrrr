@@ -341,7 +341,7 @@ class DraftService
             $post = Post::withoutGlobalScopes()->lockForUpdate()->findOrFail($post->id);
 
             if ($data->expectedUpdatedAt !== null
-                && $post->updated_at->toIso8601String() !== Date::parse($data->expectedUpdatedAt)->toIso8601String()) {
+                && $post->updated_at->getTimestamp() !== Date::parse($data->expectedUpdatedAt)->getTimestamp()) {
                 throw new PostStaleWriteException;
             }
 
