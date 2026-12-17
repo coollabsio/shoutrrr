@@ -180,7 +180,7 @@ final readonly class CommentResponses
             return [];
         }
 
-        return PostTargetReply::query()
+        $replies = PostTargetReply::query()
             ->where('is_ours', true)
             ->where(fn ($q) => $q->whereNull('send_status')->orWhere('send_status', '!=', SendStatus::Failed->value))
             ->where(function ($query) use ($groups): void {
@@ -190,9 +190,15 @@ final readonly class CommentResponses
                         ->where('conversation_remote_id', $group['reply']->conversationRemoteIdForChild()));
                 }
             })
-            ->get(['post_target_id', 'conversation_remote_id'])
-            ->mapWithKeys(fn (PostTargetReply $reply): array => [$reply->post_target_id.':'.$reply->conversation_remote_id => true])
-            ->all();
+            ->get(['post_target_id', 'conversation_remote_id']);
+
+        $responded = [];
+
+        foreach ($replies as $reply) {
+            $responded[$reply->post_target_id.':'.$reply->conversation_remote_id] = true;
+        }
+
+        return $responded;
     }
 
     private static function groupKey(PostTargetReply $reply): string
