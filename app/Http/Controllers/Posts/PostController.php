@@ -16,6 +16,7 @@ use App\Models\Post;
 use App\Models\PostTarget;
 use App\Services\Posts\DraftService;
 use App\Services\Posts\PostDuplicator;
+use App\Services\Posts\PostNotEditableException;
 use App\Services\Posts\PostStaleWriteException;
 use App\Support\PostListItem;
 use App\Support\PostView;
@@ -126,6 +127,12 @@ class PostController extends Controller
             return response()->json([
                 'post' => PostView::make($post->fresh(['targets.account', 'targets.placements', 'media'])),
                 'message' => 'stale_write',
+            ], 409);
+        } catch (PostNotEditableException $e) {
+            // The composer shows the post as it is now, the same as for a stale write.
+            return response()->json([
+                'post' => PostView::make($post->fresh(['targets.account', 'targets.placements', 'media'])),
+                'message' => $e->getMessage(),
             ], 409);
         }
 

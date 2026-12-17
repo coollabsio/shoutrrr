@@ -15,6 +15,7 @@ use App\Models\PostTarget;
 use App\Models\User;
 use App\Services\Analytics\AnalyticsReport;
 use App\Services\Posts\DraftService;
+use App\Services\Posts\PostNotEditableException;
 use App\Services\Posts\PostReadiness;
 use App\Services\Posts\PostStaleWriteException;
 use App\Support\ApiCursor;
@@ -109,7 +110,7 @@ class PostsController extends Controller
 
         try {
             $updated = $drafts->updateDraft($model, DraftData::fromArray($validated));
-        } catch (PostStaleWriteException $e) {
+        } catch (PostNotEditableException|PostStaleWriteException $e) {
             abort(409, $e->getMessage());
         }
 

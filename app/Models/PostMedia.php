@@ -6,6 +6,7 @@ namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
 use App\Services\Media\DerivedMedia;
+use App\Services\Posts\PostNotEditableException;
 use App\Support\FileStorage;
 use Database\Factories\PostMediaFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -111,6 +112,21 @@ class PostMedia extends Model
     public function reply(): BelongsTo
     {
         return $this->belongsTo(PostTargetReply::class, 'post_target_reply_id');
+    }
+
+    /**
+     * Why this media can't be removed, or null when it can: it went out with a
+     * reply or message, or belongs to a post that is publishing or was sent.
+     */
+    public function removalRefusal(): ?string
+    {
+        if ($this->post_target_reply_id !== null || $this->direct_message_id !== null) {
+            return 'This media was sent with a reply or message and can no longer be removed.';
+        }
+
+        $post = $this->post_id === null ? null : Post::withoutGlobalScopes()->find($this->post_id);
+
+        return $post !== null && ! $post->status->isEditable() ? PostNotEditableException::MESSAGE : null;
     }
 
     /**

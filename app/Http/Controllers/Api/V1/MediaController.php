@@ -112,12 +112,26 @@ class MediaController extends Controller
         return $this->createdMedia($stored);
     }
 
+    /**
+     * Remove an upload or a draft's media. Returns 409 when the media belongs to a
+     * post that is publishing or was sent, or went out with a reply or message.
+     */
     public function destroy(string $mediaId): JsonResponse
     {
         $this->authorize('create', Post::class);
 
         $model = UuidKey::find(PostMedia::query(), $mediaId)
             ?? abort(404, 'No media with that id exists in this workspace.');
+
+        // Attached media is part of its post, so it takes the same right as editing the post.
+        $post = $model->post_id === null ? null : Post::query()->whereKey($model->post_id)->first();
+        if ($post !== null) {
+            $this->authorize('update', $post);
+        }
+
+        if (($refusal = $model->removalRefusal()) !== null) {
+            abort(409, $refusal);
+        }
 
         $model->delete();
 

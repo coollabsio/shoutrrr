@@ -11,6 +11,7 @@ use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Services\Posts\DraftService;
+use App\Services\Posts\PostNotEditableException;
 use App\Services\Posts\PostStaleWriteException;
 use App\Support\PostFormatGuard;
 use App\Support\UuidKey;
@@ -23,7 +24,7 @@ use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
-#[Description('Update a draft post: text, destination, per-account overrides, and attached media. Pass expected_updated_at (from get_post) for optimistic concurrency; a mismatch returns a stale-write error.')]
+#[Description('Update a draft or scheduled post (posts that are publishing or were sent cannot be edited): text, destination, per-account overrides, and attached media. Pass expected_updated_at (from get_post) for optimistic concurrency; a mismatch returns a stale-write error.')]
 #[IsIdempotent]
 #[IsDestructive(false)]
 class UpdatePostTool extends WorkspaceTool
@@ -60,6 +61,8 @@ class UpdatePostTool extends WorkspaceTool
 
             try {
                 $updated = $drafts->updateDraft($post, DraftData::fromArray($validated));
+            } catch (PostNotEditableException $e) {
+                return Response::error($e->getMessage().' Use create_post to start a new draft instead.');
             } catch (PostStaleWriteException $e) {
                 return Response::error($e->getMessage().' Re-fetch the post with get_post for the current expected_updated_at, then retry.');
             }

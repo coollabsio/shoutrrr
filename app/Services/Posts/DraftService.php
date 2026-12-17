@@ -360,12 +360,17 @@ class DraftService
      * Update a draft: optimistic-concurrency check, destination smart-merge,
      * re-split all targets, attach + order media.
      *
+     * @throws PostNotEditableException when the post is publishing or was sent
      * @throws PostStaleWriteException
      */
     public function updateDraft(Post $post, DraftData $data): Post
     {
         return DB::transaction(function () use ($post, $data): Post {
             $post = Post::withoutGlobalScopes()->lockForUpdate()->findOrFail($post->id);
+
+            if (! $post->status->isEditable()) {
+                throw new PostNotEditableException;
+            }
 
             if ($data->expectedUpdatedAt !== null
                 && $post->updated_at->toIso8601String() !== Date::parse($data->expectedUpdatedAt)->toIso8601String()) {
