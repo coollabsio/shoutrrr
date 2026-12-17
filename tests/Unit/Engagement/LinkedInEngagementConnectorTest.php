@@ -189,6 +189,38 @@ test('postReply uses the org actor for a page account', function () {
     Http::assertSent(fn ($req) => str_contains($req->url(), '/comments') && $req['actor'] === 'urn:li:organization:2414183');
 });
 
+test('postReply falls back to the v2 API when the versioned one refuses', function () {
+    Http::fake([
+        'api.linkedin.com/rest/socialActions/*' => Http::response(['message' => 'Not enough permissions'], 403),
+        'api.linkedin.com/v2/socialActions/*' => Http::response(['$URN' => 'urn:li:comment:(urn:li:share:123,903)'], 201),
+    ]);
+
+    $parent = PostTargetReply::factory()->create([
+        'remote_reply_id' => 'urn:li:share:123',
+        'parent_remote_id' => 'urn:li:share:123',
+    ]);
+
+    $result = linkedinConnector()->postReply(linkedinAccount(), $parent, 'thanks', ['access_token' => 't']);
+
+    expect($result->isOk())->toBeTrue()
+        ->and($result->remoteReplyId)->toBe('urn:li:comment:(urn:li:share:123,903)');
+});
+
+test('deleteReply falls back to the v2 API when the versioned one refuses', function () {
+    Http::fake([
+        'api.linkedin.com/rest/socialActions/*' => Http::response([], 403),
+        'api.linkedin.com/v2/socialActions/*' => Http::response([], 204),
+    ]);
+
+    $reply = PostTargetReply::factory()->create([
+        'remote_reply_id' => 'urn:li:comment:(urn:li:share:123,900)',
+        'parent_remote_id' => 'urn:li:share:123',
+    ]);
+
+    expect(linkedinConnector()->deleteReply(linkedinAccount(), $reply, ['access_token' => 't'])->isOk())->toBeTrue();
+    Http::assertSent(fn ($req) => str_contains($req->url(), '/v2/socialActions/') && str_contains($req->url(), '?actor='));
+});
+
 test('likeReply uses the org actor for a page account', function () {
     Http::fake(['api.linkedin.com/rest/socialActions/*' => Http::response([], 201)]);
 
@@ -222,4 +254,17 @@ test('deleteReply uses the org actor for a page account', function () {
     linkedinConnector()->deleteReply(linkedinPageAccount(), $reply, ['access_token' => 't']);
 
     Http::assertSent(fn ($req) => str_contains($req->url(), '/comments/') && $req['actor'] === 'urn:li:organization:2414183');
+});
+
+test('postReply comments directly on a post without a parentComment', function () {
+    Http::fake(['api.linkedin.com/rest/socialActions/*' => Http::response(['commentUrn' => 'urn:li:comment:(urn:li:share:123,999)'], 201)]);
+
+    $parent = (new PostTargetReply)->forceFill([
+        'remote_reply_id' => 'urn:li:share:123',
+        'parent_remote_id' => 'urn:li:share:123',
+    ]);
+
+    expect(linkedinConnector()->postReply(linkedinAccount(), $parent, 'link', ['access_token' => 't'])->isOk())->toBeTrue();
+
+    Http::assertSent(fn ($req) => $req['object'] === 'urn:li:share:123' && ! isset($req['parentComment']));
 });

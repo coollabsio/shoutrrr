@@ -5,10 +5,17 @@ declare(strict_types=1);
 namespace App\Mcp\Tools\Concerns;
 
 use App\Models\McpGrantWorkspace;
+use App\Models\Post;
+use App\Models\PostTarget;
 use App\Models\User;
+use App\Services\Billing\WorkspaceSubscriptionGate;
+use App\Support\Links;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Validator;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
@@ -98,5 +105,53 @@ abstract class WorkspaceTool extends Tool
         return Response::error(
             $consequence.' This action cannot be undone. Confirm with the human, then call again with confirm set to true.'
         );
+    }
+
+    protected function json(mixed $data): Response
+    {
+        return Response::text(json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @param  array<string, mixed>  $rules
+     */
+    protected function validateMessage(Request $request, array $rules): void
+    {
+        Validator::make(
+            array_filter(['text' => $request->get('text'), 'media' => $request->get('media_ids')], fn (mixed $v): bool => $v !== null),
+            $rules,
+        )->validate();
+    }
+
+    protected function mentionsSchema(JsonSchema $schema): Type
+    {
+        return $schema->array()->items($schema->object([
+            'id' => $schema->string()->required(),
+            'label' => $schema->string()->required(),
+            'handles' => $schema->object([
+                'x' => $schema->string()->nullable(),
+                'bluesky' => $schema->string()->nullable(),
+                'linkedin' => $schema->string()->nullable(),
+                'linkedin_urn' => $schema->string()->nullable(),
+            ]),
+        ]))->description('Mention placeholders with per-platform handles.');
+    }
+
+    protected function refuseUnsubscribed(Post $post): ?Response
+    {
+        return app(WorkspaceSubscriptionGate::class)->canPublish($post->workspace()->firstOrFail())
+            ? null
+            : Response::error('This workspace requires an active subscription before publishing.');
+    }
+
+    protected function refuseBlockedLinks(Post $post): ?Response
+    {
+        $handles = $post->loadMissing('targets.account')->targets
+            ->filter(fn (PostTarget $target): bool => $target->hasBlockedLink())
+            ->map(fn (PostTarget $target): string => (string) $target->account?->handle);
+
+        return $handles->isEmpty()
+            ? null
+            : Response::error($handles->implode(', ').': '.Links::BLOCKED_MESSAGE);
     }
 }

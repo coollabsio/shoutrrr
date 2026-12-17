@@ -18,6 +18,7 @@ use App\Services\Engagement\Contracts\BatchEngagementConnector;
 use App\Services\Engagement\Contracts\EngagementConnector;
 use App\Services\Usage\Concerns\TracksUsage;
 use App\Support\ConnectionFailure;
+use App\Support\Links;
 use App\Support\RetryAfter;
 use App\Support\UsageOperation;
 use Carbon\CarbonImmutable;
@@ -348,6 +349,10 @@ class XEngagementConnector implements BatchEngagementConnector, EngagementConnec
 
     public function postReply(ConnectedAccount $account, PostTargetReply $parent, string $text, array $credentials, array $media = []): ReplyPostResult
     {
+        if ($account->block_links && Links::containsAny([$text])) {
+            return ReplyPostResult::failed(Links::BLOCKED_MESSAGE);
+        }
+
         try {
             $token = (string) ($credentials['access_token'] ?? '');
 

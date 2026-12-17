@@ -273,3 +273,14 @@ test('DELETE /posts/{post} removes the draft and its targets', function () {
 
     expect(Post::withoutGlobalScopes()->whereKey($created['id'])->exists())->toBeFalse();
 });
+
+test('first_comment is saved on create, kept when omitted and cleared when emptied', function () {
+    actingMember(1);
+    $body = ['base_text' => 'hi', 'segments' => ['hi'], 'destination' => ['kind' => 'all']];
+
+    $id = test()->postJson('/posts', [...$body, 'first_comment' => 'see example.com'])
+        ->assertCreated()->assertJsonPath('post.first_comment', 'see example.com')->json('post.id');
+
+    test()->putJson("/posts/{$id}", $body)->assertOk()->assertJsonPath('post.first_comment', 'see example.com');
+    test()->putJson("/posts/{$id}", [...$body, 'first_comment' => ''])->assertOk()->assertJsonPath('post.first_comment', null);
+});
