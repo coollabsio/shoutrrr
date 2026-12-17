@@ -121,9 +121,14 @@ export default function ConnectedAccounts({
         );
     };
 
-    const setAutoRepost = (account: Account, enabled: boolean) => {
+    const setSwitch = (
+        account: Account,
+        url: string,
+        field: 'auto_repost_enabled' | 'block_links',
+        enabled: boolean,
+    ) => {
         router.patch(
-            ConnectedAccountController.autoRepost.url(account.id),
+            url,
             { enabled },
             {
                 preserveScroll: true,
@@ -131,7 +136,7 @@ export default function ConnectedAccounts({
                     accounts: (props as { accounts?: Account[] }).accounts?.map(
                         (a) =>
                             a.id === account.id
-                                ? { ...a, auto_repost_enabled: enabled }
+                                ? { ...a, [field]: enabled }
                                 : a,
                     ),
                 }),
@@ -278,7 +283,26 @@ export default function ConnectedAccounts({
                                 onReconnectOAuth={reconnectOAuth}
                                 onDisconnect={disconnect}
                                 onToggle={toggleEnabled}
-                                onAutoRepost={setAutoRepost}
+                                onAutoRepost={(account, enabled) =>
+                                    setSwitch(
+                                        account,
+                                        ConnectedAccountController.autoRepost.url(
+                                            account.id,
+                                        ),
+                                        'auto_repost_enabled',
+                                        enabled,
+                                    )
+                                }
+                                onBlockLinks={(account, enabled) =>
+                                    setSwitch(
+                                        account,
+                                        ConnectedAccountController.blockLinks.url(
+                                            account.id,
+                                        ),
+                                        'block_links',
+                                        enabled,
+                                    )
+                                }
                                 onRefreshXAccountTier={refreshXAccountTier}
                                 refreshingXAccountTier={
                                     refreshingAccountId === account.id

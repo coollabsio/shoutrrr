@@ -21,6 +21,7 @@ use App\Services\Repost\Contracts\RepostConnector;
 use App\Services\Usage\Concerns\TracksUsage;
 use App\Support\ConnectionFailure;
 use App\Support\InstanceSettings;
+use App\Support\Links;
 use App\Support\UsageOperation;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
@@ -54,6 +55,11 @@ class XConnector implements PublishConnector, RepostConnector
     {
         $token = (string) ($context->credentials['access_token'] ?? '');
         $remoteIds = $context->target->remote_ids ?? [];
+
+        // Retries skip the precheck, and a thread must not stop half-way.
+        if ($context->account->block_links && Links::containsAny(array_diff_key($context->segments, $remoteIds))) {
+            return PublishResult::failure(ErrorKind::Validation, Links::BLOCKED_MESSAGE);
+        }
 
         try {
             foreach ($context->segments as $index => $text) {

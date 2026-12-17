@@ -1,5 +1,6 @@
 import { replaceMentionTokens } from '@/lib/compose/mentions';
 import { measure } from '@/lib/compose/section-split';
+import { hasLink } from '@/lib/linked-text';
 import { platformLabel } from '@/lib/platforms';
 import type {
     Account,
@@ -13,6 +14,7 @@ import type {
 export type BlockReason =
     | 'empty'
     | 'media_required'
+    | 'link_blocked'
     | 'section_too_long'
     | 'too_many_sections'
     | 'too_many_media'
@@ -98,6 +100,10 @@ export function precheckAccount({
     });
     if (overLength) {
         reasons.push('section_too_long');
+    }
+
+    if (account.block_links && clean.some(hasLink)) {
+        reasons.push('link_blocked');
     }
 
     if (limits.threadMax !== null && sections.length > limits.threadMax) {
@@ -198,6 +204,8 @@ export function describeReason(
     switch (reason) {
         case 'empty':
             return 'add some text or media before publishing';
+        case 'link_blocked':
+            return 'links are blocked for this account — remove the link';
         case 'media_required':
             return `${label} needs at least one image or video`;
         case 'section_too_long': {

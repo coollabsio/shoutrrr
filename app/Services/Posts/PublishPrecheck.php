@@ -10,6 +10,7 @@ use App\Models\PostMedia;
 use App\Models\PostMediaPlacement;
 use App\Models\PostTarget;
 use App\Services\Publishing\SegmentMediaResolver;
+use App\Support\Links;
 use Illuminate\Support\Collection;
 
 class PublishPrecheck
@@ -76,6 +77,7 @@ class PublishPrecheck
 
         $messages = array_map(static fn (string $issue): string => match ($issue) {
             'empty' => 'Add text or media before publishing.',
+            'link_blocked' => Links::BLOCKED_MESSAGE,
             'media_required' => "{$label} needs at least one image or video.",
             'section_too_long' => "A section is over {$label}'s length limit.",
             'too_many_sections' => "Too many thread sections for {$label}.",
@@ -118,6 +120,10 @@ class PublishPrecheck
             0,
             $target->account?->maxTextLength(),
         );
+
+        if ($target->hasBlockedLink()) {
+            $issues[] = 'link_blocked';
+        }
 
         if ($media->count() === 0 && $platform->requiresMedia()) {
             $issues[] = 'media_required';

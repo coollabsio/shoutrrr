@@ -26,6 +26,7 @@ use App\Services\Publishing\Contracts\PublishConnector;
 use App\Services\Repost\Contracts\RepostConnector;
 use App\Services\Usage\Concerns\TracksUsage;
 use App\Support\ConnectionFailure;
+use App\Support\Links;
 use App\Support\UsageOperation;
 use Closure;
 use GuzzleHttp\Psr7\Utils;
@@ -687,7 +688,7 @@ class BlueskyPublishConnector implements PublishConnector, RepostConnector
     {
         $facets = [];
 
-        if (preg_match_all('#(?<![@A-Za-z0-9._-])((?:https?://)?(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}(?:/[^\s<]*)?)(?![A-Za-z0-9_-])#i', $text, $matches, PREG_OFFSET_CAPTURE) === false) {
+        if (preg_match_all(Links::PATTERN, $text, $matches, PREG_OFFSET_CAPTURE) === false) {
             return $facets;
         }
 

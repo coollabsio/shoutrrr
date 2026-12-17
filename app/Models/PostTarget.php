@@ -9,6 +9,7 @@ use App\Enums\MetricsStatus;
 use App\Enums\Platform;
 use App\Enums\PostFormat;
 use App\Enums\PostTargetStatus;
+use App\Support\Links;
 use Carbon\CarbonImmutable;
 use Database\Factories\PostTargetFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -163,5 +164,12 @@ class PostTarget extends Model
     public function placements(): HasMany
     {
         return $this->hasMany(PostMediaPlacement::class, 'post_target_id')->orderBy('position');
+    }
+
+    public function hasBlockedLink(): bool
+    {
+        return $this->status !== PostTargetStatus::Published
+            && $this->account?->block_links
+            && Links::containsAny($this->sections);
     }
 }

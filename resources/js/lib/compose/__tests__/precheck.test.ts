@@ -438,3 +438,30 @@ describe('describeReason', () => {
         expect(text).toContain('4 media');
     });
 });
+
+describe('block links', () => {
+    it('blocks a link only for an account with the switch on', () => {
+        const input = {
+            segments: ['read example.com.au'],
+            autoSplit: true,
+            mentions: [],
+            mediaCount: 0,
+            hasVideo: false,
+            format: 'feed' as const,
+            limits: limitsFor({ platform: 'x' }),
+        };
+
+        expect(
+            precheckAccount({
+                ...input,
+                account: accountFor({ platform: 'x', block_links: true }),
+            }),
+        ).toEqual(['link_blocked']);
+        expect(
+            precheckAccount({
+                ...input,
+                account: accountFor({ platform: 'x' }),
+            }),
+        ).toEqual([]);
+    });
+});

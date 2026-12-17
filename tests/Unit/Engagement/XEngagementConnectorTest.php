@@ -68,3 +68,13 @@ test('postReply posts an in_reply_to tweet', function () {
     Http::assertSent(fn ($req) => str_contains($req->url(), '/2/tweets')
         && $req['reply']['in_reply_to_tweet_id'] === '900');
 });
+
+test('postReply refuses a link when links are blocked', function () {
+    Http::fake();
+    $account = xAccount();
+    $account->forceFill(['block_links' => true]);
+
+    xConnector()->postReply($account, PostTargetReply::factory()->create(), 'see example.com', ['access_token' => 't']);
+
+    Http::assertNothingSent();
+});
