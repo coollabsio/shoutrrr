@@ -70,15 +70,15 @@ test('losing the race inside a transaction leaves the transaction usable', funct
 });
 
 test('on MySQL the index comes with the oldest of several initial workspaces kept initial', function (): void {
-    $migration = include database_path('migrations/2026_12_16_082443_add_single_initial_workspace_index_on_mysql.php');
-    restoreSchemaAfterTest(fn () => $migration->up());
+    $migration = include database_path('migrations/2026_12_17_142828_add_agent_api_and_webhooks.php');
+    restoreSchemaAfterTest(fn () => $migration->addSingleInitialWorkspaceIndex());
     Log::spy();
-    $migration->down();
+    $migration->dropSingleInitialWorkspaceIndex();
     resumeTestTransactionAfterSchemaChange();
     $oldest = Workspace::factory()->create(['created_at' => now()->subDay()]);
     $newer = Workspace::factory()->create(['is_initial' => true]);
 
-    $migration->up();
+    $migration->addSingleInitialWorkspaceIndex();
     resumeTestTransactionAfterSchemaChange();
 
     expect($oldest->refresh()->is_initial)->toBeTrue()
@@ -89,7 +89,7 @@ test('on MySQL the index comes with the oldest of several initial workspaces kep
 })->skip(fn (): bool => DB::getDriverName() !== 'mysql', 'SQLite and Postgres have the partial index from the start.');
 
 test('the index is left out where MySQL cannot index an expression, and the app keeps the rule', function (string $driver, bool $maria, string $version, bool $indexed): void {
-    $migration = include database_path('migrations/2026_12_16_082443_add_single_initial_workspace_index_on_mysql.php');
+    $migration = include database_path('migrations/2026_12_17_142828_add_agent_api_and_webhooks.php');
     $connection = Mockery::mock(MySqlConnection::class);
     $connection->allows(['getDriverName' => $driver, 'isMaria' => $maria, 'getServerVersion' => $version]);
 
@@ -110,7 +110,7 @@ test('the index migration changes nothing on a database it does not index', func
         $changes++;
     });
 
-    (include database_path('migrations/2026_12_16_082443_add_single_initial_workspace_index_on_mysql.php'))->up();
+    (include database_path('migrations/2026_12_17_142828_add_agent_api_and_webhooks.php'))->addSingleInitialWorkspaceIndex();
 
     expect($changes)->toBe(0)->and($before->refresh()->is_initial)->toBeTrue();
 })->skip(fn (): bool => DB::getDriverName() === 'mysql', 'MySQL 8 takes the index.');

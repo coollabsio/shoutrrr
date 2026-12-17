@@ -38,8 +38,8 @@ test('MySQL user columns become UUIDs and rows naming nobody are dropped', funct
     $user = User::factory()->create();
     $workspace = Workspace::factory()->create();
     $clientId = (string) Str::uuid();
-    $migration = include database_path('migrations/2026_12_16_081410_fix_mysql_oauth_user_columns.php');
-    restoreSchemaAfterTest(fn () => $migration->up());
+    $migration = include database_path('migrations/2026_12_17_142828_add_agent_api_and_webhooks.php');
+    restoreSchemaAfterTest(fn () => $migration->fixMysqlOauthUserColumns());
 
     foreach (['oauth_access_tokens' => 'null', 'oauth_auth_codes' => 'not null', 'oauth_device_codes' => 'null', 'oauth_clients' => 'null'] as $table => $null) {
         $column = $table === 'oauth_clients' ? 'owner_id' : 'user_id';
@@ -56,7 +56,7 @@ test('MySQL user columns become UUIDs and rows naming nobody are dropped', funct
     DB::table('oauth_device_codes')->insert(['id' => 'pending', 'user_id' => null, 'client_id' => $clientId, 'user_code' => 'EFGH5678', 'scopes' => '[]', 'revoked' => false]);
     $key = ApiKey::factory()->create(['workspace_id' => $workspace->id, 'user_id' => $user->id, 'access_token_id' => 'cut-short']);
 
-    $migration->up();
+    $migration->fixMysqlOauthUserColumns();
     resumeTestTransactionAfterSchemaChange();
 
     expect(oauthUserColumnTypes())->each->toBe('char(36)')
@@ -75,7 +75,7 @@ test('MySQL user columns become UUIDs and rows naming nobody are dropped', funct
     DB::listen(function (QueryExecuted $query) use (&$changes): void {
         $changes += (int) ! str_starts_with(strtolower($query->sql), 'select');
     });
-    $migration->up();
+    $migration->fixMysqlOauthUserColumns();
 
     expect($changes)->toBe(0);
 
@@ -90,7 +90,7 @@ test('the fix leaves the user columns alone where they already take a UUID', fun
         $changes += (int) ! str_starts_with(strtolower($query->sql), 'select');
     });
 
-    (include database_path('migrations/2026_12_16_081410_fix_mysql_oauth_user_columns.php'))->up();
+    (include database_path('migrations/2026_12_17_142828_add_agent_api_and_webhooks.php'))->fixMysqlOauthUserColumns();
 
     expect($changes)->toBe(0)
         ->and(oauthUserColumnTypes())->toBe($before);
