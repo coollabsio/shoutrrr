@@ -9,10 +9,13 @@ import {
 } from '@/types/compose';
 
 import {
+    buildCreateTargets,
     buildPutBody,
+    contentMatchesServer,
     type ComposerState,
     composerHasContent,
     composerReducer,
+    hasEditsSince,
     firstLineTitle,
     hasMultipleThreads,
     initialComposerState,
@@ -129,6 +132,21 @@ function hydrated(): ReturnType<typeof composerReducer> {
 
     return composerReducer(initialComposerState(), { type: 'hydrate', post });
 }
+
+/** The server's answer to a successful autosave of the hydrated post. */
+const savedView: PostView = {
+    id: 'post-1',
+    base_text: 'hello',
+    segments: ['hello'],
+    status: 'draft',
+    published_at: null,
+    updated_at: '2026-06-12T11:00:00+00:00',
+    scheduled_at: null,
+    auto_repost: null,
+    destination: { kind: 'all', id: null },
+    targets: [],
+    media: [],
+};
 
 describe('pickActiveAccount', () => {
     it('returns the account matching the active tab', () => {
@@ -275,6 +293,7 @@ describe('composerReducer', () => {
             type: 'updateSegments',
             segments: ['new'],
         });
+        const sent = state;
         state = composerReducer(state, { type: 'saveStarted' });
         expect(state.saveState).toBe('saving');
 
@@ -291,13 +310,33 @@ describe('composerReducer', () => {
             targets: [],
             media: [],
         };
-        state = composerReducer(state, { type: 'saveSucceeded', post: view });
+        state = composerReducer(state, {
+            type: 'saveSucceeded',
+            post: view,
+            sent,
+        });
         expect(state.saveState).toBe('saved');
         expect(state.baselineUpdatedAt).toBe('2026-06-12T11:00:00+00:00');
     });
 
+    it('counts a first comment edit made after the snapshot as unsaved', () => {
+        const sent = hydrated();
+        const state = composerReducer(sent, {
+            type: 'setFirstComment',
+            value: 'see the site',
+        });
+        expect(hasEditsSince(state, sent)).toBe(true);
+    });
+
+    it('counts a tag edit made after the snapshot as unsaved', () => {
+        const sent = hydrated();
+        const state = { ...sent, taggedByAccount: { acc: ['@someone'] } };
+        expect(hasEditsSince(state, sent)).toBe(true);
+    });
+
     it('keeps dirty on save success when edits arrived mid-flight', () => {
-        let state = composerReducer(hydrated(), { type: 'saveStarted' });
+        const sent = hydrated();
+        let state = composerReducer(sent, { type: 'saveStarted' });
         // user types while the save is in flight
         state = composerReducer(state, {
             type: 'updateSegments',
@@ -318,11 +357,60 @@ describe('composerReducer', () => {
             targets: [],
             media: [],
         };
-        state = composerReducer(state, { type: 'saveSucceeded', post: view });
+        state = composerReducer(state, {
+            type: 'saveSucceeded',
+            post: view,
+            sent,
+        });
         // stays dirty so the debounce reschedules and the edit is not lost
         expect(state.saveState).toBe('dirty');
         expect(state.baselineUpdatedAt).toBe('2026-06-12T11:30:00+00:00');
         expect(state.conflict).toBeNull();
+    });
+
+    it('keeps dirty when an edit landed before the save started but after its snapshot', () => {
+        // A forced flush takes its snapshot, then a Reels click lands before
+        // the request starts: 'saveStarted' overwrites the click's 'dirty', so
+        // only the snapshot shows the format was not sent.
+        const sent = composerReducer(hydrated(), {
+            type: 'updateSegments',
+            segments: ['caption'],
+        });
+        let state = composerReducer(sent, {
+            type: 'setFormat',
+            accountId: 'instagram-1',
+            format: 'reels',
+        });
+        state = composerReducer(state, { type: 'saveStarted' });
+        expect(state.saveState).toBe('saving');
+
+        state = composerReducer(state, {
+            type: 'saveSucceeded',
+            post: { ...savedView, segments: ['caption'] },
+            sent,
+        });
+
+        expect(state.saveState).toBe('dirty');
+        expect(state.formatByAccount['instagram-1']).toBe('reels');
+    });
+
+    it('marks saved when nothing changed after the snapshot the save sent', () => {
+        const sent = composerReducer(hydrated(), {
+            type: 'setFormat',
+            accountId: 'instagram-1',
+            format: 'reels',
+        });
+        let state = composerReducer(sent, { type: 'saveStarted' });
+        // Switching tabs is not persisted, so it is not an unsaved edit.
+        state = composerReducer(state, { type: 'setActiveTab', tab: 'x-1' });
+
+        state = composerReducer(state, {
+            type: 'saveSucceeded',
+            post: savedView,
+            sent,
+        });
+
+        expect(state.saveState).toBe('saved');
     });
 
     it('tracks media via addMedia and removeMedia and marks dirty', () => {
@@ -730,6 +818,21 @@ describe('composerReducer', () => {
     });
 });
 
+describe('buildCreateTargets', () => {
+    it('carries a format picked before the first save into the create', () => {
+        const state = composerReducer(initialComposerState(), {
+            type: 'setFormat',
+            accountId: 'ig1',
+            format: 'reels',
+        });
+
+        expect(buildCreateTargets(state, ['ig1', 'x1'])).toEqual([
+            { connected_account_id: 'ig1', format: 'reels' },
+            { connected_account_id: 'x1', format: 'feed' },
+        ]);
+    });
+});
+
 describe('buildPutBody', () => {
     it('sends content_override: null for accounts without an override', () => {
         const state = hydrated();
@@ -763,6 +866,24 @@ describe('buildPutBody', () => {
         expect(body.segments).toEqual(['hello']);
         expect(body.destination).toEqual({ kind: 'all' });
         expect(body.expected_updated_at).toBe('2026-06-12T10:00:00+00:00');
+    });
+
+    it('carries the first comment and marks the draft dirty', () => {
+        const state = composerReducer(hydrated(), {
+            type: 'setFirstComment',
+            value: 'see example.com',
+        });
+
+        expect(state.saveState).toBe('dirty');
+        expect(buildPutBody(state, ['a1']).first_comment).toBe(
+            'see example.com',
+        );
+        expect(
+            contentMatchesServer(state, {
+                segments: state.segments,
+                first_comment: null,
+            } as PostView),
+        ).toBe(false);
     });
 
     it('carries a custom multi-account destination', () => {
@@ -813,6 +934,26 @@ describe('buildPutBody', () => {
         });
         const body = buildPutBody(state, ['a1', 'a2']);
         expect(body.media_ids).toEqual(['m1', 'm2']);
+    });
+
+    it('sends tagged handles only while a photo is attached, and keeps them in state', () => {
+        let state = composerReducer(hydrated(), {
+            type: 'setTaggedHandles',
+            accountId: 'a1',
+            handles: ['ada'],
+        });
+        expect(buildPutBody(state, ['a1', 'a2']).targets).toMatchObject([
+            { tagged_handles: [] },
+            {},
+        ]);
+        expect(buildPutBody(state, ['a2']).targets[0]).not.toHaveProperty(
+            'tagged_handles',
+        );
+
+        state = { ...state, media: [mediaFixture('p1')] };
+        expect(buildPutBody(state, ['a1']).targets[0].tagged_handles).toEqual([
+            'ada',
+        ]);
     });
 });
 

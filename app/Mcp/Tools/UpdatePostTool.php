@@ -10,6 +10,7 @@ use App\Models\Post;
 use App\Services\Posts\DraftService;
 use App\Services\Posts\PostStaleWriteException;
 use App\Support\PostView;
+use App\Support\XTaggedUsers;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Validation\Rule;
@@ -45,6 +46,7 @@ class UpdatePostTool extends WorkspaceTool
             'targets' => ['array'],
             'targets.*.connected_account_id' => ['required', 'string'],
             'targets.*.auto_split' => ['boolean'],
+            ...XTaggedUsers::rules(),
             'targets.*.content_override' => ['nullable', 'array'],
             'targets.*.content_override.text' => ['nullable', 'string'],
             'targets.*.content_override.media_ids' => ['array'],
@@ -52,6 +54,7 @@ class UpdatePostTool extends WorkspaceTool
             'media_ids' => ['array'],
             'media_ids.*' => ['string'],
             'auto_repost' => ['sometimes', 'nullable', 'boolean'],
+            'first_comment' => ['sometimes', 'nullable', 'string', 'max:1250'],
             'expected_updated_at' => ['nullable', 'string'],
         ]);
 
@@ -84,6 +87,7 @@ class UpdatePostTool extends WorkspaceTool
             ])->description('Where to post.')->required(),
             'media_ids' => $schema->array()->description('Ordered media ids to attach (from add_post_media).'),
             'auto_repost' => $schema->boolean()->description('Per-post auto-boost override: true always reshares, false never does, omit to leave the current setting unchanged (null = each account\'s automatic performance gate).'),
+            'first_comment' => $schema->string()->description('Comment posted under the post once published (LinkedIn, Facebook and Instagram only; links are not clickable on Instagram). Omit to leave unchanged, send null to remove.'),
             'expected_updated_at' => $schema->string()->description('The post updated_at you last saw, for conflict detection.'),
         ];
     }

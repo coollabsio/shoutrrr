@@ -520,7 +520,9 @@ function PublishedBody({
     const publishedTargets = post.targets.filter(
         (t) => t.status === 'published',
     );
-    const otherTargets = post.targets.filter((t) => t.status !== 'published');
+    const otherTargets = post.targets.filter(
+        (t) => t.status !== 'published' || t.error_message,
+    );
 
     const [selectedId, setSelectedId] = useState(publishedTargets[0]?.id ?? '');
     const stats = rawStats ?? null;
@@ -587,7 +589,9 @@ function PublishedBody({
             {otherTargets.length > 0 && (
                 <div className="rounded-2xl border border-border bg-card p-4 shadow-sm ring-1 ring-foreground/5">
                     <p className="mb-2.5 text-[12px] font-medium text-muted-foreground">
-                        Didn’t publish everywhere
+                        {otherTargets.every((t) => t.status === 'published')
+                            ? 'Published with warnings'
+                            : 'Didn’t publish everywhere'}
                     </p>
                     <TargetStatusChips targets={otherTargets} />
                 </div>

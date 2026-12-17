@@ -61,8 +61,10 @@ export function TargetStatusChips({ targets, onRetry, retryingIds }: Props) {
                 const isSkipped = target.status === 'skipped';
                 const isRetrying = retryingIds?.has(target.id) ?? false;
                 const attempts = target.attempts ?? 0;
+                const isPublished = target.status === 'published';
+                const showError = isFailed || isSkipped || isPublished;
                 const errorMessage = target.error_message
-                    ? attempts > 0
+                    ? attempts > 0 && !isPublished
                         ? `Attempt ${attempts}: ${target.error_message}`
                         : target.error_message
                     : null;
@@ -109,7 +111,7 @@ export function TargetStatusChips({ targets, onRetry, retryingIds }: Props) {
                             ) : null}
                             <span>{meta.label}</span>
                         </span>
-                        {(isFailed || isSkipped) && errorMessage && (
+                        {showError && errorMessage && (
                             <span
                                 className={cn(
                                     'min-w-0 flex-1 truncate',
@@ -139,7 +141,7 @@ export function TargetStatusChips({ targets, onRetry, retryingIds }: Props) {
                                         align="start"
                                         className="block max-w-80 border border-border text-left leading-relaxed whitespace-normal text-popover-foreground shadow-lg [--tooltip-bg:var(--popover)]"
                                     >
-                                        {attempts > 0 && (
+                                        {attempts > 0 && !isPublished && (
                                             <span className="font-medium whitespace-nowrap">
                                                 Attempt {attempts}:{' '}
                                             </span>

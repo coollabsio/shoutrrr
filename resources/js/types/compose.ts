@@ -152,6 +152,7 @@ export type TargetView = {
     content_override: { segments?: string[]; media_ids?: string[] } | null;
     auto_split: boolean;
     format: PostFormat;
+    tagged_handles?: string[];
     issues: string[];
     status: TargetStatus;
     error_kind: string | null;
@@ -173,6 +174,7 @@ export type PostView = {
     scheduled_at: string | null;
     auto_repost: boolean | null;
     skip_sync?: boolean;
+    first_comment?: string | null;
     destination: { kind: string; id: string | null; ids?: string[] };
     targets: TargetView[];
     media: MediaView[];

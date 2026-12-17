@@ -1,3 +1,4 @@
+import { hasTaggablePhotos } from '@/lib/compose/tagged-people';
 import { segmentRefs } from '@/lib/compose/tiptap-doc';
 import {
     type Account,
@@ -48,6 +49,8 @@ export type ComposerState = {
     destination: Destination;
     autoSplitByAccount: Record<string, boolean>;
     formatByAccount: Record<string, PostFormat>;
+    /** X handles to tag in the photos; an account is absent until it has had tags. */
+    taggedByAccount: Record<string, string[]>;
     overrideByAccount: Record<string, string[] | undefined>;
     media: MediaView[];
     /** Ordered ids of tiptap segment breaks; segment refs are derived from these. */
@@ -60,6 +63,7 @@ export type ComposerState = {
     conflict: PostView | null;
     autoRepost: boolean | null;
     skipSync: boolean;
+    firstComment: string;
 };
 
 export type ComposerAction =
@@ -71,9 +75,11 @@ export type ComposerAction =
     | { type: 'setActiveTab'; tab: string }
     | { type: 'setDestination'; destination: Destination }
     | { type: 'setAutoRepost'; value: boolean | null }
+    | { type: 'setFirstComment'; value: string }
     | { type: 'setSkipSync'; value: boolean }
     | { type: 'toggleAutoSplit'; accountId: string }
     | { type: 'setFormat'; accountId: string; format: PostFormat }
+    | { type: 'setTaggedHandles'; accountId: string; handles: string[] }
     | { type: 'disableAutoSplit'; accountIds: string[] }
     | { type: 'setOverrideSegments'; accountId: string; segments: string[] }
     | { type: 'discardOverride'; accountId: string }
@@ -98,7 +104,12 @@ export type ComposerAction =
     | { type: 'setScheduleTray'; tray: ScheduleTray }
     | { type: 'saveStarted' }
     | { type: 'saveSkippedEmpty' }
-    | { type: 'saveSucceeded'; post: PostView }
+    | {
+          type: 'saveSucceeded';
+          post: PostView;
+          /** The composer snapshot whose content the save sent. */
+          sent: ComposerState;
+      }
     | { type: 'saveFailedOffline' }
     | { type: 'saveFailedStale'; post: PostView }
     | { type: 'resolveConflictUseServer' }
@@ -151,6 +162,7 @@ export function initialComposerState(
         destination: initialDestination ?? { kind: 'all' },
         autoSplitByAccount: {},
         formatByAccount: {},
+        taggedByAccount: {},
         overrideByAccount: {},
         media: [],
         segmentBreaks: [],
@@ -162,6 +174,7 @@ export function initialComposerState(
         conflict: null,
         autoRepost: null,
         skipSync: false,
+        firstComment: '',
     };
 }
 
@@ -347,6 +360,7 @@ function withOrphanMediaOnHead(
 function hydrate(post: PostView): ComposerState {
     const autoSplitByAccount: Record<string, boolean> = {};
     const formatByAccount: Record<string, PostFormat> = {};
+    const taggedByAccount: Record<string, string[]> = {};
     const overrideByAccount: Record<string, string[] | undefined> = {};
     const placementsByAccount: Record<string, Record<string, string[]>> = {};
     // Raw canonical grouping drives the per-account divergence check below;
@@ -360,6 +374,10 @@ function hydrate(post: PostView): ComposerState {
     for (const target of post.targets) {
         autoSplitByAccount[target.connected_account_id] = target.auto_split;
         formatByAccount[target.connected_account_id] = target.format;
+        if (target.tagged_handles && target.tagged_handles.length > 0) {
+            taggedByAccount[target.connected_account_id] =
+                target.tagged_handles;
+        }
         const overrideSegments = target.content_override?.segments;
         if (overrideSegments !== undefined && overrideSegments !== null) {
             overrideByAccount[target.connected_account_id] = overrideSegments;
@@ -399,6 +417,7 @@ function hydrate(post: PostView): ComposerState {
                       : { kind: 'all' },
         autoSplitByAccount,
         formatByAccount,
+        taggedByAccount,
         overrideByAccount,
         media: post.media,
         segmentBreaks: post.segment_breaks ?? [],
@@ -411,6 +430,7 @@ function hydrate(post: PostView): ComposerState {
         conflict: null,
         autoRepost: post.auto_repost ?? null,
         skipSync: post.skip_sync ?? false,
+        firstComment: post.first_comment ?? '',
     };
 }
 
@@ -499,6 +519,13 @@ export function composerReducer(
                 saveState: 'dirty',
             };
 
+        case 'setFirstComment':
+            return {
+                ...state,
+                firstComment: action.value,
+                saveState: 'dirty',
+            };
+
         case 'setSkipSync':
             return {
                 ...state,
@@ -524,6 +551,16 @@ export function composerReducer(
                 formatByAccount: {
                     ...state.formatByAccount,
                     [action.accountId]: action.format,
+                },
+                saveState: 'dirty',
+            };
+
+        case 'setTaggedHandles':
+            return {
+                ...state,
+                taggedByAccount: {
+                    ...state.taggedByAccount,
+                    [action.accountId]: action.handles,
                 },
                 saveState: 'dirty',
             };
@@ -799,12 +836,19 @@ export function composerReducer(
                 : state;
 
         case 'saveSucceeded':
-            // Preserve 'dirty' if the user typed during the in-flight save so the
-            // debounce reschedules; otherwise mark 'saved'. Always advance the
-            // baseline and clear any conflict.
+            // Stay 'dirty' when the composer changed after the snapshot this
+            // save sent, so the debounce saves that change too; otherwise mark
+            // 'saved'. A flag alone can miss it: an edit that lands between a
+            // forced flush and its request (e.g. picking Reels right after
+            // typing a caption) is overwritten by 'saveStarted'. Always
+            // advance the baseline and clear any conflict.
             return {
                 ...state,
-                saveState: state.saveState === 'dirty' ? 'dirty' : 'saved',
+                saveState:
+                    state.saveState === 'dirty' ||
+                    hasEditsSince(state, action.sent)
+                        ? 'dirty'
+                        : 'saved',
                 baselineUpdatedAt: action.post.updated_at,
                 conflict: null,
             };
@@ -853,6 +897,7 @@ export type PutTarget = {
     connected_account_id: string;
     auto_split: boolean;
     format: PostFormat;
+    tagged_handles?: string[];
     content_override: { segments: string[]; media_ids: string[] } | null;
     segment_breaks?: string[];
     placements?: Placement[];
@@ -867,6 +912,7 @@ export type PutBody = {
     expected_updated_at: string | null;
     auto_repost: boolean | null;
     skip_sync: boolean;
+    first_comment: string;
     segment_breaks: string[];
     placements: Placement[];
 };
@@ -916,11 +962,21 @@ export function buildPutBody(
                 : null;
 
         const divergedPlacements = state.placementsByAccount[accountId];
+        const tagged = state.taggedByAccount[accountId];
 
         return {
             connected_account_id: accountId,
             auto_split: state.autoSplitByAccount[accountId] ?? true,
             format: state.formatByAccount[accountId] ?? 'feed',
+            // Tags can't exist without a photo, so they're dropped while none is
+            // attached; the list stays in state and returns with the next photo.
+            ...(tagged !== undefined
+                ? {
+                      tagged_handles: hasTaggablePhotos(state.media)
+                          ? tagged
+                          : [],
+                  }
+                : {}),
             content_override,
             ...(divergedPlacements !== undefined
                 ? {
@@ -940,9 +996,30 @@ export function buildPutBody(
         expected_updated_at: state.baselineUpdatedAt,
         auto_repost: state.autoRepost,
         skip_sync: state.skipSync,
+        first_comment: state.firstComment,
         segment_breaks: state.segmentBreaks,
         placements: flattenPlacements(state.placements),
     };
+}
+
+/** The per-account choices the draft-creating POST accepts. */
+export type CreateTarget = Pick<PutTarget, 'connected_account_id' | 'format'>;
+
+/**
+ * Per-account choices for the first save. Without them a format picked before
+ * the draft exists would be dropped, because the create marks the composer
+ * saved and no PUT follows.
+ */
+export function buildCreateTargets(
+    state: ComposerState,
+    accountIds: string[],
+): CreateTarget[] {
+    return buildPutBody(state, accountIds).targets.map(
+        ({ connected_account_id, format }) => ({
+            connected_account_id,
+            format,
+        }),
+    );
 }
 
 /**
@@ -956,6 +1033,10 @@ export function contentMatchesServer(
     post: PostView,
 ): boolean {
     if (JSON.stringify(state.segments) !== JSON.stringify(post.segments)) {
+        return false;
+    }
+
+    if (state.firstComment.trim() !== (post.first_comment ?? '')) {
         return false;
     }
 
@@ -1001,6 +1082,20 @@ export function contentMatchesServer(
             ),
         )
     ) {
+        return false;
+    }
+
+    const taggable = hasTaggablePhotos(state.media);
+    const tagsDiffer = post.targets.some((target) => {
+        const tagged = state.taggedByAccount[target.connected_account_id];
+
+        return (
+            tagged !== undefined &&
+            JSON.stringify(taggable ? tagged : []) !==
+                JSON.stringify(target.tagged_handles ?? [])
+        );
+    });
+    if (tagsDiffer) {
         return false;
     }
 
@@ -1101,4 +1196,34 @@ export function firstLineTitle(segments: string[]): string {
     ).trim();
 
     return trimmed.length > 80 ? `${trimmed.slice(0, 80)}…` : trimmed;
+}
+
+/** The composer fields an autosave persists (see `buildPutBody`). */
+export const PERSISTED_FIELDS = [
+    'segments',
+    'mentions',
+    'destination',
+    'autoSplitByAccount',
+    'formatByAccount',
+    'overrideByAccount',
+    'media',
+    'segmentBreaks',
+    'placements',
+    'placementsByAccount',
+    'autoRepost',
+    'firstComment',
+    'skipSync',
+    'taggedByAccount',
+] as const satisfies readonly (keyof ComposerState)[];
+
+/**
+ * Whether the composer changed after `sent`, the snapshot a save sent. The
+ * reducer replaces a field only when it changes, so a persisted field that is
+ * no longer the same value as in the snapshot was edited after it was taken.
+ */
+export function hasEditsSince(
+    state: ComposerState,
+    sent: ComposerState,
+): boolean {
+    return PERSISTED_FIELDS.some((field) => state[field] !== sent[field]);
 }
