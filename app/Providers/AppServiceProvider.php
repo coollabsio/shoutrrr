@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Enums\Platform;
+use App\Http\Controllers\Mcp\AuthorizationController as McpAuthorizationController;
 use App\Models\PostMedia;
 use App\Models\User;
 use App\Models\Workspace;
@@ -27,6 +28,7 @@ use Illuminate\Validation\Rules\Password;
 use Inertia\ExceptionResponse;
 use Inertia\Inertia;
 use Laravel\Cashier\Cashier;
+use Laravel\Passport\Http\Controllers\AuthorizationController as PassportAuthorizationController;
 use Laravel\Passport\Passport;
 use Laravel\Socialite\Facades\Socialite;
 use Override;
@@ -49,6 +51,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->when([ImageCompressor::class, ImageToJpegConverter::class])
             ->needs('$maxPixels')
             ->give(fn (): int => (int) config('media.max_image_pixels', ImageCompressor::DEFAULT_MAX_PIXELS));
+
+        $this->app->bind(PassportAuthorizationController::class, McpAuthorizationController::class);
     }
 
     /**
