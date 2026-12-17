@@ -17,6 +17,7 @@ use App\Models\PostTargetReply;
 use App\Services\Publishing\TokenManager;
 use App\Support\ReplyMediaRules;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -105,14 +106,42 @@ final readonly class CommentActions
             return CommentActionResult::ok($ourRow);
         }
 
-        // Background path: create the outgoing row in a sending state, then dispatch.
-        $ourRow = PostTargetReply::withoutGlobalScopes()->create([
-            ...$this->ourRowAttributes($reply, $account, $text),
-            'remote_reply_id' => 'pending:'.Str::uuid(),
-            'send_status' => SendStatus::Sending->value,
-        ]);
+        // Background path: create the outgoing row in a sending state, holding its
+        // media from the start so no other send or delete can take it, then dispatch.
+        $ourRow = DB::transaction(function () use ($reply, $account, $text, $mediaIds): PostTargetReply {
+            $ourRow = PostTargetReply::withoutGlobalScopes()->create([
+                ...$this->ourRowAttributes($reply, $account, $text),
+                'remote_reply_id' => 'pending:'.Str::uuid(),
+                'send_status' => SendStatus::Sending->value,
+            ]);
 
-        SendReply::dispatch($ourRow->id, $reply->id, $mediaIds, $text, $reply->platform);
+            $claimed = PostMedia::withoutGlobalScopes()
+                ->where('workspace_id', $reply->workspace_id)
+                ->whereKey($mediaIds)
+                ->whereNull('post_id')
+                ->whereNull('direct_message_id')
+                ->whereNull('post_target_reply_id')
+                ->update(['post_target_reply_id' => $ourRow->id]);
+
+            if ($claimed !== count($mediaIds)) {
+                // Another send took some of it since it was checked.
+                throw ValidationException::withMessages(['media' => 'This media is already attached to a post, reply or message. Upload it again.']);
+            }
+
+            return $ourRow;
+        });
+
+        try {
+            SendReply::dispatch($ourRow->id, $reply->id, $mediaIds, $text, $reply->platform);
+        } catch (Throwable $e) {
+            // No job will ever settle the row, so settle it here and free the media.
+            rescue(fn () => DB::transaction(function () use ($ourRow): void {
+                $ourRow->forceFill(['send_status' => SendStatus::Failed->value, 'send_error' => 'The reply could not be queued. Try again.'])->save();
+                PostMedia::withoutGlobalScopes()->where('post_target_reply_id', $ourRow->id)->update(['post_target_reply_id' => null]);
+            }));
+
+            throw $e;
+        }
 
         return CommentActionResult::ok($ourRow, background: true);
     }

@@ -202,6 +202,11 @@ class SendReply implements ShouldQueue
     {
         $ourRow->forceFill(['send_status' => SendStatus::Failed->value, 'send_error' => $reason])->save();
 
+        // Free the media for the next attempt, unless the platform may already show it.
+        if ($reason !== ReplyMayHavePosted::USER_MESSAGE) {
+            PostMedia::withoutGlobalScopes()->where('post_target_reply_id', $ourRow->id)->update(['post_target_reply_id' => null]);
+        }
+
         $author = $ourRow->target?->post()->withoutGlobalScopes()->first()?->author()->first();
         $parent = PostTargetReply::withoutGlobalScopes()->find($this->parentReplyId);
 
