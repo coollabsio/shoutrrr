@@ -348,7 +348,7 @@ class EngagementController extends Controller
         }
 
         try {
-            $credentials = $this->credentialsFor($account, $tokens);
+            $credentials = $tokens->fresh($account);
         } catch (TokenRefreshException) {
             $this->logActionFailure('respond', $reply, EngagementStatus::AuthExpired, 'Token refresh failed.');
 
@@ -457,7 +457,7 @@ class EngagementController extends Controller
         }
 
         try {
-            $credentials = $this->credentialsFor($account, $tokens);
+            $credentials = $tokens->fresh($account);
         } catch (TokenRefreshException) {
             $this->logActionFailure('like', $reply, EngagementStatus::AuthExpired, 'Token refresh failed.');
 
@@ -495,7 +495,7 @@ class EngagementController extends Controller
         }
 
         try {
-            $credentials = $this->credentialsFor($account, $tokens);
+            $credentials = $tokens->fresh($account);
         } catch (TokenRefreshException) {
             $this->logActionFailure('unlike', $reply, EngagementStatus::AuthExpired, 'Token refresh failed.');
 
@@ -531,7 +531,7 @@ class EngagementController extends Controller
         }
 
         try {
-            $credentials = $this->credentialsFor($account, $tokens);
+            $credentials = $tokens->fresh($account);
         } catch (TokenRefreshException) {
             $this->logActionFailure('delete', $reply, EngagementStatus::AuthExpired, 'Token refresh failed.');
 
@@ -549,16 +549,6 @@ class EngagementController extends Controller
         $reply->delete();
 
         return response()->noContent();
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function credentialsFor(ConnectedAccount $account, TokenManager $tokens): array
-    {
-        return in_array($account->platform, [Platform::X, Platform::Bluesky, Platform::LinkedIn, Platform::Facebook, Platform::Instagram, Platform::Threads], true)
-            ? $tokens->fresh($account)
-            : [];
     }
 
     /**
