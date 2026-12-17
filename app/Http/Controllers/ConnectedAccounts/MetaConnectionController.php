@@ -256,7 +256,7 @@ class MetaConnectionController extends Controller
             remoteAccountId: $stashedAsset['pageId'],
             handle: $stashedAsset['pageName'],
             displayName: $stashedAsset['pageName'],
-            avatarUrl: null,
+            avatarUrl: sprintf('https://graph.facebook.com/%s/picture?type=large', $stashedAsset['pageId']),
             authMethod: 'oauth',
             accessToken: $stashedAsset['pageAccessToken'],
             // Page tokens minted from a long-lived user token don't expire.
