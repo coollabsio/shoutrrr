@@ -23,6 +23,7 @@ function limits(
             maxMediaBytes: 5_242_880,
             allowedMime: ['image/jpeg'],
             threadMax: null,
+            supportsFirstComment: false,
             maxImageDimensions: { width: 4096, height: 4096 },
             allowedVideoMime: ['video/mp4'],
             maxVideoBytes: 536_870_912,

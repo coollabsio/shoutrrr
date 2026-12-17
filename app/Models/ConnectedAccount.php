@@ -37,6 +37,7 @@ use Override;
  * @property array<string, mixed>|null $capabilities
  * @property CarbonImmutable|null $token_expires_at
  * @property CarbonImmutable|null $last_refreshed_at
+ * @property bool $block_links
  * @property CarbonImmutable|null $refresh_failed_at
  * @property string|null $refresh_failure_reason
  * @property CarbonImmutable|null $metrics_captured_at
@@ -109,6 +110,7 @@ class ConnectedAccount extends Model
             'status' => ConnectedAccountStatus::class,
             'disabled_at' => 'immutable_datetime',
             'capabilities' => 'array',
+            'block_links' => 'boolean',
             'token_expires_at' => 'immutable_datetime',
             'last_refreshed_at' => 'immutable_datetime',
             'refresh_failed_at' => 'immutable_datetime',

@@ -21,6 +21,12 @@ class RespondToMessageRequest extends FormRequest
         /** @var Conversation $conversation */
         $conversation = $this->route('conversation');
 
+        return self::rulesFor($conversation);
+    }
+
+    /** @return array<string, mixed> */
+    public static function rulesFor(Conversation $conversation): array
+    {
         // Zero on Bluesky, so `max:0` is what rejects an attachment there.
         $maxMedia = $conversation->platform->maxDirectMessageMedia();
 

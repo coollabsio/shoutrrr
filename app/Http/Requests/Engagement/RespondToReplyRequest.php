@@ -22,6 +22,15 @@ class RespondToReplyRequest extends FormRequest
     {
         /** @var PostTargetReply $reply */
         $reply = $this->route('reply');
+
+        return self::rulesFor($reply);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function rulesFor(PostTargetReply $reply): array
+    {
         $max = $reply->target?->account?->maxTextLength() ?? $reply->platform->maxLength();
 
         // maxMedia() is the composer's per-post limit and says nothing about
@@ -33,7 +42,10 @@ class RespondToReplyRequest extends FormRequest
         return [
             'text' => ['required_without:media', 'nullable', 'string', 'max:'.$max],
             'media' => ['sometimes', 'array', 'max:'.$maxMedia],
-            'media.*' => ['string', Rule::exists('post_media', 'id')->where('workspace_id', $reply->workspace_id)],
+            'media.*' => ['string', Rule::exists('post_media', 'id')
+                ->where('workspace_id', $reply->workspace_id)
+                ->whereNull('post_id')
+                ->whereNull('direct_message_id')],
         ];
     }
 }

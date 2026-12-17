@@ -18,6 +18,7 @@ function limitsFor(
         maxMediaBytes: 1_000_000,
         allowedMime: [],
         threadMax: null,
+        supportsFirstComment: false,
         maxImageDimensions: { width: 1, height: 1 },
         allowedVideoMime: [],
         maxVideoBytes: 1,
@@ -436,5 +437,52 @@ describe('describeReason', () => {
             limitsFor({ platform: 'x', maxMedia: 4 }),
         );
         expect(text).toContain('4 media');
+    });
+});
+
+describe('block links', () => {
+    it('blocks a link only for an account with the switch on', () => {
+        const input = {
+            segments: ['read example.com.au'],
+            autoSplit: true,
+            mentions: [],
+            mediaCount: 0,
+            hasVideo: false,
+            format: 'feed' as const,
+            limits: limitsFor({ platform: 'x' }),
+        };
+
+        expect(
+            precheckAccount({
+                ...input,
+                account: accountFor({ platform: 'x', block_links: true }),
+            }),
+        ).toEqual(['link_blocked']);
+        expect(
+            precheckAccount({
+                ...input,
+                account: accountFor({ platform: 'x' }),
+            }),
+        ).toEqual([]);
+    });
+});
+
+describe('first comment length', () => {
+    const check = (supportsFirstComment: boolean) =>
+        precheckAccount({
+            account: accountFor({ platform: 'bluesky' }),
+            segments: ['hello'],
+            autoSplit: true,
+            mentions: [],
+            mediaCount: 0,
+            hasVideo: false,
+            format: 'feed',
+            limits: limitsFor({ platform: 'bluesky', supportsFirstComment }),
+            firstComment: 'a'.repeat(301),
+        });
+
+    it('blocks only where a first comment is posted', () => {
+        expect(check(true)).toEqual(['first_comment_too_long']);
+        expect(check(false)).toEqual([]);
     });
 });

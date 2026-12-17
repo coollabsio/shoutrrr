@@ -35,6 +35,7 @@ test('fetchReplies maps comments to FetchedReply', function () {
                     'created_time' => '2026-07-01T12:00:00+0000',
                     'like_count' => 2,
                 ],
+                ['id' => 'C2', 'message' => 'our first comment', 'from' => ['id' => 'PAGE1', 'name' => 'Us']],
             ],
         ]),
     ]);

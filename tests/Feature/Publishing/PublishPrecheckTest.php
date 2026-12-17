@@ -522,3 +522,51 @@ test('blockingTargets allows a GIF mixed with an image on LinkedIn', function ()
 
     expect($blocked)->toBe([]);
 });
+
+test('blockingTargets flags a link only when the account blocks links', function (bool $blocks) {
+    $post = Post::factory()->create();
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::X]);
+    $account->forceFill(['block_links' => $blocks])->save();
+    PostTarget::factory()->for($post)->create([
+        'connected_account_id' => $account->id,
+        'platform' => Platform::X->value,
+        'sections' => ['read example.com'],
+    ]);
+
+    $blocked = app(PublishPrecheck::class)->blockingTargets($post->fresh(['targets.account', 'media']));
+
+    expect($blocked[0]['issues'] ?? [])->toBe($blocks ? ['link_blocked'] : []);
+})->with([true, false]);
+
+test('blockingTargets flags tagged people on an X target without a photo', function () {
+    $post = Post::factory()->create();
+    PostTarget::factory()->for($post)->create([
+        'platform' => Platform::X->value,
+        'tagged_users' => [['handle' => 'ada', 'id' => null]],
+    ]);
+
+    $blocked = app(PublishPrecheck::class)->blockingTargets($post->fresh(['targets.account', 'media']));
+
+    expect($blocked[0]['issues'])->toBe(['tags_need_photos']);
+
+    PostMedia::factory()->for($post)->create(['mime' => 'image/jpeg']);
+
+    expect(app(PublishPrecheck::class)->blockingTargets($post->fresh(['targets.account', 'media'])))->toBe([]);
+});
+
+test('blockingTargets flags a first comment over the network limit', function (Platform $platform, array $expected) {
+    $post = Post::factory()->create(['first_comment' => str_repeat('a', 301)]);
+    PostTarget::factory()->for($post)->create([
+        'connected_account_id' => ConnectedAccount::factory()->create(['platform' => $platform])->id,
+        'platform' => $platform->value,
+        'sections' => ['hello'],
+    ]);
+
+    $blocked = app(PublishPrecheck::class)->blockingTargets($post->fresh(['targets.account', 'media']));
+
+    expect($blocked[0]['issues'] ?? [])->toBe($expected);
+})->with([
+    'over Bluesky 300' => [Platform::Bluesky, ['first_comment_too_long']],
+    'under Threads 500' => [Platform::Threads, []],
+    'X takes no first comment' => [Platform::X, []],
+]);

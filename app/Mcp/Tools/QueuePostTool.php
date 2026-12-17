@@ -33,11 +33,15 @@ class QueuePostTool extends WorkspaceTool
             return Response::error('No post with that id exists in this workspace.');
         }
 
+        if ($blocked = $this->refuseUnsubscribed($post) ?? $this->refuseBlockedLinks($post)) {
+            return $blocked;
+        }
+
         $workspace = Workspace::query()->whereKey($workspaceId)->firstOrFail();
         $slot = $resolver->resolve($workspace);
 
         if ($slot === null) {
-            return Response::error('No open posting slot available. Add posting-schedule slots first (see get_posting_schedule).');
+            return Response::error('No open posting slot available. Add posting-schedule slots first (see update-posting-schedule-tool).');
         }
 
         $post->scheduled_at = $slot;
