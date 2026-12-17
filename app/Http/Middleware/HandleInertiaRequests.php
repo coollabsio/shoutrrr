@@ -79,11 +79,14 @@ class HandleInertiaRequests extends Middleware
             'socialite' => [
                 'providers' => SocialProvider::enabledProviders(),
             ],
-            'flash' => [
+            // Always, because the next request uses the flash up, and that can be
+            // a background refresh that doesn't ask for it.
+            'flash' => Inertia::always(fn (): array => [
                 'success' => $request->hasSession() ? $request->session()->get('success') : null,
                 'error' => $request->hasSession() ? $request->session()->get('error') : null,
                 'plainTextApiKey' => $request->hasSession() ? $request->session()->get('flash.plainTextApiKey') : null,
-            ],
+                'webhookSecret' => $request->hasSession() ? $request->session()->get('flash.webhookSecret') : null,
+            ]),
             'notifications' => fn (): array => $this->notificationsData($request->user()),
             'features' => [
                 'analytics' => app(InstanceSettings::class)->metricsEnabled(),

@@ -16,6 +16,15 @@ use Illuminate\Support\Facades\Log;
 trait ReportsReplyFetch
 {
     /**
+     * How far before the last sync point an X poll asks again. Recent search ends
+     * 30 seconds before the request and indexes some posts late, and our clock and
+     * X's differ, so the newest stored item or the last fetch is not yet a point
+     * everything before has arrived by. Items fetched twice match by remote id and
+     * raise no event or notification again.
+     */
+    protected const int SINCE_OVERLAP_SECONDS = 120;
+
+    /**
      * Record how long the platform wants us to wait, so the dispatcher stops
      * queueing this account until then. Returns the delay (seconds) to release by.
      */

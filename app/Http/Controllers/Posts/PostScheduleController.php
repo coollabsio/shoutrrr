@@ -9,14 +9,20 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Post\SchedulePostRequest;
 use App\Models\Post;
 use App\Services\Billing\WorkspaceSubscriptionGate;
+use App\Services\Posts\PostNotPublishableException;
+use App\Services\Posts\PostReadiness;
 use App\Support\PostView;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 
 class PostScheduleController extends Controller
 {
-    public function update(SchedulePostRequest $request, Post $post, WorkspaceSubscriptionGate $subscriptions): JsonResponse|RedirectResponse
+    public function update(SchedulePostRequest $request, Post $post, WorkspaceSubscriptionGate $subscriptions, PostReadiness $readiness): JsonResponse|RedirectResponse
     {
+        if (! $post->status->canBeScheduled()) {
+            return $this->refuseUnschedulable($post);
+        }
+
         $workspace = $post->workspace()->firstOrFail();
 
         if ($request->validated('scheduled_at') !== null && ! $subscriptions->canPublish($workspace)) {
@@ -30,22 +36,34 @@ class PostScheduleController extends Controller
             ], 402);
         }
 
-        $scheduledAt = $request->validated('scheduled_at');
-
-        if ($scheduledAt !== null) {
-            $post->scheduled_at = $scheduledAt;
-            $post->status = PostStatus::Scheduled;
-        } else {
-            $post->scheduled_at = null;
-            $post->status = PostStatus::Draft;
+        if ($request->validated('scheduled_at') !== null) {
+            try {
+                $readiness->ensurePublishable($post);
+            } catch (PostNotPublishableException $e) {
+                // 409, not 422: useHttp resolves undefined on a 422 and skips onHttpException.
+                return response()->json($e->body(), 409);
+            }
         }
 
-        $post->save();
+        if (! $post->schedule($request->validated('scheduled_at'))) {
+            return $this->refuseUnschedulable($post);
+        }
 
         if ($request->headers->has('X-Inertia')) {
             return back();
         }
 
         return response()->json(['post' => PostView::make($post->fresh(['targets.account', 'media']))]);
+    }
+
+    /**
+     * 409, not 422: useHttp resolves undefined on a 422 and skips onHttpException.
+     */
+    private function refuseUnschedulable(Post $post): JsonResponse
+    {
+        return response()->json([
+            'message' => PostStatus::SCHEDULE_REFUSAL,
+            'post' => PostView::make($post->fresh(['targets.account', 'media']) ?? $post),
+        ], 409);
     }
 }

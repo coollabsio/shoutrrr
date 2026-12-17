@@ -11,6 +11,7 @@ use App\Models\ConnectedAccount;
 use App\Models\PostTarget;
 use App\Services\Metrics\Contracts\MetricsConnector;
 use App\Services\Usage\Concerns\TracksUsage;
+use App\Support\SecretRedactor;
 use App\Support\UsageOperation;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
@@ -48,7 +49,7 @@ class DiscordMetricsConnector implements MetricsConnector
                     ->acceptJson()
                     ->get($webhookUrl.'/messages/'.$id);
             } catch (ConnectionException $e) {
-                return PostMetricsResult::failed($e->getMessage());
+                return PostMetricsResult::failed(SecretRedactor::text($e->getMessage()));
             }
 
             $this->meter(UsageCategory::ExternalApi, UsageOperation::METRICS_FETCH_POST, $account, $response);

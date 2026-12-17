@@ -63,6 +63,7 @@ function target(id: string, status: TargetStatus): TargetView {
         error_message: null,
         attempts: 0,
         remote_id: null,
+        url: null,
     };
 }
 

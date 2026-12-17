@@ -1,6 +1,7 @@
 import { Head, Link } from '@inertiajs/react';
 import { lazy, Suspense } from 'react';
 
+import { BestTimesCard } from '@/components/analytics/best-times-card';
 import { StatTile } from '@/components/analytics/stat-tile';
 import { PlatformGlyph } from '@/components/common/platform-glyph';
 import { Card, CardDescription, CardTitle } from '@/components/ui/card';
@@ -42,6 +43,7 @@ const RANGE_RELOAD_PROPS = [
     'posts',
     'summary',
     'comparison',
+    'bestTimes',
     'rangeDays',
 ];
 
@@ -200,6 +202,7 @@ export default function AnalyticsIndex({
     posts,
     summary,
     comparison,
+    bestTimes,
     polling,
     rangeDays,
 }: AnalyticsPageProps) {
@@ -391,6 +394,8 @@ export default function AnalyticsIndex({
                         )}
                     </>
                 )}
+
+                {!metricsDisabled && <BestTimesCard bestTimes={bestTimes} />}
 
                 {/* Post comparison */}
                 {!metricsDisabled &&

@@ -9,6 +9,7 @@ import { SidebarFooterCard } from '@/components/layout/sidebar-footer-card';
 import type { IconComponent } from '@/components/ui/icons';
 import {
     Blocks,
+    Bot,
     CalendarDays,
     ChartColumn,
     CreditCard,
@@ -23,6 +24,7 @@ import {
     Share2,
     Shield,
     Users,
+    Webhook,
     Wrench,
 } from '@/components/ui/icons';
 import { Kbd } from '@/components/ui/kbd';
@@ -79,7 +81,9 @@ export const instanceSettingsLabel = 'Instance settings';
 const workspaceSettingsIcons: Record<WorkspaceSettingsNavKey, IconComponent> = {
     overview: Settings,
     members: Users,
+    agents: Bot,
     apiKeys: KeyRound,
+    webhooks: Webhook,
     subscription: CreditCard,
 };
 

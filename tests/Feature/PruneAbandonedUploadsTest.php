@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Models\PostMedia;
+use App\Models\PostTargetReply;
+use App\Models\Workspace;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
@@ -64,4 +67,21 @@ test('does not delete a file whose mtime cannot be read', function (): void {
     $this->artisan('media:prune-uploads')
         ->expectsOutput('Pruned 0 abandoned upload file(s).')
         ->assertExitCode(0);
+});
+
+test('prune keeps media linked to a sent reply', function (): void {
+    Storage::fake('public');
+    $workspace = Workspace::factory()->create();
+    $reply = PostTargetReply::factory()->create(['workspace_id' => $workspace->id, 'is_ours' => true]);
+    $linked = PostMedia::factory()->create([
+        'workspace_id' => $workspace->id,
+        'post_target_reply_id' => $reply->id,
+        'created_at' => Carbon::now()->subHours(12),
+    ]);
+    $orphan = PostMedia::factory()->create(['created_at' => Carbon::now()->subHours(12)]);
+
+    $this->artisan('media:prune-uploads')->assertExitCode(0);
+
+    expect(PostMedia::withoutGlobalScopes()->find($linked->id))->not->toBeNull()
+        ->and(PostMedia::withoutGlobalScopes()->find($orphan->id))->toBeNull();
 });

@@ -49,7 +49,7 @@ class PublishPostTarget implements ShouldQueue
     /**
      * Each publish is its own retry loop (self-dispatched delayed jobs), so the queue
      * worker must not also retry — `tries=1` keeps a transient throw from amplifying
-     * into duplicate posts. Combined with the terminal-status guard in handle().
+     * into duplicate posts. Combined with the target-status guard in handle().
      */
     public int $tries = 1;
 
@@ -60,11 +60,15 @@ class PublishPostTarget implements ShouldQueue
      */
     public int $timeout = 900;
 
-    private const array TERMINAL = [
-        PostTargetStatus::Published,
-        PostTargetStatus::Skipped,
-        PostTargetStatus::Deleting,
-        PostTargetStatus::Deleted,
+    /**
+     * The states a legitimately queued job finds its target in: `pending` when the
+     * dispatcher or a retry pushed it, `publishing` when the job queued itself again.
+     * Any other state was settled since: published, skipped, deleted, or failed (as
+     * when a push was reported failed although the broker took the job).
+     */
+    private const array RUNNABLE = [
+        PostTargetStatus::Pending,
+        PostTargetStatus::Publishing,
     ];
 
     public function __construct(public PostTarget $target) {}
@@ -82,9 +86,9 @@ class PublishPostTarget implements ShouldQueue
         $target = $this->target->fresh() ?? $this->target;
         $this->target = $target;
 
-        // Guard against a stale delayed retry or a double dispatch firing after the
-        // target already reached a terminal state: doing nothing keeps it a no-op.
-        if (in_array($target->status, self::TERMINAL, true)) {
+        // Guard against a stale delayed retry, a double dispatch or a job whose push
+        // was reported failed, firing after the target was settled: do nothing.
+        if (! in_array($target->status, self::RUNNABLE, true)) {
             return;
         }
 
@@ -119,7 +123,7 @@ class PublishPostTarget implements ShouldQueue
                 'status' => PostTargetStatus::Publishing->value,
                 'attempts' => $target->attempts + 1,
                 // Real duplicate-prevention relies on incremental remote_ids resume (spec §4.3)
-                // plus the terminal-status guard above; idempotency_key is reserved for providers
+                // plus the target-status guard above; idempotency_key is reserved for providers
                 // that support an idempotency header (X/Bluesky/LinkedIn do not uniformly today).
                 'idempotency_key' => $target->idempotency_key ?? (string) Str::uuid(),
             ])->save();
@@ -202,7 +206,7 @@ class PublishPostTarget implements ShouldQueue
      * insidiously, an orphaned queue reservation: a worker that died mid-run
      * (deploy/OOM/crash) leaves its reserved message behind, the database queue
      * re-delivers it after `retry_after`, and because `tries=1` the redelivery is
-     * rejected as "attempted too many times" BEFORE handle() (and its terminal-status
+     * rejected as "attempted too many times" BEFORE handle() (and its target-status
      * guard) can run. Rather than blindly bury the target as Failed, reconcile against
      * the segment ids already persisted mid-run (BlueskyPublishConnector saves each
      * uri before sending the next), so a post that actually went out — or partly did —
@@ -212,15 +216,16 @@ class PublishPostTarget implements ShouldQueue
      *   - nothing posted       → mark terminally Failed.
      *
      * A redelivery can land up to `retry_after` after the orphan was created, so the
-     * target may already be terminal (a parallel retry finished it, the user deleted the
-     * post, or the platform was frozen). Mirror handle()'s terminal guard first so we
-     * never resurrect a Deleted post, re-notify a Published one, or clobber a Skipped one.
+     * target may already be settled (a parallel retry finished it, the user deleted the
+     * post, the platform was frozen, or it was failed). Mirror handle()'s guard first so
+     * we never resurrect a Deleted post, re-notify a Published or Failed one, or clobber
+     * a Skipped one.
      */
     public function failed(Throwable $e): void
     {
         $target = $this->target->fresh() ?? $this->target;
 
-        if (in_array($target->status, self::TERMINAL, true)) {
+        if (! in_array($target->status, self::RUNNABLE, true)) {
             return;
         }
 
@@ -463,7 +468,7 @@ class PublishPostTarget implements ShouldQueue
 
         if ($kind === ErrorKind::AuthExpired) {
             $account = $target->account()->firstOrFail();
-            $reason = Str::limit(trim(($result->httpStatus !== null ? "HTTP {$result->httpStatus}: " : '').($result->errorMessage ?? 'Authentication rejected while publishing.')), 250);
+            $reason = trim(($result->httpStatus !== null ? "HTTP {$result->httpStatus}: " : '').($result->errorMessage ?? 'Authentication rejected while publishing.'));
 
             Log::warning('Publish: authentication failed after retry; account needs attention', [
                 'post_target_id' => $target->id,

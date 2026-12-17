@@ -28,6 +28,7 @@ test('PUT /posts/{post}/schedule schedules a draft', function () {
         'workspace_id' => $workspace->id,
         'status' => PostStatus::Draft,
     ]);
+    addPublishableTarget($post);
 
     $response = test()->putJson("/posts/{$post->id}/schedule", [
         'scheduled_at' => '2030-01-01T09:00:00+00:00',
@@ -49,6 +50,7 @@ test('PUT /posts/{post}/schedule unschedules when scheduled_at is null', functio
         'status' => PostStatus::Scheduled,
         'scheduled_at' => now()->addDay(),
     ]);
+    addPublishableTarget($post);
 
     $response = test()->putJson("/posts/{$post->id}/schedule", [
         'scheduled_at' => null,
@@ -69,6 +71,7 @@ test('PUT /posts/{post}/schedule rejects a time in the past', function () {
         'workspace_id' => $workspace->id,
         'status' => PostStatus::Draft,
     ]);
+    addPublishableTarget($post);
 
     test()->putJson("/posts/{$post->id}/schedule", [
         'scheduled_at' => now()->subHour()->toIso8601String(),
@@ -85,6 +88,7 @@ test('PUT /posts/{post}/schedule reschedules a missed post back to scheduled', f
         'status' => PostStatus::Missed,
         'scheduled_at' => now()->subDays(3),
     ]);
+    addPublishableTarget($post);
 
     test()->putJson("/posts/{$post->id}/schedule", [
         'scheduled_at' => '2030-01-01T09:00:00+00:00',
@@ -102,6 +106,7 @@ test('PUT /posts/{post}/schedule redirects after an Inertia reschedule request',
         'status' => PostStatus::Scheduled,
         'scheduled_at' => now()->addDay(),
     ]);
+    addPublishableTarget($post);
 
     test()->from('/dashboard')
         ->put("/posts/{$post->id}/schedule", [
@@ -123,6 +128,7 @@ test('PUT /posts/{post}/schedule returns 404 when the user has no current worksp
         'workspace_id' => $workspace->id,
         'status' => PostStatus::Draft,
     ]);
+    addPublishableTarget($post);
     $user->forceFill(['current_workspace_id' => null])->save();
 
     test()->putJson("/posts/{$post->id}/schedule", [

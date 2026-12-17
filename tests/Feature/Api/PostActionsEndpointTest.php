@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Queue;
 test('schedules a post for a future time', function () {
     [$user, $workspace, $token] = issuedKey();
     $post = Post::factory()->for($workspace)->create(['author_id' => $user->id]);
+    addPublishableTarget($post);
     $when = now()->addDay()->toIso8601String();
 
     $this->withToken($token)->postJson("/api/v1/posts/{$post->id}/schedule", ['scheduled_at' => $when])
@@ -28,6 +29,7 @@ test('publishing dispatches and returns 202', function () {
     Queue::fake();
     [$user, $workspace, $token] = issuedKey();
     $post = Post::factory()->for($workspace)->create(['author_id' => $user->id]);
+    addPublishableTarget($post);
 
     $this->withToken($token)->postJson("/api/v1/posts/{$post->id}/publish")
         ->assertStatus(202)
@@ -44,6 +46,7 @@ test('a read-only key cannot publish', function () {
 test('queueing returns 422 when no posting-schedule slot is available', function () {
     [$user, $workspace, $token] = issuedKey();
     $post = Post::factory()->for($workspace)->create(['author_id' => $user->id]);
+    addPublishableTarget($post);
 
     $this->withToken($token)->postJson("/api/v1/posts/{$post->id}/queue")->assertStatus(422);
 });

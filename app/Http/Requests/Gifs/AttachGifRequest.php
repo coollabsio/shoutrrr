@@ -51,7 +51,7 @@ class AttachGifRequest extends FormRequest
             // Both controllers re-resolve these ids workspace-scoped, so they
             // grant no access the caller doesn't already have.
             'media_ids' => ['nullable', 'array', 'max:10'],
-            'media_ids.*' => ['string'],
+            'media_ids.*' => ['uuid'],
         ];
     }
 }

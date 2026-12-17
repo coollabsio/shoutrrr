@@ -7,15 +7,15 @@ use App\Http\Controllers\Messaging\ConversationMediaController;
 use App\Http\Controllers\Messaging\ConversationVideoUploadController;
 use App\Http\Controllers\Messaging\MessagingController;
 use App\Models\Conversation;
+use App\Support\UuidKey;
 use Illuminate\Support\Facades\Route;
 
 // Route-model binding runs before WorkspaceMiddleware sets the Context, so scope
 // the lookup to the authed user's current workspace (a foreign id 404s).
-Route::bind('conversation', fn (string $value): Conversation => Conversation::query()
+// UuidKey: Postgres refuses a malformed id, so it must not reach the query.
+Route::bind('conversation', fn (string $value): Conversation => UuidKey::findOrFail(Conversation::query()
     ->withoutGlobalScopes()
-    ->where('workspace_id', request()->user()?->current_workspace_id)
-    ->whereKey($value)
-    ->firstOrFail());
+    ->where('workspace_id', request()->user()?->current_workspace_id), $value));
 
 Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::get('messages', [MessagingController::class, 'index'])->middleware('messages.enabled')->name('messages.index');

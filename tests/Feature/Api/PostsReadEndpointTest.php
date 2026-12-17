@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\PostStatus;
 use App\Models\Post;
 
 test('lists posts in the bound workspace', function () {
@@ -20,6 +21,19 @@ test('filters posts by status', function () {
 
     expect($response->json('data'))->toHaveCount(1);
 });
+
+test('every post status can be filtered on', function (PostStatus $status) {
+    [$user, $workspace, $token] = issuedKey();
+    $posts = collect(PostStatus::cases())->mapWithKeys(fn (PostStatus $each): array => [
+        $each->value => Post::factory()->for($workspace)->create(['author_id' => $user->id, 'status' => $each])->id,
+    ]);
+
+    $this->withToken($token)->getJson("/api/v1/posts?status={$status->value}")
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $posts[$status->value])
+        ->assertJsonPath('data.0.status', $status->value);
+})->with(PostStatus::cases());
 
 test('filters posts by q as a case-insensitive substring match', function () {
     [$user, $workspace, $token] = issuedKey();

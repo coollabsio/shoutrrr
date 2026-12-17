@@ -14,6 +14,13 @@
 const SENSITIVE_KEY =
     /pass(word|wd)?|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credential|cookie|session|csrf|xsrf|bearer|signature|authorization|webhook|\botp\b|\bpin\b|\bssn\b/i;
 
+/**
+ * What a webhook delivery sent and got back, which can be a private message.
+ * Other pages use `body` for text that is useful in a report, so it is redacted
+ * only next to `response_excerpt`.
+ */
+const DELIVERY_CONTENT = ['body', 'response_excerpt'];
+
 const REDACTED = '[redacted]';
 const MAX_DEPTH = 6;
 const MAX_STRING = 500;
@@ -48,8 +55,13 @@ function walk(value: unknown, depth: number): unknown {
     }
 
     const out: Record<string, unknown> = {};
+    const isDelivery = 'response_excerpt' in value;
     for (const [key, val] of Object.entries(value)) {
-        out[key] = SENSITIVE_KEY.test(key) ? REDACTED : walk(val, depth + 1);
+        out[key] =
+            SENSITIVE_KEY.test(key) ||
+            (isDelivery && DELIVERY_CONTENT.includes(key))
+                ? REDACTED
+                : walk(val, depth + 1);
     }
 
     return out;

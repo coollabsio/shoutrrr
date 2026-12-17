@@ -264,16 +264,15 @@ test('respond never claims media already owned by a post in the same workspace',
 
     $this->actingAs($this->user)
         ->postJson("/messages/{$convo->id}/reply", ['text' => 'hi', 'media' => [$owned->id]])
-        ->assertStatus(201);
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('media.0');
 
-    $row = DirectMessage::withoutGlobalScopes()->where('conversation_id', $convo->id)->where('is_ours', true)->sole();
-
-    // The owned media keeps its post ownership and position, and the sent DM
-    // claims nothing.
+    // Rejected up front (it used to be dropped silently): the owned media
+    // keeps its post ownership and position, and nothing is sent.
     $owned->refresh();
     expect($owned->direct_message_id)->toBeNull();
     expect($owned->position)->toBe(3);
-    expect(PostMedia::withoutGlobalScopes()->where('direct_message_id', $row->id)->count())->toBe(0);
+    expect(DirectMessage::withoutGlobalScopes()->where('conversation_id', $convo->id)->count())->toBe(0);
 });
 
 test('respond persists the delivered attachment and claims its media when the text half of a meta send fails', function (): void {

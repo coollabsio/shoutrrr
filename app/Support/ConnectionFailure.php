@@ -9,8 +9,8 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * A transport error is raw cURL text with hosts and paths: log it, and show the
- * user this message instead.
+ * A transport error is raw cURL text with hosts and paths: log it, without the
+ * secrets a path can hold, and show the user this message instead.
  */
 final class ConnectionFailure
 {
@@ -18,7 +18,7 @@ final class ConnectionFailure
 
     public static function report(ConnectionException $e): string
     {
-        Log::warning('platform.connection.failed', ['message' => $e->getMessage()]);
+        Log::warning('platform.connection.failed', ['message' => SecretRedactor::text($e->getMessage())]);
 
         return self::MESSAGE;
     }

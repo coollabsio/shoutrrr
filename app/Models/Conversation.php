@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\HidesQueryValues;
 use App\Enums\Platform;
 use Carbon\CarbonImmutable;
 use Database\Factories\ConversationFactory;
@@ -46,6 +47,7 @@ class Conversation extends Model
     use HasFactory, HasUuids;
 
     use HasWorkspaceScope;
+    use HidesQueryValues;
 
     /**
      * @return array<string, string>

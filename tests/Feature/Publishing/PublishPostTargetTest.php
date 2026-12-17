@@ -15,6 +15,7 @@ use App\Services\Publishing\TokenManager;
 use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Notification;
 
 test('successful publish marks the target published with remote ids', function () {
     $target = publishTarget(['one', 'two']);
@@ -463,6 +464,43 @@ test('handle is a no-op on a terminal published target (stale retry / double dis
         ->and($target->attempts)->toBe(0);
 
     expect(PostTargetAttempt::where('post_target_id', $target->id)->count())->toBe(0);
+});
+
+test('handle is a no-op on a failed target (a job that was queued although its push was reported failed)', function () {
+    $target = publishTarget(status: 'failed');
+    $target->forceFill(['error_message' => 'Could not be queued for publishing. Try again.'])->save();
+    $target->post->forceFill(['status' => PostStatus::Failed->value])->save();
+
+    bindConnector(function (): never {
+        throw new RuntimeException('connector must not be called');
+    });
+
+    (new PublishPostTarget($target->fresh()))->handle(
+        app(PublishConnectorRegistry::class),
+        app(TokenManager::class),
+        app(PostStatusRollup::class),
+        app(BackoffSchedule::class),
+    );
+
+    $target->refresh();
+    expect($target->status)->toBe(PostTargetStatus::Failed)
+        ->and($target->error_message)->toBe('Could not be queued for publishing. Try again.')
+        ->and($target->attempts)->toBe(0)
+        ->and($target->post->refresh()->status)->toBe(PostStatus::Failed);
+    expect(PostTargetAttempt::where('post_target_id', $target->id)->count())->toBe(0);
+});
+
+test('failed() is a no-op on a target that is already failed', function () {
+    Notification::fake();
+    $target = publishTarget(status: 'failed');
+    $target->forceFill(['error_message' => 'rejected', 'remote_ids' => ['111'], 'remote_id' => '111'])->save();
+
+    (new PublishPostTarget($target->fresh()))->failed(new RuntimeException('a late redelivery'));
+
+    $target->refresh();
+    expect($target->status)->toBe(PostTargetStatus::Failed)
+        ->and($target->error_message)->toBe('rejected');
+    Notification::assertNothingSent();
 });
 
 test('thread resumption passes already-posted ids to the connector', function () {

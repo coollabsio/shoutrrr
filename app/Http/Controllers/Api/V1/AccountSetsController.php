@@ -7,7 +7,9 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\AccountSet;
 use App\Models\ConnectedAccount;
+use App\Support\ApiCursor;
 use App\Support\CursorPage;
+use App\Support\UuidKey;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
@@ -18,12 +20,13 @@ class AccountSetsController extends Controller
     {
         $validated = $request->validate([
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'cursor' => ['nullable', 'string'],
         ]);
 
         $paginator = AccountSet::query()
             ->with('accounts:id')
             ->orderBy('id', 'desc')
-            ->cursorPaginate($validated['per_page'] ?? 25)
+            ->cursorPaginate($validated['per_page'] ?? 25, ['*'], 'cursor', ApiCursor::check($validated['cursor'] ?? null, ['id' => ApiCursor::UUID]))
             ->through(fn (AccountSet $set): array => [
                 'id' => $set->id,
                 'name' => $set->name,
@@ -41,7 +44,7 @@ class AccountSetsController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'connected_account_ids' => ['array'],
-            'connected_account_ids.*' => ['string'],
+            'connected_account_ids.*' => ['required', 'uuid'],
         ]);
 
         $set = AccountSet::create(['workspace_id' => $workspaceId, 'name' => $validated['name']]);
@@ -52,14 +55,13 @@ class AccountSetsController extends Controller
 
     public function update(Request $request, string $set): JsonResponse
     {
-        $model = AccountSet::query()->whereKey($set)
-            ->firstOr(fn () => abort(404, 'No account set with that id exists in this workspace.'));
+        $model = $this->findOrFail($set);
         $this->authorize('update', $model);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'connected_account_ids' => ['array'],
-            'connected_account_ids.*' => ['string'],
+            'connected_account_ids.*' => ['required', 'uuid'],
         ]);
 
         $model->update(['name' => $validated['name']]);
@@ -76,14 +78,18 @@ class AccountSetsController extends Controller
 
     public function destroy(string $set): JsonResponse
     {
-        $model = AccountSet::query()->whereKey($set)
-            ->firstOr(fn () => abort(404, 'No account set with that id exists in this workspace.'));
+        $model = $this->findOrFail($set);
         $this->authorize('delete', $model);
 
         $id = $model->id;
         $model->delete();
 
         return response()->json(['deleted' => true, 'id' => $id]);
+    }
+
+    private function findOrFail(string $id): AccountSet
+    {
+        return UuidKey::find(AccountSet::query(), $id) ?? abort(404, 'No account set with that id exists in this workspace.');
     }
 
     /**

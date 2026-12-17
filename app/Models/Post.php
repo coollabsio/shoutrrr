@@ -9,6 +9,7 @@ use App\Enums\PostOrigin;
 use App\Enums\PostStatus;
 use Carbon\CarbonImmutable;
 use Database\Factories\PostFactory;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -16,6 +17,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Override;
 
@@ -155,6 +157,68 @@ class Post extends Model
     public function sourcePost(): BelongsTo
     {
         return $this->belongsTo(Post::class, 'source_post_id');
+    }
+
+    /**
+     * Flip the post to `publishing` only while its stored status still allows a
+     * publish to start, so of two clicks, tabs or API calls only one sends it.
+     * Returns whether this call did.
+     */
+    public function claimForPublishing(): bool
+    {
+        $refused = array_values(array_map(
+            fn (PostStatus $status): string => $status->value,
+            array_filter(PostStatus::cases(), fn (PostStatus $status): bool => ! $status->canStartPublishing()),
+        ));
+
+        $claimed = static::withoutGlobalScopes()
+            ->whereKey($this->getKey())
+            ->whereNotIn('status', $refused)
+            ->update(['status' => PostStatus::Publishing->value]) === 1;
+
+        if ($claimed) {
+            $this->status = PostStatus::Publishing;
+            $this->syncOriginalAttribute('status');
+        }
+
+        return $claimed;
+    }
+
+    /**
+     * Schedule the post for $at, or make it a draft again when $at is null, only
+     * while its stored status still allows that, so a publish that started since
+     * the post was read is never pulled back. Returns whether this call did.
+     */
+    public function schedule(DateTimeInterface|string|null $at): bool
+    {
+        $schedulable = array_values(array_map(
+            fn (PostStatus $status): string => $status->value,
+            array_filter(PostStatus::cases(), fn (PostStatus $status): bool => $status->canBeScheduled()),
+        ));
+        $status = $at === null ? PostStatus::Draft : PostStatus::Scheduled;
+        $stored = $at === null ? null : $this->fromDateTime($at);
+
+        $scheduled = static::withoutGlobalScopes()
+            ->whereKey($this->getKey())
+            ->whereIn('status', $schedulable)
+            ->update(['status' => $status->value, 'scheduled_at' => $stored, 'updated_at' => $this->freshTimestampString()]) === 1;
+
+        if ($scheduled) {
+            $this->forceFill(['status' => $status, 'scheduled_at' => $stored]);
+            $this->syncOriginalAttributes(['status', 'scheduled_at']);
+        }
+
+        return $scheduled;
+    }
+
+    /**
+     * Take this row's lock for the rest of the open transaction. It is a write,
+     * because SQLite ignores lockForUpdate(). Make it the transaction's first
+     * statement: on SQLite a read before a write can end in "database is locked".
+     */
+    public function lockRow(): void
+    {
+        static::withoutGlobalScopes()->whereKey($this->getKey())->toBase()->update(['updated_at' => DB::raw('updated_at')]);
     }
 
     /**

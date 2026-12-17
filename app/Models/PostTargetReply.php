@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\HidesQueryValues;
 use App\Enums\Platform;
 use App\Enums\ReplyStatus;
 use App\Enums\SendStatus;
@@ -15,6 +16,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Override;
 
 /**
@@ -70,6 +72,7 @@ class PostTargetReply extends Model
     use HasFactory, HasUuids;
 
     use HasWorkspaceScope;
+    use HidesQueryValues;
 
     /**
      * The conversation root a direct child of this reply belongs to.
@@ -103,5 +106,15 @@ class PostTargetReply extends Model
     public function target(): BelongsTo
     {
         return $this->belongsTo(PostTarget::class, 'post_target_id');
+    }
+
+    /**
+     * Attachments we sent with this reply. Empty for incoming comments.
+     *
+     * @return HasMany<PostMedia, $this>
+     */
+    public function media(): HasMany
+    {
+        return $this->hasMany(PostMedia::class, 'post_target_reply_id')->orderBy('position');
     }
 }

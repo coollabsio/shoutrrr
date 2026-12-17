@@ -50,3 +50,14 @@ test('bluesky returns unsupported for oauth dpop sessions', function () {
     $result = app(BlueskyDirectMessageConnector::class)->fetchConversations($account, $creds, null);
     expect($result->status)->toBe(EngagementStatus::Unsupported);
 });
+
+test('a dropped connection is an uncertain failure, not an exception', function (): void {
+    Http::fake(['*/xrpc/chat.bsky.convo.sendMessage' => Http::failedConnection()]);
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Bluesky]);
+    $convo = Conversation::factory()->for($account, 'account')->create(['remote_conversation_id' => 'convo-x']);
+
+    $result = app(BlueskyDirectMessageConnector::class)->sendMessage($account, $convo, 'hey', blueskyCreds());
+
+    expect($result->status)->toBe(EngagementStatus::Failed)
+        ->and($result->excerpt)->toBe('Could not reach the platform.');
+});

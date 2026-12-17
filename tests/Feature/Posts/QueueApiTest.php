@@ -54,6 +54,7 @@ test('queueing schedules a draft into the next open slot', function () {
         'workspace_id' => $workspace->id,
         'status' => PostStatus::Draft,
     ]);
+    addPublishableTarget($post);
 
     test()->postJson("/posts/{$post->id}/queue")
         ->assertOk()
@@ -73,6 +74,7 @@ test('queueing returns 409 when no open slot is available', function () {
         'workspace_id' => $workspace->id,
         'status' => PostStatus::Draft,
     ]);
+    addPublishableTarget($post);
 
     test()->postJson("/posts/{$post->id}/queue")
         ->assertStatus(409)
@@ -96,6 +98,7 @@ test('queueing skips a slot already taken and uses the next', function () {
         'workspace_id' => $workspace->id,
         'status' => PostStatus::Draft,
     ]);
+    addPublishableTarget($post);
 
     test()->postJson("/posts/{$post->id}/queue")
         ->assertOk()
@@ -118,6 +121,7 @@ test('queueing can use a selected open slot instead of the next one', function (
         'workspace_id' => $workspace->id,
         'status' => PostStatus::Draft,
     ]);
+    addPublishableTarget($post);
 
     test()->postJson("/posts/{$post->id}/queue", [
         'scheduled_at' => '2026-05-18T11:00:00+00:00',
@@ -143,6 +147,7 @@ test('queueing rejects a selected slot that is already occupied', function () {
         'workspace_id' => $workspace->id,
         'status' => PostStatus::Draft,
     ]);
+    addPublishableTarget($post);
 
     test()->postJson("/posts/{$post->id}/queue", [
         'scheduled_at' => '2026-05-18T09:00:00+00:00',

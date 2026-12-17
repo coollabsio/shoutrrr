@@ -11,10 +11,15 @@ use App\Exceptions\TokenRefreshException;
 use App\Exceptions\TransientTokenRefreshException;
 use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
+use App\Services\Atproto\AtprotoHttp;
 use App\Services\Atproto\DPoP;
 use App\Services\ConnectedAccounts\Threads\ThreadsTokenExchanger;
 use App\Services\Usage\Concerns\TracksUsage;
+use App\Support\RefusedHostException;
+use App\Support\TokenEndpointError;
+use App\Support\UnresolvableHostException;
 use App\Support\UsageOperation;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
@@ -56,10 +61,17 @@ class TokenManager
 
     private const string BLUESKY_DEFAULT_PDS = 'https://bsky.social';
 
+    /**
+     * How long a Bluesky server address must keep being refused before the
+     * account is flipped to needs-attention.
+     */
+    private const int BLUESKY_REFUSAL_GRACE_SECONDS = 24 * 60 * 60;
+
     public function __construct(
         private readonly HttpFactory $http,
         private readonly DPoP $dpop,
         private readonly ThreadsTokenExchanger $threadsExchanger,
+        private readonly AtprotoHttp $atproto,
     ) {}
 
     /**
@@ -72,6 +84,10 @@ class TokenManager
     public function fresh(ConnectedAccount $account, bool $force = false, ?string $rejectedAccessToken = null): array
     {
         $secret = $account->secret()->firstOrFail();
+
+        if ($account->platform === Platform::Bluesky) {
+            $this->assertBlueskyServersAllowed($account, $secret);
+        }
 
         if ($account->platform === Platform::Bluesky && $account->auth_method === 'app_password') {
             return $this->blueskyCredentials($account, $force);
@@ -118,6 +134,86 @@ class TokenManager
 
                 return $this->refreshOAuth($freshAccount, $freshSecret);
             });
+    }
+
+    /**
+     * A Bluesky account's PDS and OAuth token endpoint come from data its holder
+     * controls, and can start resolving to a refused address after connect. One
+     * bad answer (a router that answers failed lookups with its own address, a
+     * split-horizon flap) is treated as transient: the time of the first
+     * refusal is kept on the account (server_refused_since) and the caller fails
+     * quietly. Only when the refusal has lasted
+     * BLUESKY_REFUSAL_GRACE_SECONDS is the account flipped to needs-attention,
+     * so publishing, the pollers and the UI actions stop through their usual
+     * TokenRefreshException handling. A check where every host passes forgets
+     * the refusal. A host that does not resolve is left to fail as a connection
+     * error.
+     *
+     * @throws TokenRefreshException
+     */
+    private function assertBlueskyServersAllowed(ConnectedAccount $account, ConnectedAccountSecret $secret): void
+    {
+        $session = $secret->session ?? [];
+        $urls = [(string) ($session['pds'] ?? self::BLUESKY_DEFAULT_PDS)];
+
+        if ($account->auth_method === 'oauth' && is_string($session['token_endpoint'] ?? null) && $session['token_endpoint'] !== '') {
+            $urls[] = $session['token_endpoint'];
+        }
+
+        $allPassed = true;
+
+        foreach ($urls as $url) {
+            try {
+                $this->atproto->assertAllowed($url);
+            } catch (UnresolvableHostException) {
+                $allPassed = false;
+            } catch (RefusedHostException $exception) {
+                $refusedSince = $this->recordServerRefusal($account);
+                $context = [
+                    ...$this->logContext($account),
+                    'url' => $url,
+                    'error' => $exception->getMessage(),
+                    'refused_since' => $refusedSince->toIso8601String(),
+                    'hint' => 'If this server is on a private network, the operator can set BLUESKY_ALLOW_PRIVATE_NETWORKS=true.',
+                ];
+
+                if ($refusedSince->gt(Date::now()->subSeconds(self::BLUESKY_REFUSAL_GRACE_SECONDS))) {
+                    Log::info('Token refresh: bluesky server address refused; retrying until the refusal lasts a day', $context);
+
+                    throw new TransientTokenRefreshException("Bluesky server address refused for account {$account->id}.", previous: $exception);
+                }
+
+                Log::warning('Token refresh: bluesky server address refused for a day; account needs attention', $context);
+
+                $account->forceFill([
+                    'status' => ConnectedAccountStatus::NeedsAttention->value,
+                    'refresh_failed_at' => Date::now(),
+                    'refresh_failure_reason' => "Your Bluesky server's address isn't reachable from this app. Reconnect, or ask the person who runs this app.",
+                    'server_refused_since' => null,
+                ])->save();
+
+                throw new TokenRefreshException("Token refresh failed for account {$account->id}.", previous: $exception);
+            }
+        }
+
+        if ($allPassed && $account->server_refused_since !== null) {
+            $account->forceFill(['server_refused_since' => null])->save();
+        }
+    }
+
+    /**
+     * Record the first refusal of the account's server, unless one is already
+     * stored (the in-memory model may be stale), and return when it started.
+     */
+    private function recordServerRefusal(ConnectedAccount $account): CarbonImmutable
+    {
+        $query = $account->newQueryWithoutScopes()->whereKey($account->getKey());
+        (clone $query)->whereNull('server_refused_since')->update(['server_refused_since' => Date::now()]);
+
+        $refusedSince = (clone $query)->firstOrFail()->server_refused_since ?? CarbonImmutable::now();
+        $account->forceFill(['server_refused_since' => $refusedSince])->syncOriginalAttribute('server_refused_since');
+
+        return $refusedSince;
     }
 
     private function needsRefresh(ConnectedAccount $account): bool
@@ -205,7 +301,10 @@ class TokenManager
             $account->forceFill([
                 'status' => ConnectedAccountStatus::NeedsAttention->value,
                 'refresh_failed_at' => Date::now(),
-                'refresh_failure_reason' => $exception->getMessage(),
+                // Any other exception can quote the request, whose URL carries the token.
+                'refresh_failure_reason' => $exception instanceof TokenRefreshException
+                    ? $exception->getMessage()
+                    : 'Threads token refresh failed.',
             ])->save();
 
             throw $exception;
@@ -338,7 +437,7 @@ class TokenManager
         // Bound the request so a hung PDS cannot outlast the refresh lock's lease
         // (which would let a second worker refresh concurrently and race the
         // single-use refreshJwt); mirrors the timeouts used across the connectors.
-        $response = $this->http->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)->withToken($refreshJwt)->acceptJson()
+        $response = $this->atproto->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)->withToken($refreshJwt)->acceptJson()
             ->post($pds.'/xrpc/com.atproto.server.refreshSession');
 
         $this->meter(UsageCategory::ExternalApi, UsageOperation::TOKEN_REFRESH, $account, $response);
@@ -363,7 +462,7 @@ class TokenManager
             return null;
         }
 
-        $response = $this->http->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)->acceptJson()
+        $response = $this->atproto->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)->acceptJson()
             ->post($pds.'/xrpc/com.atproto.server.createSession', [
                 'identifier' => $identifier,
                 'password' => $appPassword,
@@ -424,7 +523,9 @@ class TokenManager
 
         // Bound the token request so a hung endpoint cannot outlast the refresh
         // lock's lease and let a second worker race the single-use refresh token.
-        $request = $this->http->asForm()->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5);
+        // A Bluesky token endpoint comes from OAuth metadata the account's PDS points at.
+        $client = $account->platform === Platform::Bluesky ? $this->atproto : $this->http;
+        $request = $client->asForm()->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5);
 
         $body = [
             'grant_type' => 'refresh_token',
@@ -480,7 +581,7 @@ class TokenManager
                     if ($usesAssertion) {
                         $body['client_assertion'] = $this->dpop->clientAssertion($issuer, $this->dpop->signingKey(), $clientId);
                     }
-                    $response = $this->http->asForm()->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)
+                    $response = $this->atproto->asForm()->timeout(self::REFRESH_TIMEOUT_SECONDS)->connectTimeout(5)
                         ->withHeader('DPoP', $this->dpop->proof('POST', $endpoint, $key, nonce: $nonce))
                         ->post((string) $endpoint, $body);
                 }
@@ -521,7 +622,20 @@ class TokenManager
             throw new TokenRefreshException("Token refresh failed for account {$account->id}.");
         }
 
-        $accessToken = (string) $response->json('access_token');
+        $accessToken = $response->json('access_token');
+
+        if (! is_string($accessToken) || $accessToken === '') {
+            // A success without a token (a proxy's page, a truncated body) is no answer at all.
+            // Keep the stored tokens and leave the account Active so the next attempt retries.
+            $this->meter(UsageCategory::ExternalApi, UsageOperation::TOKEN_REFRESH, $account, $response);
+            Log::warning('Token refresh: oauth refresh answered without an access token', [
+                ...$this->logContext($account),
+                'status' => $response->status(),
+            ]);
+
+            throw new TransientTokenRefreshException("Token refresh failed for account {$account->id}.");
+        }
+
         $refreshToken = $response->json('refresh_token') ?? $secret->refresh_token;
         $expiresIn = (int) ($response->json('expires_in') ?? 0);
 
@@ -620,12 +734,6 @@ class TokenManager
 
     private function refreshFailureReason(Response $response): string
     {
-        $message = (string) ($response->json('error_description')
-            ?? $response->json('error')
-            ?? $response->json('message')
-            ?? 'OAuth token refresh failed.');
-
-        // The column is a varchar(255); a long provider description must not fail the save.
-        return mb_strimwidth("HTTP {$response->status()}: {$message}", 0, 250, '...');
+        return "HTTP {$response->status()}: ".(TokenEndpointError::message($response) ?? 'OAuth token refresh failed.');
     }
 }

@@ -6,11 +6,13 @@ namespace App\Services\ConnectedAccounts\Threads;
 
 use App\Exceptions\TokenRefreshException;
 use App\Exceptions\TransientTokenRefreshException;
+use App\Support\TokenEndpointError;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Date;
+use SensitiveParameter;
 
 class ThreadsTokenExchanger
 {
@@ -25,7 +27,7 @@ class ThreadsTokenExchanger
      *
      * @return array{token: string, expiresAt: CarbonImmutable}
      */
-    public function exchangeForLongLived(string $shortToken): array
+    public function exchangeForLongLived(#[SensitiveParameter] string $shortToken): array
     {
         $response = $this->http->get(self::BASE_URL.'/access_token', [
             'grant_type' => 'th_exchange_token',
@@ -34,10 +36,10 @@ class ThreadsTokenExchanger
         ]);
 
         if ($response->failed()) {
-            throw new TokenRefreshException('Threads long-lived token exchange failed: '.$this->errorDetail($response));
+            throw new TokenRefreshException('Threads long-lived token exchange failed: '.$this->errorDetail($response, $shortToken));
         }
 
-        return $this->tokenPayload($response);
+        return $this->tokenPayload($response, 'Threads long-lived token exchange failed');
     }
 
     /**
@@ -47,7 +49,7 @@ class ThreadsTokenExchanger
      *
      * @return array{token: string, expiresAt: CarbonImmutable}
      */
-    public function refresh(string $longToken): array
+    public function refresh(#[SensitiveParameter] string $longToken): array
     {
         try {
             $response = $this->http->get(self::BASE_URL.'/refresh_access_token', [
@@ -59,7 +61,7 @@ class ThreadsTokenExchanger
         }
 
         if ($response->failed()) {
-            $message = 'Threads token refresh failed: '.$this->errorDetail($response);
+            $message = 'Threads token refresh failed: '.$this->errorDetail($response, $longToken);
 
             if ($response->status() === 429 || $response->status() >= 500) {
                 throw new TransientTokenRefreshException($message);
@@ -68,33 +70,39 @@ class ThreadsTokenExchanger
             throw new TokenRefreshException($message);
         }
 
-        return $this->tokenPayload($response);
+        return $this->tokenPayload($response, 'Threads token refresh failed');
     }
 
     /**
-     * Surface the Graph API's own error text (`error_description` / `error`)
-     * in the exception so token failures are debuggable in production.
+     * Surface the status and the Graph API's own error text in the exception so
+     * token failures are debuggable in production. The text is shown to users and
+     * sent to webhooks, and Meta can quote the token it refused.
      */
-    private function errorDetail(Response $response): string
+    private function errorDetail(Response $response, #[SensitiveParameter] string $token): string
     {
-        // Meta returns `error` as either a string or a nested object
-        // (`{"error": {"message": ...}}`); normalize both to a string.
-        $error = $response->json('error');
+        $message = TokenEndpointError::message($response);
 
-        if (is_array($error)) {
-            $error = $error['message'] ?? null;
+        return "HTTP {$response->status()}".($message === null ? '' : ': '.str_replace($token, '[token]', $message));
+    }
+
+    /**
+     * A success without a token (a proxy's page, a truncated body) is no answer
+     * at all, so the stored token is kept and the call is tried again later.
+     *
+     * @return array{token: string, expiresAt: CarbonImmutable}
+     *
+     * @throws TransientTokenRefreshException
+     */
+    private function tokenPayload(Response $response, string $failure): array
+    {
+        $token = $response->json('access_token');
+
+        if (! is_string($token) || $token === '') {
+            throw new TransientTokenRefreshException("{$failure}: HTTP {$response->status()} without an access token");
         }
 
-        return (string) ($response->json('error_description') ?? $error ?? $response->body());
-    }
-
-    /**
-     * @return array{token: string, expiresAt: CarbonImmutable}
-     */
-    private function tokenPayload(Response $response): array
-    {
         return [
-            'token' => (string) $response->json('access_token'),
+            'token' => $token,
             'expiresAt' => Date::now()->addSeconds((int) $response->json('expires_in'))->toImmutable(),
         ];
     }
