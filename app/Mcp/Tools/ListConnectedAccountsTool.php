@@ -57,6 +57,7 @@ class ListConnectedAccountsTool extends WorkspaceTool
                 'display_name' => $schema->string()->nullable(),
                 'status' => $schema->string(),
                 'status_label' => $schema->string(),
+                'enabled' => $schema->boolean()->description('False when the account is turned off in the workspace; posts skip it.'),
                 'token_expires_at' => $schema->string()->nullable(),
                 'limits' => $schema->object()->description('Publishing limits for this account, platform defaults with account overrides applied.'),
             ]))->required(),

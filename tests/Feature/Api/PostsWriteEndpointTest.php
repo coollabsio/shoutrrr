@@ -173,3 +173,22 @@ test('reports an unsupported format on the right target when several are sent', 
     $response->assertStatus(422)->assertJsonValidationErrors(['targets.1.format']);
     expect($response->json('errors'))->not->toHaveKey('targets.0.format');
 });
+
+test('a post can go to some of the accounts, and its destination can be sent back as it came', function () {
+    [, $workspace, $token] = issuedKey();
+    [$first, $second] = ConnectedAccount::factory()->for($workspace)->count(3)->create();
+
+    $created = $this->withToken($token)->postJson('/api/v1/posts', [
+        'base_text' => 'hello',
+        'destination' => ['kind' => 'accounts', 'ids' => [$first->id, $second->id]],
+    ])->assertCreated();
+
+    expect(collect($created->json('post.targets'))->pluck('connected_account_id')->all())
+        ->toEqualCanonicalizing([$first->id, $second->id])
+        ->and($created->json('post.destination.kind'))->toBe('accounts');
+
+    $this->withToken($token)->patchJson('/api/v1/posts/'.$created->json('post.id'), [
+        'base_text' => 'hello again',
+        'destination' => $created->json('post.destination'),
+    ])->assertOk()->assertJsonCount(2, 'post.targets');
+});

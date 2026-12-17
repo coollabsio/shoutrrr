@@ -12,7 +12,9 @@ use App\Models\ConnectedAccount;
 final class ConnectedAccountView
 {
     /**
-     * @return array{id: string, platform: string, platform_label: string, handle: string, display_name: ?string, status: string, status_label: string, token_expires_at: ?string, limits: array<string, mixed>}
+     * `enabled` is false when the account is turned off in the workspace: posts skip it.
+     *
+     * @return array{id: string, platform: string, platform_label: string, handle: string, display_name: ?string, status: string, status_label: string, enabled: bool, token_expires_at: ?string, limits: array<string, mixed>}
      */
     public static function make(ConnectedAccount $account): array
     {
@@ -24,6 +26,7 @@ final class ConnectedAccountView
             'display_name' => $account->display_name,
             'status' => $account->status->value,
             'status_label' => $account->status->label(),
+            'enabled' => ! $account->isDisabled(),
             'token_expires_at' => $account->token_expires_at?->toIso8601String(),
             'limits' => AccountLimits::for($account),
         ];
