@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\IdempotencyDisposition;
 use App\Enums\PostStatus;
 use App\Http\Controllers\Api\V1\Concerns\ResolvesWorkspacePost;
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\IdempotentRequests;
 use App\Models\Post;
 use App\Models\PostTarget;
 use App\Models\Workspace;
@@ -38,6 +40,8 @@ class PostActionsController extends Controller
      */
     public function schedule(Request $request, string $id, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
     {
+        $this->releaseKeyOnRefusal($request);
+
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
 
@@ -61,7 +65,7 @@ class PostActionsController extends Controller
             return $this->refuseUnschedulable($model->fresh() ?? $model) ?? $this->refuseDeleted($model->forceFill(['status' => PostStatus::Deleted]));
         }
 
-        return response()->json(['post' => PostView::withReadiness($model->fresh(['targets.account', 'media']))]);
+        return $this->stored($request, response()->json(['post' => PostView::withReadiness($model->fresh(['targets.account', 'media']))]));
     }
 
     /**
@@ -71,8 +75,10 @@ class PostActionsController extends Controller
      * 409 when the post was deleted, or is publishing or was sent, and 422 with
      * `issues`/`blocked` when the post could not publish.
      */
-    public function queue(string $id, NextSlotResolver $resolver, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
+    public function queue(Request $request, string $id, NextSlotResolver $resolver, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
     {
+        $this->releaseKeyOnRefusal($request);
+
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
 
@@ -96,7 +102,7 @@ class PostActionsController extends Controller
             return $this->refuseUnschedulable($model->fresh() ?? $model) ?? $this->refuseDeleted($model->forceFill(['status' => PostStatus::Deleted]));
         }
 
-        return response()->json(['post' => PostView::withReadiness($model->fresh(['targets.account', 'media']))]);
+        return $this->stored($request, response()->json(['post' => PostView::withReadiness($model->fresh(['targets.account', 'media']))]));
     }
 
     /**
@@ -109,8 +115,10 @@ class PostActionsController extends Controller
      * workspace's subscription does not allow publishing, and 422 with
      * `issues`/`blocked` when the post could not publish.
      */
-    public function publish(string $id, PublishDispatcher $dispatcher, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
+    public function publish(Request $request, string $id, PublishDispatcher $dispatcher, PostReadiness $readiness, WorkspaceSubscriptionGate $subscriptions): JsonResponse
     {
+        $this->releaseKeyOnRefusal($request);
+
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
 
@@ -140,11 +148,11 @@ class PostActionsController extends Controller
 
         $dispatcher->dispatchForPost($model);
 
-        return response()->json([
+        return $this->stored($request, response()->json([
             'status' => 'queued',
             'message' => 'Publishing started. Poll GET /posts/{id} for per-target status.',
             'post' => PostView::withReadiness($model->fresh(['targets.account', 'media'])),
-        ], 202);
+        ], 202));
     }
 
     /**
@@ -153,8 +161,10 @@ class PostActionsController extends Controller
      * Returns 202 and publishes asynchronously. Returns 409 when the post was
      * deleted, and 422 when the target is neither failed nor skipped.
      */
-    public function retry(string $id, string $targetId, TargetRetrier $retrier): JsonResponse
+    public function retry(Request $request, string $id, string $targetId, TargetRetrier $retrier): JsonResponse
     {
+        $this->releaseKeyOnRefusal($request);
+
         $model = $this->findPostOrFail($id);
         $this->authorize('update', $model);
 
@@ -173,10 +183,29 @@ class PostActionsController extends Controller
             abort(422, 'Only failed or skipped targets can be retried.');
         }
 
-        return response()->json([
+        return $this->stored($request, response()->json([
             'status' => 'queued',
             'post' => PostView::withReadiness($model->fresh(['targets.account', 'media'])),
-        ], 202);
+        ], 202));
+    }
+
+    /**
+     * A refusal (402, 409, 422) frees the Idempotency-Key, so a retry with the same
+     * key runs again once the post is fixed. MCP tools behave the same way.
+     */
+    private function releaseKeyOnRefusal(Request $request): void
+    {
+        $request->attributes->set(IdempotentRequests::DISPOSITION, IdempotencyDisposition::Release);
+    }
+
+    /**
+     * Keep a successful response under the Idempotency-Key, so a retry replays it.
+     */
+    private function stored(Request $request, JsonResponse $response): JsonResponse
+    {
+        $request->attributes->set(IdempotentRequests::DISPOSITION, IdempotencyDisposition::Store);
+
+        return $response;
     }
 
     /**

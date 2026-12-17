@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\PostStatus;
 use App\Http\Middleware\IdempotentRequests;
 use App\Models\ApiKey;
 use App\Models\IdempotencyKey;
@@ -9,6 +10,7 @@ use App\Services\Api\IdempotencyStore;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 
 function draftPayload(string $text = 'hi'): array
@@ -211,4 +213,26 @@ test('share link creation never stores the secret link for replay', function ():
 
     expect(IdempotencyKey::query()->get()->filter(fn (IdempotencyKey $row): bool => str_contains((string) $row->response_body, basename((string) $url))))->toBeEmpty()
         ->and(IdempotencyKey::query()->count())->toBe(0);
+});
+
+test('a refused post action releases its key, so the same key works once the post is fixed', function (): void {
+    Queue::fake();
+    [$user, $workspace, $token] = issuedKey();
+    $post = Post::factory()->for($workspace)->create(['author_id' => $user->id, 'status' => PostStatus::Draft]);
+
+    $this->withToken($token)->withHeader('Idempotency-Key', 'publish-1')
+        ->postJson("/api/v1/posts/{$post->id}/publish")
+        ->assertStatus(422)
+        ->assertJsonPath('issues', ['no_targets']);
+
+    addPublishableTarget($post);
+
+    $this->withToken($token)->withHeader('Idempotency-Key', 'publish-1')
+        ->postJson("/api/v1/posts/{$post->id}/publish")
+        ->assertStatus(202)
+        ->assertHeaderMissing('Idempotent-Replayed');
+    $this->withToken($token)->withHeader('Idempotency-Key', 'publish-1')
+        ->postJson("/api/v1/posts/{$post->id}/publish")
+        ->assertStatus(202)
+        ->assertHeader('Idempotent-Replayed', 'true');
 });
