@@ -306,7 +306,7 @@ test('every change locks with a write first, and the webhook before its deliveri
         ->and($statements(fn () => webhookManager()->resend($delivery)))
         ->toBe(['update webhooks', 'exists webhooks', 'update webhook_deliveries'])
         ->and($statements(fn () => webhookManager()->sendTest($webhook)))
-        ->toBe(['update webhooks', 'exists webhooks', 'exists webhook_deliveries', 'insert into webhook_deliveries'])
+        ->toBe(['update webhooks', 'exists webhooks', 'update webhook_deliveries', 'exists webhook_deliveries', 'insert into webhook_deliveries'])
         ->and(array_slice($statements(fn () => app(WebhookHealth::class)->disable($webhook, WebhookDisabledReason::Manual)), 0, 2))
         ->toBe(['update webhooks', 'update webhook_deliveries']);
 });
@@ -477,6 +477,20 @@ test('a second test is refused only while the first is waiting', function (): vo
 
     $first->update(['status' => WebhookDeliveryStatus::Failed]);
     webhookManager()->sendTest($webhook);
+    Queue::assertPushed(DeliverWebhook::class, 2);
+});
+
+test('a test the queue lost long ago no longer blocks a new one', function (): void {
+    Queue::fake();
+    $webhook = Webhook::factory()->create();
+    $lost = webhookManager()->sendTest($webhook);
+
+    $this->travel(16)->minutes();
+    $next = webhookManager()->sendTest($webhook);
+
+    expect($lost->fresh()->status)->toBe(WebhookDeliveryStatus::Failed)
+        ->and($lost->fresh()->error)->toBe(WebhookDelivery::ERROR_LOST)
+        ->and($next->status)->toBe(WebhookDeliveryStatus::Pending);
     Queue::assertPushed(DeliverWebhook::class, 2);
 });
 

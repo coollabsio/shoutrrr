@@ -450,7 +450,7 @@ test('a fault while updating the webhook keeps the retry schedule', function ():
         ->and($delivery->fresh()->next_attempt_at?->equalTo(now()->addSeconds($job->job->releaseDelay)))->toBeTrue();
 });
 
-test('WEBHOOKS_TIMEOUT stays between 1 and 15 seconds', function (?string $value, int $seconds): void {
+test('WEBHOOKS_TIMEOUT stays between 1 and 10 seconds, leaving room for a slow DNS lookup in the 20-second job', function (?string $value, int $seconds): void {
     $before = $_SERVER['WEBHOOKS_TIMEOUT'] ?? null;
 
     try {
@@ -464,8 +464,9 @@ test('WEBHOOKS_TIMEOUT stays between 1 and 15 seconds', function (?string $value
         }
     }
 })->with([
-    'too long' => ['60', 15],
-    'the maximum' => ['15', 15],
+    'too long' => ['60', 10],
+    'past the maximum' => ['15', 10],
+    'the maximum' => ['10', 10],
     'in range' => ['7', 7],
     'zero' => ['0', 1],
     'negative' => ['-5', 1],

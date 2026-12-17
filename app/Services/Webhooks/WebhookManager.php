@@ -40,6 +40,9 @@ final readonly class WebhookManager
 
     private const int OLD_SECRET_HOURS = 24;
 
+    /** A test runs once, so after this long a waiting one has lost its queue job. */
+    private const int TEST_LOST_AFTER_MINUTES = 15;
+
     public function __construct(
         private WebhookSender $sender,
         private WebhookHealth $health,
@@ -262,7 +265,8 @@ final readonly class WebhookManager
 
     /**
      * Queue a `webhook.test` delivery, whatever the webhook subscribes to. One at
-     * a time: a second test says nothing the first won't.
+     * a time: a second test says nothing the first won't. A test still waiting after
+     * TEST_LOST_AFTER_MINUTES is marked lost instead of blocking the next one.
      *
      * @throws WebhookActionRefused while the webhook is off or its last test is still waiting
      */
@@ -271,11 +275,19 @@ final readonly class WebhookManager
         $delivery = DB::transaction(function () use ($webhook): WebhookDelivery {
             $this->lockSwitchedOn($webhook->id);
 
-            $isWaiting = WebhookDelivery::withoutGlobalScopes()
+            $waitingTests = fn (): Builder => WebhookDelivery::withoutGlobalScopes()
                 ->where('webhook_id', $webhook->id)
                 ->where('event', WebhookEvent::Test)
-                ->where('status', WebhookDeliveryStatus::Pending)
-                ->exists();
+                ->where('status', WebhookDeliveryStatus::Pending);
+
+            // A test runs once, so one still waiting this long has lost its job.
+            $waitingTests()->where('updated_at', '<', now()->subMinutes(self::TEST_LOST_AFTER_MINUTES))->update([
+                'status' => WebhookDeliveryStatus::Failed,
+                'error' => WebhookDelivery::ERROR_LOST,
+                'next_attempt_at' => null,
+            ]);
+
+            $isWaiting = $waitingTests()->exists();
 
             if ($isWaiting) {
                 throw WebhookActionRefused::testAlreadyWaiting();
