@@ -7,6 +7,7 @@ use App\Models\ConnectedAccount;
 use App\Models\PostMedia;
 use App\Models\PostTarget;
 use App\Services\Publishing\Connectors\InstagramConnector;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
@@ -267,3 +268,62 @@ test('instagram resume guard returns success without making any http calls', fun
 
     Http::assertNothingSent();
 });
+
+test('instagram delete removes the media through the Graph API', function () {
+    Http::fake([
+        'https://graph.facebook.com/*/media-1*' => Http::response(['success' => true, 'deleted_id' => 'media-1']),
+    ]);
+
+    $target = PostTarget::factory()->published()->create([
+        'platform' => Platform::Instagram->value,
+        'remote_id' => 'media-1',
+    ]);
+
+    app(InstagramConnector::class)->delete($target, ['access_token' => 'page-tok']);
+
+    Http::assertSent(fn ($request) => $request->method() === 'DELETE'
+        && str_contains($request->url(), '/media-1')
+        && $request['access_token'] === 'page-tok');
+});
+
+test('instagram delete treats already-missing media as deleted', function () {
+    Http::fake([
+        'https://graph.facebook.com/*' => Http::response(['error' => ['message' => 'Unsupported delete request.']], 404),
+    ]);
+
+    $target = PostTarget::factory()->published()->create([
+        'platform' => Platform::Instagram->value,
+        'remote_id' => 'media-1',
+    ]);
+
+    app(InstagramConnector::class)->delete($target, ['access_token' => 'page-tok']);
+
+    Http::assertSentCount(1);
+});
+
+test('instagram delete throws when Graph rejects the call', function (int $status, array $error) {
+    Http::fake([
+        'https://graph.facebook.com/*' => Http::response(['error' => $error], $status),
+    ]);
+
+    $target = PostTarget::factory()->published()->create([
+        'platform' => Platform::Instagram->value,
+        'remote_id' => 'media-1',
+    ]);
+
+    expect(fn () => app(InstagramConnector::class)->delete($target, ['access_token' => 'page-tok']))
+        ->toThrow(RequestException::class);
+})->with([
+    'missing instagram_manage_contents' => [403, [
+        'message' => '(#10) Application does not have permission for this action',
+        'type' => 'OAuthException',
+        'code' => 10,
+    ]],
+    'media type not supported' => [400, [
+        'message' => 'Fatal',
+        'type' => 'OAuthException',
+        'code' => -1,
+        'error_subcode' => 2207073,
+        'error_user_title' => 'Media Type Not Supported',
+    ]],
+]);

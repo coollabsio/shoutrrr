@@ -44,6 +44,10 @@ test('instagram requests the engagement scope that powers reply likes', function
     expect(Platform::Instagram->scopes())->toContain('instagram_manage_engagement');
 });
 
+test('instagram requests the content scope that deletes published media', function () {
+    expect(Platform::Instagram->scopes())->toContain('instagram_manage_contents');
+});
+
 test('socialite driver names match core socialite keys', function () {
     expect(Platform::X->socialiteDriver())->toBe('x')
         ->and(Platform::LinkedIn->socialiteDriver())->toBe('linkedin-openid')

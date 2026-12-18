@@ -120,3 +120,36 @@ test('linkedin remote delete failures throw instead of being acknowledged', func
         'access_token' => 'tok',
     ]))->toThrow(RequestException::class);
 });
+
+test('an instagram delete rejected by Meta ends failed with the reason instead of deleted', function () {
+    Http::fake([
+        'https://graph.facebook.com/*' => Http::response([
+            'error' => [
+                'message' => '(#10) Application does not have permission for this action',
+                'type' => 'OAuthException',
+                'code' => 10,
+            ],
+        ], 403),
+    ]);
+
+    $post = Post::factory()->create();
+    $account = ConnectedAccount::factory()->create(['platform' => Platform::Instagram->value]);
+    ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id, 'access_token' => 'page-tok']);
+    $target = PostTarget::factory()->for($post)->published()->create([
+        'connected_account_id' => $account->id,
+        'platform' => Platform::Instagram->value,
+        'remote_id' => 'media-1',
+    ]);
+
+    $job = new DeletePostTarget($target);
+
+    try {
+        $job->handle(app(PublishConnectorRegistry::class), app(TokenManager::class));
+        $this->fail('Expected the rejected Instagram delete to throw.');
+    } catch (RequestException $e) {
+        $job->failed($e);
+    }
+
+    expect($target->refresh()->status)->toBe(PostTargetStatus::Failed)
+        ->and($target->error_message)->toContain('Application does not have permission for this action');
+});
