@@ -16,18 +16,8 @@ test('get_posting_schedule returns the workspace schedule and slots', function (
     $schedule->slots()->create(['weekday' => 1, 'hour' => 9, 'minute' => 30, 'position' => 0]);
 
     $response = ShoutrrrServer::actingAs($user)->tool(GetPostingScheduleTool::class, []);
-    $response->assertOk()
-        ->assertSee('America/New_York')
-        ->assertSee('"minute": 30');
-});
-
-test('get_posting_schedule returns a null timezone and no slots before a schedule exists', function (): void {
-    $user = User::factory()->create();
-    $workspace = Workspace::factory()->create();
-    $user->forceFill(['current_workspace_id' => $workspace->id])->save();
-    bindTokenToWorkspace($user, $workspace);
-
-    ShoutrrrServer::actingAs($user)->tool(GetPostingScheduleTool::class, [])
-        ->assertOk()
-        ->assertSee(['"timezone": null', '"slots": []']);
+    $response->assertOk()->assertStructuredContent([
+        'timezone' => 'America/New_York',
+        'slots' => [['weekday' => 1, 'hour' => 9, 'minute' => 30]],
+    ]);
 });

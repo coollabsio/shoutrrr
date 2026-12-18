@@ -137,6 +137,7 @@ test('a new sync pipeline tracks its source by default', function () {
         'name' => 'Bluesky sync',
         'source_connected_account_id' => $source->id,
         'destination_connected_account_ids' => [$destination->id],
+        'track_source' => true,
     ])->assertRedirect();
 
     $this->assertDatabaseHas('connected_account_native_watches', ['connected_account_id' => $source->id]);

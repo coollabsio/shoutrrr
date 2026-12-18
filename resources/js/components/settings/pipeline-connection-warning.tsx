@@ -2,7 +2,7 @@ import { Link } from '@inertiajs/react';
 
 import { index } from '@/routes/accounts';
 
-type Account = { handle: string; status: string; enabled: boolean };
+type Account = { handle: string; status: string };
 
 export function PipelineConnectionWarning({
     enabled,
@@ -12,8 +12,7 @@ export function PipelineConnectionWarning({
     accounts: (Account | undefined)[];
 }) {
     const unavailable = accounts.filter(
-        (account) =>
-            !account || !account.enabled || account.status !== 'active',
+        (account) => !account || account.status !== 'active',
     );
 
     if (!enabled || unavailable.length === 0) {
@@ -26,7 +25,7 @@ export function PipelineConnectionWarning({
             {unavailable
                 .map((account) => account?.handle ?? 'an unavailable account')
                 .join(', ')}
-            . Enable or reconnect these accounts to resume affected syncs.{' '}
+            . Reconnect these accounts to resume affected syncs.{' '}
             <Link href={index()} className="font-medium underline">
                 Check connected accounts
             </Link>

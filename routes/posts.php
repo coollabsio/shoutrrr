@@ -25,29 +25,25 @@ use App\Models\AccountSet;
 use App\Models\Post;
 use App\Models\PostShare;
 use App\Models\PostTarget;
+use App\Support\UuidKey;
 use Illuminate\Support\Facades\Route;
 
 // Route-model binding runs before WorkspaceMiddleware sets the Context, so scope
 // each lookup to the authed user's current workspace (a foreign id 404s).
-Route::bind('post', fn (string $value): Post => Post::query()
+// UuidKey: Postgres refuses a malformed id, so it must not reach the query.
+Route::bind('post', fn (string $value): Post => UuidKey::findOrFail(Post::query()
     ->where('workspace_id', request()->user()?->current_workspace_id)
-    ->where('status', '!=', PostStatus::Deleted->value)
-    ->whereKey($value)
-    ->firstOrFail());
+    ->where('status', '!=', PostStatus::Deleted->value), $value));
 
-Route::bind('account_set', fn (string $value): AccountSet => AccountSet::query()
-    ->where('workspace_id', request()->user()?->current_workspace_id)
-    ->whereKey($value)
-    ->firstOrFail());
+Route::bind('account_set', fn (string $value): AccountSet => UuidKey::findOrFail(AccountSet::query()
+    ->where('workspace_id', request()->user()?->current_workspace_id), $value));
 
-Route::bind('target', fn (string $value): PostTarget => PostTarget::query()
-    ->whereKey($value)
+Route::bind('target', fn (string $value): PostTarget => UuidKey::findOrFail(PostTarget::query()
     ->whereHas('post', fn ($query) => $query
         ->where('workspace_id', request()->user()?->current_workspace_id)
-        ->whereKey(request()->route('post') instanceof Post ? request()->route('post')->id : request()->route('post')))
-    ->firstOrFail());
+        ->whereKey(request()->route('post') instanceof Post ? request()->route('post')->id : request()->route('post'))), $value));
 
-Route::bind('share', fn (string $value): PostShare => PostShare::query()->whereKey($value)->firstOrFail());
+Route::bind('share', fn (string $value): PostShare => UuidKey::findOrFail(PostShare::query(), $value));
 
 Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::get('analytics', [AnalyticsController::class, 'index'])->middleware('metrics.enabled')->name('analytics.index');

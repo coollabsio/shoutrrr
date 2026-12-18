@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\SentryScrubber;
+
 /**
  * Sentry Laravel SDK configuration file.
  *
@@ -60,6 +62,18 @@ return [
 
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#send_default_pii
     'send_default_pii' => env('SENTRY_SEND_DEFAULT_PII', false),
+
+    // Filters secrets out of the query string of HTTP breadcrumbs (Meta takes tokens there) and drops
+    // the breadcrumb of webhook sends, whose URLs carry secrets. A callable array, not a closure, so
+    // `config:cache` can serialise it.
+    'before_breadcrumb' => [SentryScrubber::class, 'beforeBreadcrumb'],
+
+    // Filters secret call arguments, and leaves the request body and all call arguments out of faults
+    // that have to do with webhooks.
+    'before_send' => [SentryScrubber::class, 'beforeSend'],
+
+    // Filters secrets out of the query string of HTTP spans.
+    'before_send_transaction' => [SentryScrubber::class, 'beforeSendTransaction'],
 
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#ignore_exceptions
     // 'ignore_exceptions' => [],

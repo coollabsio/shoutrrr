@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Concerns\HasWorkspaceScope;
+use App\Concerns\HidesQueryValues;
 use App\Enums\MessageDirection;
 use App\Enums\SendStatus;
 use Carbon\CarbonImmutable;
@@ -41,6 +42,7 @@ class DirectMessage extends Model
     use HasFactory, HasUuids;
 
     use HasWorkspaceScope;
+    use HidesQueryValues;
 
     /**
      * @return array<string, string>

@@ -145,3 +145,43 @@ test('SendReply posts the media reply and marks it sent', function (): void {
     expect($ourRow->fresh()->send_status)->toBe(SendStatus::Sent);
     expect($ourRow->fresh()->remote_reply_id)->toBe('rid');
 });
+
+test('a reply sent in the background holds its media from the start, so no other send can take it', function (): void {
+    Queue::fake();
+
+    $this->postJson(route('engagement.respond', $this->reply), ['text' => 'with pic', 'media' => [$this->media->id]])
+        ->assertCreated();
+    $ourRow = PostTargetReply::withoutGlobalScopes()->where('is_ours', true)->sole();
+
+    expect($this->media->fresh()->post_target_reply_id)->toBe($ourRow->id);
+
+    $this->postJson(route('engagement.respond', $this->reply), ['text' => 'again', 'media' => [$this->media->id]])
+        ->assertJsonValidationErrors('media.0');
+    Queue::assertPushed(SendReply::class, 1);
+});
+
+test('a failed background reply lets go of its media, so the next attempt can use it', function (): void {
+    Queue::fake();
+    $this->postJson(route('engagement.respond', $this->reply), ['text' => 'with pic', 'media' => [$this->media->id]])
+        ->assertCreated();
+    $ourRow = PostTargetReply::withoutGlobalScopes()->where('is_ours', true)->sole();
+
+    (new SendReply($ourRow->id, $this->reply->id, [$this->media->id], 'with pic', Platform::X))
+        ->failed(new RuntimeException('boom'));
+
+    expect($this->media->fresh()->post_target_reply_id)->toBeNull();
+    $this->postJson(route('engagement.respond', $this->reply), ['text' => 'again', 'media' => [$this->media->id]])
+        ->assertCreated();
+});
+
+test('a reply whose job cannot be queued is marked failed instead of sending forever', function (): void {
+    config(['queue.default' => 'unreachable', 'queue.connections.unreachable' => ['driver' => 'no-such-driver']]);
+
+    $this->withoutExceptionHandling();
+    expect(fn () => $this->postJson(route('engagement.respond', $this->reply), ['text' => 'with pic', 'media' => [$this->media->id]]))
+        ->toThrow(InvalidArgumentException::class);
+
+    $ourRow = PostTargetReply::withoutGlobalScopes()->where('is_ours', true)->sole();
+    expect($ourRow->send_status)->toBe(SendStatus::Failed)
+        ->and($this->media->fresh()->post_target_reply_id)->toBeNull();
+});

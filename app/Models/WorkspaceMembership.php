@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Enums\WorkspaceRole;
+use App\Services\Mcp\ConnectedAgents;
 use Database\Factories\WorkspaceMembershipFactory;
 use Illuminate\Database\Eloquent\Attributes\Appends;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -36,7 +37,8 @@ class WorkspaceMembership extends Model
             McpGrantWorkspace::query()
                 ->where('user_id', $membership->user_id)
                 ->where('workspace_id', $membership->workspace_id)
-                ->delete();
+                ->get()
+                ->each(fn (McpGrantWorkspace $grant) => ConnectedAgents::revoke($grant));
         });
     }
 

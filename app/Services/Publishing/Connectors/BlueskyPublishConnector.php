@@ -14,6 +14,7 @@ use App\Enums\UsageCategory;
 use App\Models\ConnectedAccount;
 use App\Models\PostMedia;
 use App\Models\PostTarget;
+use App\Services\Atproto\AtprotoHttp;
 use App\Services\Atproto\DPoP;
 use App\Services\Media\ConvertedVideo;
 use App\Services\Media\GifToMp4ConversionFailed;
@@ -30,7 +31,6 @@ use App\Support\UsageOperation;
 use Closure;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Date;
@@ -45,7 +45,7 @@ class BlueskyPublishConnector implements PublishConnector, RepostConnector
     private const string VIDEO_SERVICE = 'https://video.bsky.app';
 
     public function __construct(
-        private readonly HttpFactory $http,
+        private readonly AtprotoHttp $http,
         private readonly ImageCompressor $imageCompressor,
         private readonly DPoP $dpop,
         private readonly GifToMp4Converter $gifToMp4Converter,

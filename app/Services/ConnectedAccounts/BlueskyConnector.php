@@ -6,7 +6,9 @@ namespace App\Services\ConnectedAccounts;
 
 use App\Dto\ConnectedAccount\ConnectedAccountData;
 use App\Enums\Platform;
-use Illuminate\Http\Client\Factory as HttpFactory;
+use App\Services\Atproto\AtprotoHttp;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use RuntimeException;
 use Throwable;
 
@@ -16,17 +18,15 @@ class BlueskyConnector
 
     private const string APPVIEW = 'https://public.api.bsky.app';
 
-    public function __construct(private readonly HttpFactory $http) {}
+    public function __construct(private readonly AtprotoHttp $http) {}
 
     public function connect(string $identifier, string $appPassword, ?string $pdsUrl = null): ConnectedAccountData
     {
         $identifier = $this->normalizeIdentifier($identifier);
         $pds = $this->resolvePds($identifier, $pdsUrl);
 
-        // Guard the resolved endpoint too (not just a user override) before sending
-        // credentials to it — the DID-document endpoint is attacker-influenceable.
-        $this->assertSafeServiceUrl($pds);
-
+        // AtprotoHttp guards the resolved endpoint too (not just a user override)
+        // before credentials go to it: the DID-document endpoint is attacker-influenceable.
         $sessionResponse = $this->http
             ->timeout(10)
             ->connectTimeout(5)
@@ -47,6 +47,7 @@ class BlueskyConnector
             throw new RuntimeException('Bluesky did not return an account identity.');
         }
 
+        // A redirect off the PDS drops the Authorization header.
         $profileResponse = $this->http
             ->timeout(10)
             ->connectTimeout(5)
@@ -121,45 +122,27 @@ class BlueskyConnector
     }
 
     /**
-     * Reject PDS endpoints that could turn this server into an SSRF proxy: only
-     * https is allowed, and the host must not be localhost or a private/reserved
-     * IP literal. (IP-literal + obvious-host checks only — full DNS-rebinding
-     * defense is out of scope for M1.)
+     * Reject service endpoints that could turn this server into an SSRF proxy:
+     * only https is allowed, and the host must resolve to public addresses only.
      *
      * @throws RuntimeException when the endpoint is not a safe public https URL
      */
     public function assertSafeServiceUrl(string $url): void
     {
-        if (parse_url($url, PHP_URL_SCHEME) !== 'https') {
-            throw new RuntimeException('The Bluesky service URL must use https.');
-        }
-
-        $host = parse_url($url, PHP_URL_HOST);
-
-        if (! is_string($host) || $host === '' || $this->isPrivateHost($host)) {
-            throw new RuntimeException('That Bluesky service URL is not allowed.');
-        }
-    }
-
-    private function isPrivateHost(string $host): bool
-    {
-        $host = strtolower(trim($host, '[]'));
-
-        if ($host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
-            return true;
-        }
-
-        if (filter_var($host, FILTER_VALIDATE_IP)) {
-            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
-        }
-
-        return false;
+        $this->http->assertAllowed($url);
     }
 
     private function resolveHandleToDid(string $handle): ?string
     {
-        $candidates = [self::APPVIEW];
+        $response = $this->http->timeout(5)->connectTimeout(3)->acceptJson()
+            ->get(self::APPVIEW.'/xrpc/com.atproto.identity.resolveHandle', ['handle' => $handle]);
+        $did = $this->didFrom($response);
 
+        if ($did !== null) {
+            return $did;
+        }
+
+        $candidates = [];
         $parts = explode('.', $handle);
         if (count($parts) > 2) {
             $candidates[] = 'https://'.implode('.', array_slice($parts, 1));
@@ -168,25 +151,28 @@ class BlueskyConnector
 
         foreach ($candidates as $service) {
             try {
-                $this->assertSafeServiceUrl($service);
-            } catch (RuntimeException) {
+                $response = $this->http->timeout(5)->connectTimeout(3)->acceptJson()
+                    ->get($service.'/xrpc/com.atproto.identity.resolveHandle', ['handle' => $handle]);
+            } catch (RuntimeException|ConnectionException) {
+                // A refused or unreachable host or redirect hop: try the next candidate.
                 continue;
             }
 
-            $response = $this->http
-                ->timeout(5)
-                ->connectTimeout(3)
-                ->acceptJson()
-                ->get($service.'/xrpc/com.atproto.identity.resolveHandle', ['handle' => $handle]);
+            $did = $this->didFrom($response);
 
-            $did = $response->successful() ? $response->json('did') : null;
-
-            if (is_string($did) && str_starts_with($did, 'did:')) {
+            if ($did !== null) {
                 return $did;
             }
         }
 
         return null;
+    }
+
+    private function didFrom(Response $response): ?string
+    {
+        $did = $response->successful() ? $response->json('did') : null;
+
+        return is_string($did) && str_starts_with($did, 'did:') ? $did : null;
     }
 
     private function normalizeIdentifier(string $identifier): string

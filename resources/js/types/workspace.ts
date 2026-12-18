@@ -23,4 +23,5 @@ export type FlashData = {
     success: string | null;
     error: string | null;
     plainTextApiKey: string | null;
+    webhookSecret: string | null;
 };

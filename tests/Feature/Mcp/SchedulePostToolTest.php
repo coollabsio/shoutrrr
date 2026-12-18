@@ -14,6 +14,7 @@ test('schedule_post sets a future scheduled time', function (): void {
     bindTokenToWorkspace($user, $workspace);
 
     $post = Post::factory()->for($workspace)->create(['status' => PostStatus::Draft->value]);
+    addPublishableTarget($post);
     $when = now()->addDay()->toIso8601String();
 
     $response = ShoutrrrServer::actingAs($user)->tool(SchedulePostTool::class, [

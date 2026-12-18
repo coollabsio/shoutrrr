@@ -5,41 +5,51 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Enums\Platform;
-use App\Support\Concerns\PinsCurlResolution;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Response;
-use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
  * Downloads an MP4 from a user-supplied URL with the same SSRF protections as
- * SafeImageFetcher (scheme allow-list, private-range rejection, IP pinning, no
- * redirects), but capped at the video ceiling and validated by the ISO-BMFF
- * `ftyp` box rather than by image headers.
+ * SafeImageFetcher (scheme allow-list, private-range rejection, IP pinning,
+ * redirects followed only through the same checks, no environment proxy, size
+ * cap enforced while streaming and again while unpacking a body the server
+ * compressed unasked), but capped at the video ceiling and validated by the
+ * ISO-BMFF `ftyp` box rather than by image headers.
  */
 class SafeVideoFetcher
 {
-    use PinsCurlResolution;
-
     /**
-     * One message for refused connections and HTTP errors alike, so the
-     * caller cannot use the fetcher to tell open ports from closed ones.
+     * The most fetch() holds in memory. The video ceiling (1 GiB by default)
+     * is far above memory_limit, and fetch() keeps the whole body as a string,
+     * so it is capped lower; larger videos go through fetchToFile().
      */
-    private const string DOWNLOAD_FAILED = 'Could not download the video.';
+    public const int IN_MEMORY_MAX_BYTES = 32 * 1024 * 1024;
 
-    public function __construct(private readonly HttpFactory $http) {}
+    private readonly PublicUrlGuard $guard;
+
+    private readonly BoundedContentDecoder $decoder;
+
+    public function __construct(private readonly HttpFactory $http, ?PublicUrlGuard $guard = null, ?BoundedContentDecoder $decoder = null)
+    {
+        $this->guard = $guard ?? app(PublicUrlGuard::class);
+        $this->decoder = $decoder ?? app(BoundedContentDecoder::class);
+    }
 
     /**
+     * Download a short clip into memory, up to the video ceiling or
+     * IN_MEMORY_MAX_BYTES, whichever is lower.
+     *
      * @return array{bytes: string, mime: string}
      *
      * @throws RuntimeException if the URL is blocked or the response is not an MP4.
      */
     public function fetch(string $url): array
     {
-        $response = $this->get($url, 20);
+        $ceiling = min($this->ceiling(), self::IN_MEMORY_MAX_BYTES);
 
-        $ceiling = $this->ceiling();
+        $response = $this->get($url, 20, 'Clip exceeds the maximum allowed video size.', $ceiling);
 
         // Check the advertised length BEFORE materialising the body. body()
         // buffers the whole response into a PHP string, so a clip larger than
@@ -52,7 +62,7 @@ class SafeVideoFetcher
             throw new RuntimeException('Clip exceeds the maximum allowed video size.');
         }
 
-        $bytes = $response->body();
+        $bytes = $this->decoder->decode($response->body(), $response->header('Content-Encoding'), $ceiling, 'Clip exceeds the maximum allowed video size.');
 
         // Still check the real length: Content-Length is optional, and a
         // chunked response can omit or understate it.
@@ -78,24 +88,9 @@ class SafeVideoFetcher
     public function fetchToFile(string $url, string $path): void
     {
         $ceiling = $this->ceiling();
-        $tooLarge = false;
 
-        try {
-            $this->get($url, 300, [
-                'sink' => $path,
-                // Abort mid-transfer once the advertised or received size passes the cap.
-                'progress' => static function (int $total, int $received) use ($ceiling, &$tooLarge): void {
-                    if ($total > $ceiling || $received > $ceiling) {
-                        $tooLarge = true;
-
-                        throw new RuntimeException('Video exceeds the maximum allowed video size.');
-                    }
-                },
-            ]);
-        } catch (RuntimeException $e) {
-            // The abort reaches us re-wrapped as a connection error.
-            throw $tooLarge ? new RuntimeException('Video exceeds the maximum allowed video size.') : $e;
-        }
+        $response = $this->get($url, 300, 'Video exceeds the maximum allowed video size.', $ceiling, ['sink' => $path]);
+        $this->decoder->decodeFile($path, $response->header('Content-Encoding'), $ceiling, 'Video exceeds the maximum allowed video size.');
 
         if ((int) filesize($path) > $ceiling) {
             throw new RuntimeException('Video exceeds the maximum allowed video size.');
@@ -113,11 +108,16 @@ class SafeVideoFetcher
     }
 
     /**
+     * The transfer is aborted once the advertised or received size passes the
+     * ceiling. No compressed body is requested and curl does not unpack one (the
+     * caller unpacks it under the same ceiling), and no environment proxy can
+     * bypass the address pin.
+     *
      * @param  array<string, mixed>  $options
      *
      * @throws RuntimeException
      */
-    private function get(string $url, int $timeout, array $options = []): Response
+    private function get(string $url, int $timeout, string $tooLargeMessage, int $ceiling, array $options = []): Response
     {
         $scheme = parse_url($url, PHP_URL_SCHEME);
         if (! in_array($scheme, ['http', 'https'], true)) {
@@ -129,29 +129,35 @@ class SafeVideoFetcher
             throw new RuntimeException('Video URL has no host.');
         }
 
-        $host = strtolower(trim($rawHost, '[]'));
-        $ips = PublicIp::resolve($host);
+        $transport = $this->guard->requestOptions($url);
+
+        $tooLarge = false;
 
         try {
             $response = $this->http
                 ->timeout($timeout)
                 ->connectTimeout(5)
+                ->withMiddleware($this->guard->middleware())
                 ->withOptions([
-                    'allow_redirects' => false,
-                    'curl' => $this->pinnedResolution($host, (string) $scheme, $url, $ips),
+                    ...$transport,
+                    ...$this->guard->redirectOptions(),
+                    'progress' => static function (int $total, int $received) use ($ceiling, $tooLargeMessage, &$tooLarge): void {
+                        if ($total > $ceiling || $received > $ceiling) {
+                            $tooLarge = true;
+
+                            throw new RuntimeException($tooLargeMessage);
+                        }
+                    },
                     ...$options,
                 ])
                 ->get($url);
-        } catch (ConnectionException $e) {
-            Log::info('Video download failed to connect.', ['url' => $url, 'error' => $e->getMessage()]);
-
-            throw new RuntimeException(self::DOWNLOAD_FAILED);
+        } catch (ConnectionException) {
+            // The abort above reaches us re-wrapped as a connection error.
+            throw new RuntimeException($tooLarge ? $tooLargeMessage : 'Could not connect to the video host.');
         }
 
         if (! $response->successful()) {
-            Log::info('Video download returned an error status.', ['url' => $url, 'status' => $response->status()]);
-
-            throw new RuntimeException(self::DOWNLOAD_FAILED);
+            throw new RuntimeException('Could not download the clip (HTTP '.$response->status().').');
         }
 
         return $response;

@@ -100,7 +100,7 @@ test('agentic home shows setup until sync or an assistant has posted', function 
         );
 });
 
-test('agentic home shows recent posts once an assistant or sync has posted', function () {
+test('agentic home shows recent posts once sync has posted', function () {
     $workspace = Workspace::factory()->create();
     $user = User::factory()->create(['current_workspace_id' => $workspace->id]);
     WorkspaceMembership::factory()->owner()->create([
@@ -120,10 +120,10 @@ test('agentic home shows recent posts once an assistant or sync has posted', fun
         ->get(route('agentic.home'))
         ->assertInertia(fn (Assert $page) => $page->where('recent_posts', null));
 
-    $agentPost = Post::factory()->create([
+    $syncPost = Post::factory()->create([
         'workspace_id' => $workspace->id,
         'author_id' => $user->id,
-        'origin' => PostOrigin::Agent,
+        'origin' => PostOrigin::Sync,
         'status' => PostStatus::Scheduled,
     ]);
 
@@ -131,30 +131,9 @@ test('agentic home shows recent posts once an assistant or sync has posted', fun
         ->get(route('agentic.home'))
         ->assertInertia(fn (Assert $page) => $page
             ->has('recent_posts', 2)
-            ->where('recent_posts.0.id', $agentPost->id)
-            ->where('recent_posts.0.origin', 'agent')
+            ->where('recent_posts.0.id', $syncPost->id)
+            ->where('recent_posts.0.origin', 'sync')
             ->where('recent_posts.1.id', $composed->id)
-        );
-});
-
-test('agentic settings show the MCP endpoint and REST API examples', function () {
-    $workspace = Workspace::factory()->create();
-    $user = User::factory()->create(['current_workspace_id' => $workspace->id]);
-    WorkspaceMembership::factory()->owner()->create([
-        'workspace_id' => $workspace->id,
-        'user_id' => $user->id,
-    ]);
-
-    $this->actingAs($user)
-        ->get(route('agentic-settings.edit'))
-        ->assertOk()
-        ->assertInertia(fn (Assert $page) => $page
-            ->component('settings/agentic')
-            ->where('mcp.endpoint', url('/mcp'))
-            ->where('api.base_url', url('/api/v1'))
-            ->where('agent_connected', false)
-            ->has('api.publish_example')
-            ->has('api.schedule_example')
         );
 });
 

@@ -9,6 +9,7 @@ use App\Models\Post;
 use App\Models\PostMedia;
 use App\Models\PostMediaPlacement;
 use App\Models\PostTarget;
+use App\Services\Posts\PostReadiness;
 use App\Services\Posts\PostSplitter;
 
 final class PostView
@@ -63,6 +64,7 @@ final class PostView
                     'error_message' => $target->error_message,
                     'attempts' => $target->attempts,
                     'remote_id' => $target->remote_id,
+                    'url' => PostPermalink::for($target->platform, $target->account?->handle, $target->remote_id),
                     'issues' => $splitter->validateSections(
                         $target->sections,
                         $target->platform,
@@ -77,6 +79,21 @@ final class PostView
                 'segment_ref' => $placement->segment_ref,
                 'position' => $placement->position,
             ])->values()->all() ?? [],
+        ];
+    }
+
+    /**
+     * The post view plus its publish readiness, for API and MCP single-post
+     * responses. Kept separate from make() so web payloads and list views don't
+     * pay for the precheck.
+     *
+     * @return array<string, mixed>
+     */
+    public static function withReadiness(Post $post): array
+    {
+        return [
+            ...self::make($post),
+            'readiness' => app(PostReadiness::class)->for($post),
         ];
     }
 

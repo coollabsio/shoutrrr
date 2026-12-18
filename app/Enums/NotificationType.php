@@ -12,6 +12,7 @@ enum NotificationType: string
     case AccountNeedsAttention = 'account_needs_attention';
     case NewReplies = 'new_replies';
     case ReplyFailed = 'reply_failed';
+    case WebhookDisabled = 'webhook_disabled';
 
     /**
      * Events whose in-app delivery is mandatory — the preferences matrix may not
@@ -20,7 +21,7 @@ enum NotificationType: string
     public function inAppAlwaysOn(): bool
     {
         return match ($this) {
-            self::PublishFailed, self::WorkspaceInvite, self::AccountNeedsAttention, self::ReplyFailed => true,
+            self::PublishFailed, self::WorkspaceInvite, self::AccountNeedsAttention, self::ReplyFailed, self::WebhookDisabled => true,
             default => false,
         };
     }
@@ -28,7 +29,7 @@ enum NotificationType: string
     public function emailOnByDefault(): bool
     {
         return match ($this) {
-            self::PublishFailed, self::WorkspaceInvite, self::AccountNeedsAttention, self::ReplyFailed => true,
+            self::PublishFailed, self::WorkspaceInvite, self::AccountNeedsAttention, self::ReplyFailed, self::WebhookDisabled => true,
             default => false,
         };
     }

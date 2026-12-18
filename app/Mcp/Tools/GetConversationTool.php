@@ -4,43 +4,52 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
-use App\Mcp\Tools\Concerns\OpensInbox;
+use App\Mcp\Schemas\MessageOutputSchema;
+use App\Mcp\Tools\Concerns\HandlesMessageActions;
+use App\Mcp\Tools\Concerns\RequiresMessages;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
-use App\Models\DirectMessage;
-use App\Support\ConversationListItem;
-use App\Support\MessageListItem;
+use App\Models\Conversation;
+use App\Services\Messaging\ConversationResponses;
+use App\Support\ConversationView;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
-use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Name('get_conversation')]
-#[Description('Get one direct-message conversation and its full thread, oldest message first. Messages with is_ours=true were sent by the workspace. Does not mark the conversation read; use mark_conversation_read for that.')]
+#[Description('Get one direct-message conversation and a page of its messages, oldest first within the page; pass next_cursor as cursor for older messages. Reading does not mark the conversation read; use mark_conversation_read.')]
+#[IsReadOnly]
 class GetConversationTool extends WorkspaceTool
 {
-    use OpensInbox;
+    use HandlesMessageActions;
+    use RequiresMessages;
 
-    public function handle(Request $request): Response
+    public function handle(Request $request, ConversationResponses $responses): Response|ResponseFactory
     {
-        $conversation = $this->openConversation($request);
-
-        if ($conversation instanceof Response) {
-            return $conversation;
+        if ($this->bindWorkspace($request) === null) {
+            return Response::error(self::NOT_BOUND);
         }
 
-        $messages = $conversation->messages()
-            ->with('media')
-            ->orderBy('remote_created_at')
-            ->get()
-            ->map(fn (DirectMessage $message): array => MessageListItem::make($message))
-            ->all();
+        $validated = $request->validate([
+            'conversation_id' => ['required', 'string'],
+            ...ConversationResponses::pageRules(),
+        ]);
+        $conversation = $this->findConversation($request);
 
-        return Response::text(json_encode([
-            'conversation' => ConversationListItem::make($conversation),
-            'messages' => $messages,
-        ], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+        if (! $conversation instanceof Conversation) {
+            return Response::error(self::CONVERSATION_NOT_FOUND);
+        }
+
+        $page = $responses->messages($conversation, $validated);
+
+        return Response::structured([
+            'conversation' => ConversationView::make($conversation),
+            'messages' => $page['data'],
+            'next_cursor' => $page['next_cursor'],
+            'has_more' => $page['has_more'],
+        ]);
     }
 
     /**
@@ -49,7 +58,22 @@ class GetConversationTool extends WorkspaceTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'conversation_id' => $schema->string()->description('Id of the conversation, from list_conversations.')->required(),
+            'conversation_id' => MessageOutputSchema::conversationId($schema),
+            'limit' => $schema->integer()->description('Messages per page (1-100, default 25).'),
+            'cursor' => $schema->string()->description('next_cursor from the previous call, for older messages. Omit for the latest page.'),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'conversation' => MessageOutputSchema::conversation($schema)->required(),
+            'messages' => $schema->array()->items(MessageOutputSchema::message($schema))->required(),
+            'next_cursor' => $schema->string()->nullable()->description('Pass as cursor for older messages; null when there are none.'),
+            'has_more' => $schema->boolean()->required(),
         ];
     }
 }

@@ -13,7 +13,7 @@ class EnsureEngagementEnabled
 {
     public function handle(Request $request, Closure $next): Response
     {
-        abort_unless(app(InstanceSettings::class)->engagementEnabled(), 404);
+        abort_unless(app(InstanceSettings::class)->engagementEnabled(), 404, 'Comments are disabled on this instance.');
 
         return $next($request);
     }

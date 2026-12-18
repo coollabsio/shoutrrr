@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Post;
 use App\Models\PostMedia;
 use App\Services\Posts\MediaStorageService;
+use App\Support\UuidKey;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
@@ -70,10 +71,32 @@ class MediaController extends Controller
      * Step 2 of the video upload: confirms the object `PUT` to the signed URL,
      * checks it is an MP4 under the size ceiling, and adds it to the media
      * library. Returns the same shape as `POST /media`.
+     *
+     * Alternatively send `url` (a public MP4) instead of `key`: the server
+     * fetches and probes it, and a fetch or probe failure returns 422.
      */
-    public function storeVideo(Request $request): JsonResponse
+    public function storeVideo(Request $request, MediaStorageService $media): JsonResponse
     {
         $this->authorize('create', Post::class);
+
+        if ($request->has('url')) {
+            $validated = $request->validate([
+                'url' => ['required', 'url'],
+                'alt_text' => ['nullable', 'string', 'max:1000'],
+            ]);
+
+            try {
+                $stored = $media->storeVideoFromUrl((string) Context::get('workspace_id'), $validated['url']);
+            } catch (RuntimeException $e) {
+                abort(422, $e->getMessage());
+            }
+
+            if (isset($validated['alt_text'])) {
+                $stored->forceFill(['alt_text' => $validated['alt_text']])->save();
+            }
+
+            return $this->createdMedia($stored);
+        }
 
         $validated = $request->validate([
             'key' => ['required', 'string'],
@@ -89,12 +112,26 @@ class MediaController extends Controller
         return $this->createdMedia($stored);
     }
 
+    /**
+     * Remove an upload or a draft's media. Returns 409 when the media belongs to a
+     * post that is publishing or was sent, or went out with a reply or message.
+     */
     public function destroy(string $mediaId): JsonResponse
     {
-        $model = PostMedia::query()->whereKey($mediaId)
-            ->firstOr(fn () => abort(404, 'No media with that id exists in this workspace.'));
+        $this->authorize('create', Post::class);
 
-        $model->delete();
+        $model = UuidKey::find(PostMedia::query(), $mediaId)
+            ?? abort(404, 'No media with that id exists in this workspace.');
+
+        // Attached media is part of its post, so it takes the same right as editing the post.
+        $post = $model->post_id === null ? null : Post::query()->whereKey($model->post_id)->first();
+        if ($post !== null) {
+            $this->authorize('update', $post);
+        }
+
+        if (($refusal = $model->removeUnlessRefused($model->post_id)) !== null) {
+            abort(409, $refusal);
+        }
 
         return response()->json(['deleted' => true, 'id' => $mediaId]);
     }

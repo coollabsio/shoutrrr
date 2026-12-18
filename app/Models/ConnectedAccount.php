@@ -8,11 +8,13 @@ use App\Concerns\HasWorkspaceScope;
 use App\Enums\ConnectedAccountStatus;
 use App\Enums\MetricsStatus;
 use App\Enums\Platform;
+use App\Events\ConnectedAccountNeedsAttention;
 use App\Notifications\AccountNeedsAttentionNotification;
 use Carbon\CarbonImmutable;
 use Database\Factories\ConnectedAccountFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -39,6 +41,7 @@ use Override;
  * @property CarbonImmutable|null $last_refreshed_at
  * @property CarbonImmutable|null $refresh_failed_at
  * @property string|null $refresh_failure_reason
+ * @property CarbonImmutable|null $server_refused_since
  * @property CarbonImmutable|null $metrics_captured_at
  * @property MetricsStatus|null $metrics_status
  * @property CarbonImmutable|null $engagement_rate_limited_until
@@ -60,6 +63,7 @@ use Override;
     'last_refreshed_at',
     'refresh_failed_at',
     'refresh_failure_reason',
+    'server_refused_since',
     'metrics_captured_at',
     'metrics_status',
     'engagement_rate_limited_until',
@@ -76,6 +80,10 @@ class ConnectedAccount extends Model
             if (! $account->wasChanged('status') || $account->status !== ConnectedAccountStatus::NeedsAttention) {
                 return;
             }
+
+            // A copy, because inside a transaction the event waits for the commit and the
+            // caller can change its model meanwhile.
+            ConnectedAccountNeedsAttention::dispatch($account->withoutRelations());
 
             $workspace = Workspace::query()->find($account->workspace_id);
             $recipientIds = array_unique(array_filter([
@@ -112,11 +120,23 @@ class ConnectedAccount extends Model
             'token_expires_at' => 'immutable_datetime',
             'last_refreshed_at' => 'immutable_datetime',
             'refresh_failed_at' => 'immutable_datetime',
+            'server_refused_since' => 'immutable_datetime',
             'metrics_captured_at' => 'immutable_datetime',
             'metrics_status' => MetricsStatus::class,
             'engagement_rate_limited_until' => 'immutable_datetime',
             'messaging_rate_limited_until' => 'immutable_datetime',
         ];
+    }
+
+    /**
+     * The column is a varchar(255). Postgres and MySQL refuse a longer value, and the
+     * account would never be flagged, so a long platform error is cut here.
+     *
+     * @return Attribute<string|null, string|null>
+     */
+    protected function refreshFailureReason(): Attribute
+    {
+        return Attribute::set(static fn (?string $reason): ?string => $reason === null ? null : mb_strimwidth($reason, 0, 250, '...'));
     }
 
     public function maxTextLength(): int

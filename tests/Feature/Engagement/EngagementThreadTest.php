@@ -3,6 +3,7 @@
 use App\Enums\Platform;
 use App\Enums\ReplyStatus;
 use App\Enums\WorkspaceRole;
+use App\Http\Controllers\Engagement\EngagementController;
 use App\Models\ConnectedAccount;
 use App\Models\Post;
 use App\Models\PostTarget;
@@ -10,7 +11,6 @@ use App\Models\PostTargetReply;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
-use App\Services\Engagement\ReplyInbox;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
@@ -312,7 +312,7 @@ test('mark read updates the base reply thread with a single bulk query', functio
 
     $updateQueries = [];
     DB::listen(function ($query) use (&$updateQueries): void {
-        if (str_starts_with(strtolower($query->sql), 'update "post_target_replies"')) {
+        if (str_starts_with(strtolower(unquotedSql($query->sql)), 'update post_target_replies')) {
             $updateQueries[] = $query->sql;
         }
     });
@@ -342,7 +342,7 @@ test('archive updates the base reply thread with a single bulk query', function 
 
     $updateQueries = [];
     DB::listen(function ($query) use (&$updateQueries): void {
-        if (str_starts_with(strtolower($query->sql), 'update "post_target_replies"')) {
+        if (str_starts_with(strtolower(unquotedSql($query->sql)), 'update post_target_replies')) {
             $updateQueries[] = $query->sql;
         }
     });
@@ -408,13 +408,13 @@ test('base reply lookup reuses the remote reply index for one collection', funct
         }
     };
 
-    $method = new ReflectionMethod(ReplyInbox::class, 'baseReplyFor');
+    $method = new ReflectionMethod(EngagementController::class, 'baseReplyFor');
     $method->setAccessible(true);
 
-    $inbox = app(ReplyInbox::class);
+    $controller = app(EngagementController::class);
 
-    expect($method->invoke($inbox, $child, $targetReplies)->is($base))->toBeTrue();
-    expect($method->invoke($inbox, $base, $targetReplies)->is($base))->toBeTrue();
-    expect($method->invoke($inbox, $child, $targetReplies)->is($base))->toBeTrue();
+    expect($method->invoke($controller, $child, $targetReplies)->is($base))->toBeTrue();
+    expect($method->invoke($controller, $base, $targetReplies)->is($base))->toBeTrue();
+    expect($method->invoke($controller, $child, $targetReplies)->is($base))->toBeTrue();
     expect($targetReplies->keyByCalls)->toBe(1);
 });

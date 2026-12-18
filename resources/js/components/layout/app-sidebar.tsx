@@ -34,6 +34,7 @@ import {
     Sun,
     User,
     Users,
+    Webhook,
     Wrench,
 } from '@/components/ui/icons';
 import { Kbd } from '@/components/ui/kbd';
@@ -102,7 +103,9 @@ export const instanceSettingsLabel = 'Instance settings';
 const workspaceSettingsIcons: Record<WorkspaceSettingsNavKey, IconComponent> = {
     overview: Settings,
     members: Users,
+    agents: Bot,
     apiKeys: KeyRound,
+    webhooks: Webhook,
     subscription: CreditCard,
 };
 
@@ -120,7 +123,6 @@ const accountSettingsIcons: Record<AccountSettingsNavKey, IconComponent> = {
     connections: Plug,
     appearance: Sun,
     notifications: Bell,
-    agentic: Bot,
 };
 
 const versionBadgeClassName =

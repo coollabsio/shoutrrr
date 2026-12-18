@@ -77,5 +77,6 @@ test('replaceBeautified swaps the composed file and settings but keeps the sourc
     Storage::disk('public')->assertExists($sourcePath);
     expect($updated->path)->not->toBe($oldPath)
         ->and($updated->source_path)->toBe($sourcePath)
-        ->and($updated->edit_settings)->toBe(['version' => 1, 'padding' => 99]);
+        // toEqual: MySQL keeps the keys of a JSON object in an order of its own.
+        ->and($updated->edit_settings)->toEqual(['version' => 1, 'padding' => 99]);
 });

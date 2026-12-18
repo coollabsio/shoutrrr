@@ -5,18 +5,21 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1;
 
 use App\Dto\Post\DraftData;
-use App\Enums\PostFormat;
 use App\Enums\PostStatus;
 use App\Http\Controllers\Api\V1\Concerns\ResolvesWorkspacePost;
 use App\Http\Controllers\Controller;
-use App\Jobs\DeletePostTarget;
+use App\Mcp\Schemas\PostInputSchema;
 use App\Models\Post;
-use App\Models\PostTarget;
 use App\Models\User;
+use App\Services\Analytics\AnalyticsReport;
 use App\Services\Posts\DraftService;
+use App\Services\Posts\PostDeleter;
+use App\Services\Posts\PostNotEditableException;
+use App\Services\Posts\PostReadiness;
 use App\Services\Posts\PostStaleWriteException;
+use App\Support\ApiCursor;
 use App\Support\CursorPage;
-use App\Support\PostComposerInput;
+use App\Support\PostFormatGuard;
 use App\Support\PostListItem;
 use App\Support\PostView;
 use Illuminate\Http\JsonResponse;
@@ -31,9 +34,10 @@ class PostsController extends Controller
     public function index(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'status' => ['nullable', 'string', 'in:draft,scheduled,publishing,published,partial,failed,deleted'],
+            'status' => ['nullable', Rule::enum(PostStatus::class)],
             'q' => ['nullable', 'string', 'max:200'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'cursor' => ['nullable', 'string'],
         ]);
 
         $paginator = Post::query()
@@ -41,7 +45,7 @@ class PostsController extends Controller
             ->when($validated['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
             ->when($validated['q'] ?? null, fn ($query, $q) => $query->whereLike('base_text', "%{$q}%"))
             ->orderBy('id', 'desc')
-            ->cursorPaginate($validated['per_page'] ?? 25)
+            ->cursorPaginate($validated['per_page'] ?? 25, ['*'], 'cursor', ApiCursor::check($validated['cursor'] ?? null, ['id' => ApiCursor::UUID]))
             ->through(fn (Post $post): array => PostListItem::make($post));
 
         return response()->json(CursorPage::make($paginator));
@@ -51,54 +55,46 @@ class PostsController extends Controller
     {
         $model = $this->findPostOrFail($id);
 
-        return response()->json(['post' => PostView::make($model->load(['targets.account', 'media']))]);
+        return response()->json(['post' => PostView::withReadiness($model->load(['targets.account', 'media']))]);
+    }
+
+    /**
+     * Check whether a post can publish.
+     *
+     * Returns the same `readiness` block every single-post response carries:
+     * `publishable`, post-level `issues`, and `blocked` accounts with their
+     * issue codes and a human-readable message. Post-level issues are
+     * `no_targets`, `publishing`, `published`, `deleted`, and `nothing_to_send`
+     * (every account already has the post or was skipped).
+     */
+    public function check(string $id, PostReadiness $readiness): JsonResponse
+    {
+        $model = $this->findPostOrFail($id);
+
+        return response()->json(['readiness' => $readiness->for($model)]);
+    }
+
+    public function metrics(string $id, AnalyticsReport $report): JsonResponse
+    {
+        $model = $this->findPostOrFail($id);
+
+        return response()->json(['post_id' => $model->id, 'targets' => $report->postMetrics($model)]);
     }
 
     public function store(Request $request, DraftService $drafts): JsonResponse
     {
         $this->authorize('create', Post::class);
 
-        $validated = $request->validate([
-            'base_text' => ['present', 'nullable', 'string'],
-            'segments' => ['array'],
-            'segments.*' => ['string'],
-            'mentions' => ['array'],
-            'mentions.*.id' => ['required', 'string'],
-            'mentions.*.label' => ['required', 'string'],
-            'mentions.*.handles' => ['array'],
-            'mentions.*.handles.x' => ['nullable', 'string'],
-            'mentions.*.handles.bluesky' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin_urn' => ['nullable', 'string', 'max:255'],
-            'destination' => ['required', 'array'],
-            'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
-            'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
-            'targets' => ['array'],
-            'targets.*.connected_account_id' => ['required', 'string'],
-            'targets.*.format' => ['nullable', Rule::enum(PostFormat::class)],
-            'auto_repost' => ['sometimes', 'nullable', 'boolean'],
-        ]);
+        $validated = $request->validate(PostInputSchema::rules());
 
-        PostComposerInput::ensureFormatsSupported($validated['targets'] ?? []);
+        PostFormatGuard::ensureSupported($validated['targets'] ?? []);
 
         /** @var User $user */
         $user = $request->user();
 
-        $segments = isset($validated['segments']) && $validated['segments'] !== []
-            ? array_values($validated['segments'])
-            : [(string) ($validated['base_text'] ?? '')];
+        $post = $drafts->createDraftWithContent((string) Context::get('workspace_id'), $user, DraftData::fromArray($validated));
 
-        $post = $drafts->createDraft(
-            (string) Context::get('workspace_id'),
-            $user,
-            $validated['destination'],
-            $segments,
-            $validated['mentions'] ?? [],
-            $validated['auto_repost'] ?? null,
-            DraftData::fromArray($validated),
-        );
-
-        return response()->json(['post' => PostView::make($post->fresh(['targets.account', 'media']))], 201);
+        return response()->json(['post' => PostView::withReadiness($post->fresh(['targets.account', 'media']))], 201);
     }
 
     public function update(Request $request, string $id, DraftService $drafts): JsonResponse
@@ -107,65 +103,29 @@ class PostsController extends Controller
         $this->authorize('update', $model);
 
         $validated = $request->validate([
-            'base_text' => ['present', 'nullable', 'string'],
-            'segments' => ['array'],
-            'segments.*' => ['string'],
-            'mentions' => ['array'],
-            'mentions.*.id' => ['required', 'string'],
-            'mentions.*.label' => ['required', 'string'],
-            'mentions.*.handles' => ['array'],
-            'mentions.*.handles.x' => ['nullable', 'string'],
-            'mentions.*.handles.bluesky' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin' => ['nullable', 'string'],
-            'mentions.*.handles.linkedin_urn' => ['nullable', 'string', 'max:255'],
-            'destination' => ['required', 'array'],
-            'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
-            'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
-            'targets' => ['array'],
-            'targets.*.connected_account_id' => ['required', 'string'],
-            'targets.*.auto_split' => ['boolean'],
-            'targets.*.format' => ['nullable', Rule::enum(PostFormat::class)],
-            'targets.*.content_override' => ['nullable', 'array'],
-            'targets.*.content_override.text' => ['nullable', 'string'],
-            'targets.*.content_override.media_ids' => ['array'],
-            'targets.*.content_override.media_ids.*' => ['string'],
-            'media_ids' => ['array'],
-            'media_ids.*' => ['string'],
-            'auto_repost' => ['sometimes', 'nullable', 'boolean'],
+            ...PostInputSchema::rules(),
             'expected_updated_at' => ['nullable', 'string'],
         ]);
 
-        PostComposerInput::ensureFormatsSupported($validated['targets'] ?? []);
+        PostFormatGuard::ensureSupported($validated['targets'] ?? []);
 
         try {
             $updated = $drafts->updateDraft($model, DraftData::fromArray($validated));
-        } catch (PostStaleWriteException $e) {
+        } catch (PostNotEditableException|PostStaleWriteException $e) {
             abort(409, $e->getMessage());
         }
 
-        return response()->json(['post' => PostView::make($updated->fresh(['targets.account', 'media']))]);
+        return response()->json(['post' => PostView::withReadiness($updated->fresh(['targets.account', 'media']))]);
     }
 
-    public function destroy(string $id): JsonResponse
+    public function destroy(string $id, PostDeleter $deleter): JsonResponse
     {
         $model = $this->findPostOrFail($id);
         $this->authorize('delete', $model);
 
-        $hadBeenPublished = in_array($model->status, [PostStatus::Published, PostStatus::Partial, PostStatus::Failed], true);
-
-        $model->loadMissing('targets');
-
-        if (! $hadBeenPublished) {
-            $model->delete();
-
+        if (! $deleter->delete($model)) {
             return response()->json(['deleted' => true, 'remote' => false]);
         }
-
-        $model->targets
-            ->filter(fn (PostTarget $t): bool => $t->remote_id !== null)
-            ->each(fn (PostTarget $t) => DeletePostTarget::dispatch($t));
-
-        $model->forceFill(['status' => PostStatus::Deleted->value, 'deleted_at' => now()])->save();
 
         return response()->json(['deleted' => true, 'remote' => true, 'message' => 'Remote deletion queued for published targets.']);
     }

@@ -16,6 +16,6 @@ final readonly class FetchedMessage
         public ?string $authorRemoteId,
         public ?string $text,
         public array $attachments,
-        public CarbonImmutable $remoteCreatedAt,
+        public ?CarbonImmutable $remoteCreatedAt,
     ) {}
 }

@@ -5,65 +5,55 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Dto\Post\DraftData;
+use App\Mcp\Schemas\PostInputSchema;
+use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
+use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\User;
 use App\Services\Posts\DraftService;
-use App\Support\PostComposerInput;
-use App\Support\PostView;
+use App\Support\PostFormatGuard;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
-use Illuminate\Validation\Rule;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
-use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
-#[Name('create_post')]
-#[Description('Create a new draft post in the bound workspace. Destination kind is all (every connected account), set (an account set id), or account (a single connected account id). Supports threads (segments), media, mentions, and per-account targets (auto_split, format, content_override).')]
+#[Description('Create a new draft post in the bound workspace, with its text or thread segments, attached media and per-account overrides in one call. Destination kind is all (every connected account), set (an account set id), or account (a single connected account id). The result includes readiness: whether it can publish now and what blocks it.')]
+#[IsDestructive(false)]
 class CreatePostTool extends WorkspaceTool
 {
-    public function handle(Request $request, DraftService $drafts): Response
+    use WritesWorkspace;
+
+    public function handle(Request $request, DraftService $drafts): Response|ResponseFactory
     {
         $workspaceId = $this->bindWorkspace($request);
         if ($workspaceId === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
         }
 
-        if ($denied = $this->authorize($request, 'create', Post::class)) {
+        if ($denied = $this->requireWriteAccess($request)) {
             return $denied;
         }
 
-        $validated = $request->validate([
-            'base_text' => ['present', 'nullable', 'string'],
-            ...PostComposerInput::contentRules(),
-            'destination' => ['required', 'array'],
-            'destination.kind' => ['required', Rule::in(['all', 'set', 'account'])],
-            'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
-            ...PostComposerInput::targetRules(),
-            'auto_repost' => ['sometimes', 'nullable', 'boolean'],
-        ]);
+        return $this->idempotent($request, function () use ($request, $drafts, $workspaceId): array|Response {
+            if ($denied = $this->authorize($request, 'create', Post::class)) {
+                return $denied;
+            }
 
-        PostComposerInput::ensureFormatsSupported($validated['targets'] ?? []);
+            $validated = $request->validate(PostInputSchema::rules());
 
-        /** @var User $user */
-        $user = $request->user();
+            PostFormatGuard::ensureSupported($validated['targets'] ?? []);
 
-        $segments = isset($validated['segments']) && $validated['segments'] !== []
-            ? array_values($validated['segments'])
-            : [(string) ($validated['base_text'] ?? '')];
+            /** @var User $user */
+            $user = $request->user();
 
-        $post = $drafts->createDraft(
-            $workspaceId,
-            $user,
-            $validated['destination'],
-            $segments,
-            $validated['mentions'] ?? [],
-            $validated['auto_repost'] ?? null,
-            DraftData::fromArray($validated),
-        );
+            $post = $drafts->createDraftWithContent($workspaceId, $user, DraftData::fromArray($validated));
 
-        return Response::text(json_encode(PostView::make($post->fresh(['targets.account', 'media'])), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+            return $this->postPayload($post);
+        });
     }
 
     /**
@@ -71,15 +61,14 @@ class CreatePostTool extends WorkspaceTool
      */
     public function schema(JsonSchema $schema): array
     {
-        return [
-            'base_text' => $schema->string()->description('The post body text (ignored when segments is non-empty). Use {{mention:id}} tokens for platform-specific mentions.'),
-            ...PostComposerInput::contentSchema($schema),
-            'destination' => $schema->object([
-                'kind' => $schema->string()->enum(['all', 'set', 'account'])->required(),
-                'id' => $schema->string()->description('Account set id (kind=set) or connected account id (kind=account).'),
-            ])->description('Where to post.')->required(),
-            'targets' => PostComposerInput::targetsSchema($schema),
-            'auto_repost' => $schema->boolean()->description('Per-post auto-boost override: true always reshares, false never does, omit or null for each account\'s automatic performance gate.'),
-        ];
+        return PostInputSchema::properties($schema);
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return PostOutputSchema::properties($schema);
     }
 }

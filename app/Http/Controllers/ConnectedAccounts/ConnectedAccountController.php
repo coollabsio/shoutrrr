@@ -4,21 +4,26 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\ConnectedAccounts;
 
+use App\Enums\ConnectedAccountStatus;
 use App\Enums\Platform;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ConnectedAccount\UpdateAutoRepostRequest;
 use App\Models\ConnectedAccount;
 use App\Services\ConnectedAccounts\AccountConnectionService;
 use App\Services\ConnectedAccounts\BlueskyConnector;
-use App\Services\ConnectedAccounts\ConnectedAccountSettings;
 use App\Services\ConnectedAccounts\DiscordConnector;
-use App\Services\ConnectedAccounts\XAccountTierRefresher;
+use App\Services\ConnectedAccounts\XAccountCapabilities;
+use App\Services\Publishing\TokenManager;
 use App\Support\InstanceSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
 use RuntimeException;
+use Throwable;
 
 class ConnectedAccountController extends Controller
 {
@@ -26,7 +31,8 @@ class ConnectedAccountController extends Controller
         private readonly BlueskyConnector $connector,
         private readonly DiscordConnector $discord,
         private readonly AccountConnectionService $connections,
-        private readonly XAccountTierRefresher $xTiers,
+        private readonly XAccountCapabilities $xCapabilities,
+        private readonly TokenManager $tokens,
     ) {}
 
     public function index(Request $request): Response
@@ -198,20 +204,37 @@ class ConnectedAccountController extends Controller
         return redirect()->route('accounts.index')->with('success', 'Account reconnected.');
     }
 
-    public function makeDefault(Request $request, ConnectedAccount $account, ConnectedAccountSettings $settings): RedirectResponse
+    public function makeDefault(Request $request, ConnectedAccount $account): RedirectResponse
     {
         $request->user()->can('update', $account) ?: abort(403);
 
-        $settings->makeDefault($account);
+        $workspace = $request->user()->currentWorkspace()->firstOrFail();
+
+        $workspace->forceFill([
+            'default_connected_account_id' => $account->id,
+        ])->save();
 
         return redirect()->route('accounts.index')->with('success', "{$account->handle} is now the default account.");
     }
 
-    public function toggle(Request $request, ConnectedAccount $account, ConnectedAccountSettings $settings): RedirectResponse
+    public function toggle(Request $request, ConnectedAccount $account): RedirectResponse
     {
         $request->user()->can('update', $account) ?: abort(403);
 
-        $settings->setEnabled($account, $account->isDisabled());
+        DB::transaction(function () use ($request, $account): void {
+            $disabling = ! $account->isDisabled();
+
+            $account->forceFill([
+                'disabled_at' => $disabling ? Date::now() : null,
+            ])->save();
+
+            if ($disabling) {
+                $workspace = $request->user()->currentWorkspace()->first();
+                if ($workspace?->default_connected_account_id === $account->id) {
+                    $workspace->forceFill(['default_connected_account_id' => null])->save();
+                }
+            }
+        });
 
         $message = $account->isDisabled()
             ? "{$account->handle} is disabled."
@@ -220,15 +243,32 @@ class ConnectedAccountController extends Controller
         return redirect()->route('accounts.index')->with('success', $message);
     }
 
-    public function autoRepost(UpdateAutoRepostRequest $request, ConnectedAccount $account, ConnectedAccountSettings $settings): RedirectResponse
+    public function autoRepost(UpdateAutoRepostRequest $request, ConnectedAccount $account): RedirectResponse
     {
         $validated = $request->validated();
 
-        $settings->setAutoRepost(
-            $account,
-            (bool) $validated['enabled'],
-            isset($validated['min_percentile']) ? (float) $validated['min_percentile'] : null,
-        );
+        // Only meaningful on platforms with a native repost API.
+        $enabled = $account->platform->supportsRepost() && (bool) $validated['enabled'];
+
+        $updates = array_filter([
+            'enabled' => $enabled,
+            'min_percentile' => isset($validated['min_percentile']) ? (float) $validated['min_percentile'] : null,
+        ], fn ($value): bool => $value !== null);
+
+        // Read-modify-write at both levels: never overwrite the whole capabilities
+        // array, and never clobber a previously stored min_percentile when a
+        // request (e.g. a disable toggle) omits it. Serialize against concurrent
+        // capability writers (e.g. an X tier refresh) by locking the row for the
+        // read-modify-write so one save can't clobber the other's JSON column.
+        DB::transaction(function () use ($account, $updates): void {
+            $locked = ConnectedAccount::query()->lockForUpdate()->findOrFail($account->id);
+
+            $autoRepost = [...($locked->capabilities['auto_repost'] ?? []), ...$updates];
+
+            $locked->forceFill([
+                'capabilities' => [...($locked->capabilities ?? []), 'auto_repost' => $autoRepost],
+            ])->save();
+        });
 
         return redirect()->route('accounts.index')->with('success', 'Auto-repost updated.');
     }
@@ -241,9 +281,46 @@ class ConnectedAccountController extends Controller
             return back()->with('error', 'Only X accounts have a subscription tier.');
         }
 
-        if (! $this->xTiers->refresh($account)) {
+        try {
+            $credentials = $this->tokens->fresh($account);
+            $capabilities = $this->xCapabilities->tryForAccessToken(
+                isset($credentials['access_token']) ? (string) $credentials['access_token'] : null,
+            );
+        } catch (Throwable $exception) {
+            Log::warning('Could not refresh X account subscription tier.', [
+                'account_id' => $account->id,
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
             return back()->with('error', "We couldn't refresh {$account->handle}'s X account tier. Your existing limit was kept.");
         }
+
+        if ($capabilities === null) {
+            return back()->with('error', "We couldn't refresh {$account->handle}'s X account tier. Your existing limit was kept.");
+        }
+
+        // Lock the row for the capabilities read-modify-write so a concurrent
+        // auto-repost toggle (which writes the same JSON column) can't clobber
+        // the freshly-fetched tier, or vice versa.
+        DB::transaction(function () use ($account, $capabilities): void {
+            $locked = ConnectedAccount::query()->lockForUpdate()->findOrFail($account->id);
+
+            $locked->forceFill([
+                'capabilities' => array_replace($locked->capabilities ?? [], $capabilities),
+                // A successful authenticated X lookup proves the stored access token
+                // is usable. Recover an account that a previous refresh failure left
+                // blocked, otherwise publishing would fail before it can use that
+                // still-valid token.
+                'status' => ConnectedAccountStatus::Active->value,
+                'refresh_failed_at' => null,
+                'refresh_failure_reason' => null,
+            ])->save();
+        });
+
+        // The write landed on the locked instance; refresh so the message reads
+        // the newly-stored tier rather than the pre-refresh capabilities.
+        $account->refresh();
 
         return back()->with(
             'success',
@@ -251,11 +328,17 @@ class ConnectedAccountController extends Controller
         );
     }
 
-    public function destroy(Request $request, ConnectedAccount $account, ConnectedAccountSettings $settings): RedirectResponse
+    public function destroy(Request $request, ConnectedAccount $account): RedirectResponse
     {
         $request->user()->can('delete', $account) ?: abort(403);
 
-        $settings->disconnect($account);
+        $workspace = $request->user()->currentWorkspace()->first();
+        if ($workspace?->default_connected_account_id === $account->id) {
+            $workspace->forceFill(['default_connected_account_id' => null])->save();
+        }
+
+        $account->secret()->delete();
+        $account->delete();
         Inertia::clearHistory();
 
         return redirect()->route('accounts.index')->with('success', 'Account disconnected.');

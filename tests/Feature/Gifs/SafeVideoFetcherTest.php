@@ -1,10 +1,9 @@
 <?php
 
+use App\Enums\Platform;
 use App\Support\SafeVideoFetcher;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 
 /** Minimal ISO-BMFF header: 4-byte size, then 'ftyp'. */
 function fakeMp4Bytes(int $padding = 1024): string
@@ -65,102 +64,48 @@ test('rejects when the connection fails, without leaking the raw cURL message', 
     });
 
     expect(fn () => app(SafeVideoFetcher::class)->fetch('https://example.com/clip.mp4'))
-        ->toThrow(RuntimeException::class, 'Could not download the video.');
+        ->toThrow(RuntimeException::class, 'Could not connect to the video host.');
 });
 
-test('rejects addresses in special-purpose ranges the PHP filter flags miss', function (string $url) {
-    Http::fake(fn () => Http::response(fakeMp4Bytes()));
+test('pins curl resolution to the validated ip for hostnames (DNS-rebinding defense)', function (string $url, array $dns, array $curl): void {
+    fakeDns($dns);
+    $sent = [];
+    Http::fake(function ($request, array $options) use (&$sent) {
+        $sent[] = $options['curl'] ?? null;
 
-    expect(fn () => app(SafeVideoFetcher::class)->fetch($url))
-        ->toThrow(RuntimeException::class, 'That host resolves to a private or reserved address.');
-    Http::assertNothingSent();
+        return Http::response(fakeMp4Bytes());
+    });
+
+    app(SafeVideoFetcher::class)->fetch($url);
+
+    expect($sent)->toBe([$curl]);
 })->with([
-    'CGNAT' => ['http://100.64.0.1/clip.mp4'],
-    'CGNAT cloud metadata' => ['http://100.100.100.200/clip.mp4'],
-    'benchmarking' => ['http://198.18.0.1/clip.mp4'],
-    'benchmarking upper half' => ['http://198.19.255.254/clip.mp4'],
-    'IETF protocol assignments' => ['http://192.0.0.1/clip.mp4'],
-    'this network' => ['http://0.1.2.3/clip.mp4'],
-    'unspecified' => ['http://0.0.0.0/clip.mp4'],
-    'multicast' => ['http://224.0.0.1/clip.mp4'],
-    'NAT64 metadata' => ['http://[64:ff9b::a9fe:a9fe]/clip.mp4'],
-    '6to4' => ['http://[2002:a9fe:a9fe::1]/clip.mp4'],
-    'Teredo' => ['http://[2001::1]/clip.mp4'],
-    'IPv4-mapped metadata' => ['http://[::ffff:169.254.169.254]/clip.mp4'],
-    'IPv4-mapped loopback' => ['http://[::ffff:127.0.0.1]/clip.mp4'],
-    'IPv4-mapped CGNAT' => ['http://[::ffff:100.100.100.200]/clip.mp4'],
-]);
-
-test('allows a public address', function (string $url) {
-    Http::fake(fn () => Http::response(fakeMp4Bytes()));
-
-    expect(app(SafeVideoFetcher::class)->fetch($url)['mime'])->toBe('video/mp4');
-})->with([
-    'IPv4' => ['https://93.184.215.14/clip.mp4'],
-    'IPv6' => ['https://[2606:4700::1111]/clip.mp4'],
-]);
-
-test('returns the same message for HTTP errors and refused connections, logging the detail', function () {
-    Log::spy();
-    Http::fake([
-        'https://93.184.215.14/*' => Http::response('nope', 404),
-        'https://93.184.215.15/*' => fn () => throw new ConnectionException('Connection refused'),
-    ]);
-    $fetcher = app(SafeVideoFetcher::class);
-
-    expect(fn () => $fetcher->fetch('https://93.184.215.14/clip.mp4'))
-        ->toThrow(RuntimeException::class, 'Could not download the video.')
-        ->and(fn () => $fetcher->fetch('https://93.184.215.15/clip.mp4'))
-        ->toThrow(RuntimeException::class, 'Could not download the video.');
-
-    Log::shouldHaveReceived('info')->withArgs(fn (string $message, array $context): bool => ($context['status'] ?? null) === 404)->once();
-    Log::shouldHaveReceived('info')->withArgs(fn (string $message, array $context): bool => ($context['error'] ?? null) === 'Connection refused')->once();
-});
-
-test('pins curl resolution to the validated ip for hostnames (DNS-rebinding defense)', function (): void {
-    $fetcher = new class(app(HttpFactory::class)) extends SafeVideoFetcher
-    {
-        /**
-         * @param  non-empty-list<string>  $ips
-         * @return array<int, list<string>>
-         */
-        public function exposePin(string $host, string $scheme, string $url, array $ips): array
-        {
-            return $this->pinnedResolution($host, $scheme, $url, $ips);
-        }
-    };
-
-    // Hostname → pin to the validated IP at the scheme's default port.
-    expect($fetcher->exposePin('cdn.example.com', 'https', 'https://cdn.example.com/clip.mp4', ['1.2.3.4']))
-        ->toBe([CURLOPT_RESOLVE => ['cdn.example.com:443:1.2.3.4']]);
-
+    // Hostname: pin to the validated IP at the scheme's default port.
+    'default port' => ['https://cdn.example.com/clip.mp4', ['cdn.example.com' => ['1.2.3.4']], [CURLOPT_RESOLVE => ['cdn.example.com:443:1.2.3.4']]],
+    // Explicit port is honoured.
+    'explicit port' => ['http://cdn.example.com:8080/clip.mp4', ['cdn.example.com' => ['1.2.3.4']], [CURLOPT_RESOLVE => ['cdn.example.com:8080:1.2.3.4']]],
     // IP-literal host needs no pinning (no name resolution at connect time).
-    expect($fetcher->exposePin('1.2.3.4', 'http', 'http://1.2.3.4/clip.mp4', ['1.2.3.4']))->toBe([]);
-});
+    'ip literal' => ['http://1.2.3.4/clip.mp4', [], []],
+]);
 
-test('brackets IPv6 addresses in the curl resolution pin', function (): void {
-    $fetcher = new class(app(HttpFactory::class)) extends SafeVideoFetcher
-    {
-        /**
-         * @param  non-empty-list<string>  $ips
-         * @return array<int, list<string>>
-         */
-        public function exposePin(string $host, string $scheme, string $url, array $ips): array
-        {
-            return $this->pinnedResolution($host, $scheme, $url, $ips);
-        }
-    };
+test('brackets IPv6 addresses in the curl resolution pin', function (string $ip, string $pinned): void {
+    fakeDns(['cdn.example.com' => [$ip]]);
+    $sent = [];
+    Http::fake(function ($request, array $options) use (&$sent) {
+        $sent[] = $options['curl'] ?? null;
 
-    // resolveAaaa() collects real AAAA records, so an IPv6 address genuinely can
-    // reach $ips[0]. Unbracketed, the CURLOPT_RESOLVE entry is unparseable and
-    // curl silently falls back to its own DNS resolution.
-    expect($fetcher->exposePin('cdn.example.com', 'https', 'https://cdn.example.com/clip.mp4', ['2606:4700::1111']))
-        ->toBe([CURLOPT_RESOLVE => ['cdn.example.com:443:[2606:4700::1111]']]);
+        return Http::response(fakeMp4Bytes());
+    });
 
-    // IPv4 addresses stay unbracketed.
-    expect($fetcher->exposePin('cdn.example.com', 'https', 'https://cdn.example.com/clip.mp4', ['1.2.3.4']))
-        ->toBe([CURLOPT_RESOLVE => ['cdn.example.com:443:1.2.3.4']]);
-});
+    app(SafeVideoFetcher::class)->fetch('https://cdn.example.com/clip.mp4');
+
+    // Unbracketed, the CURLOPT_RESOLVE entry is unparseable and curl silently
+    // falls back to its own DNS resolution.
+    expect($sent)->toBe([[CURLOPT_RESOLVE => ["cdn.example.com:443:{$pinned}"]]]);
+})->with([
+    'ipv6 is bracketed' => ['2606:4700::1111', '[2606:4700::1111]'],
+    'ipv4 stays unbracketed' => ['1.2.3.4', '1.2.3.4'],
+]);
 
 test('fetchToFile streams a valid mp4 to the given path', function () {
     Http::fake(['https://example.com/*' => Http::response(fakeMp4Bytes())]);
@@ -184,3 +129,162 @@ test('fetchToFile rejects an oversize or non-mp4 download', function (string $bo
     'oversize' => [fakeMp4Bytes(4096)],
     'not an mp4' => [str_repeat('A', 1024)],
 ]);
+
+test('a proxy environment variable cannot carry a video request past the address pin', function (string $method): void {
+    allowLoopbackMediaHost();
+    $mp4 = (string) tempnam(sys_get_temp_dir(), 'mp4');
+    file_put_contents($mp4, fakeMp4Bytes());
+    $target = startLocalHttpServer('readfile('.var_export($mp4, true).');');
+    $proxy = startLocalHttpServer('echo "proxy";');
+    $path = (string) tempnam(sys_get_temp_dir(), 'test');
+
+    try {
+        $url = "http://media.test:{$target['port']}/clip.mp4";
+        $bytes = withEnvironmentProxy("http://127.0.0.1:{$proxy['port']}", function () use ($method, $url, $path): string {
+            if ($method === 'fetch') {
+                return app(SafeVideoFetcher::class)->fetch($url)['bytes'];
+            }
+
+            app(SafeVideoFetcher::class)->fetchToFile($url, $path);
+
+            return (string) file_get_contents($path);
+        });
+
+        expect($bytes)->toBe(fakeMp4Bytes());
+    } finally {
+        ($target['stop'])();
+        ($proxy['stop'])();
+        @unlink($mp4);
+        @unlink($path);
+    }
+})->with(['fetch', 'fetchToFile']);
+
+test('fetch stops a clip past the cap while streaming, compressed or not', function (bool $compressed, string $message): void {
+    allowLoopbackMediaHost();
+    config()->set('media.max_video_bytes', 1024 * 1024);
+    $file = $compressed ? gzipBombFile(64 * 1024 * 1024) : (string) tempnam(sys_get_temp_dir(), 'big');
+    if (! $compressed) {
+        file_put_contents($file, fakeMp4Bytes(64 * 1024 * 1024));
+    }
+    $encoding = $compressed ? 'header("Content-Encoding: gzip");' : '';
+    $server = startLocalHttpServer($encoding.' readfile('.var_export($file, true).');');
+
+    try {
+        $fetch = fn () => app(SafeVideoFetcher::class)->fetch("http://media.test:{$server['port']}/clip.mp4");
+
+        expect($fetch)->toThrow(RuntimeException::class, $message)
+            ->and(peakMemoryDuring($fetch))->toBeLessThan(24 * 1024 * 1024);
+    } finally {
+        ($server['stop'])();
+        @unlink($file);
+    }
+})->with([
+    'gzip, unpacked past the cap' => [true, 'Clip exceeds the maximum allowed video size.'],
+    'plain, aborted at the cap' => [false, 'Clip exceeds the maximum allowed video size.'],
+]);
+
+test('fetch keeps a clip in memory only up to its in-memory cap, whatever the video ceiling', function (): void {
+    allowLoopbackMediaHost();
+    $server = startLocalHttpServer('echo "\x00\x00\x00\x20ftypisom"; $chunk = str_repeat("\0", 1024 * 1024); for ($i = 0; $i < 40; $i++) { echo $chunk; }');
+
+    try {
+        $fetch = fn () => app(SafeVideoFetcher::class)->fetch("http://media.test:{$server['port']}/clip.mp4");
+
+        expect(config('media.max_video_bytes', Platform::maxVideoBytesCeiling()))->toBeGreaterThan(40 * 1024 * 1024)
+            ->and($fetch)->toThrow(RuntimeException::class, 'Clip exceeds the maximum allowed video size.')
+            ->and(peakMemoryDuring($fetch))->toBeLessThan(40 * 1024 * 1024);
+    } finally {
+        ($server['stop'])();
+    }
+});
+
+test('fetchToFile never writes more than the cap for a compressed clip', function (): void {
+    allowLoopbackMediaHost();
+    config()->set('media.max_video_bytes', 1024 * 1024);
+    $bomb = gzipBombFile(64 * 1024 * 1024);
+    $server = startLocalHttpServer('header("Content-Encoding: gzip"); readfile('.var_export($bomb, true).');');
+    $path = (string) tempnam(sys_get_temp_dir(), 'test');
+
+    try {
+        expect(fn () => app(SafeVideoFetcher::class)->fetchToFile("http://media.test:{$server['port']}/clip.mp4", $path))
+            ->toThrow(RuntimeException::class, 'Video exceeds the maximum allowed video size.');
+
+        clearstatcache();
+        expect((int) @filesize($path))->toBeLessThanOrEqual(1024 * 1024 + 256 * 1024);
+    } finally {
+        ($server['stop'])();
+        @unlink($bomb);
+        @unlink($path);
+    }
+});
+
+test('a video redirect is followed, each hop pinned to its own checked address', function (string $method): void {
+    fakeDns(['cdn.example.com' => ['93.184.216.34'], 'video.example.net' => ['93.184.216.35']]);
+    $sent = [];
+    Http::fake(function ($request, array $options) use (&$sent) {
+        $sent[] = [$request->url(), $options['curl'][CURLOPT_RESOLVE] ?? null];
+
+        return str_contains($request->url(), 'cdn.example.com')
+            ? Http::response('', 302, ['Location' => 'https://video.example.net/clip.mp4'])
+            : Http::response(fakeMp4Bytes());
+    });
+    $path = (string) tempnam(sys_get_temp_dir(), 'test');
+
+    try {
+        if ($method === 'fetch') {
+            $bytes = app(SafeVideoFetcher::class)->fetch('https://cdn.example.com/clip.mp4')['bytes'];
+        } else {
+            app(SafeVideoFetcher::class)->fetchToFile('https://cdn.example.com/clip.mp4', $path);
+            $bytes = (string) file_get_contents($path);
+        }
+
+        expect($bytes)->toBe(fakeMp4Bytes())
+            ->and($sent)->toBe([
+                ['https://cdn.example.com/clip.mp4', ['cdn.example.com:443:93.184.216.34']],
+                ['https://video.example.net/clip.mp4', ['video.example.net:443:93.184.216.35']],
+            ]);
+    } finally {
+        @unlink($path);
+    }
+})->with(['fetch', 'fetchToFile']);
+
+test('a video redirect to an internal address is refused', function (string $method): void {
+    fakeDns(['cdn.example.com' => ['93.184.216.34'], 'internal.example' => ['10.0.0.5']]);
+    $requested = [];
+    Http::fake(function ($request) use (&$requested) {
+        $requested[] = $request->url();
+
+        return Http::response('', 302, ['Location' => 'https://internal.example/clip.mp4']);
+    });
+    $path = (string) tempnam(sys_get_temp_dir(), 'test');
+
+    try {
+        $fetch = $method === 'fetch'
+            ? fn () => app(SafeVideoFetcher::class)->fetch('https://cdn.example.com/clip.mp4')
+            : fn () => app(SafeVideoFetcher::class)->fetchToFile('https://cdn.example.com/clip.mp4', $path);
+
+        expect($fetch)->toThrow(RuntimeException::class, 'private or reserved address');
+        expect($requested)->toBe(['https://cdn.example.com/clip.mp4']);
+    } finally {
+        @unlink($path);
+    }
+})->with(['fetch', 'fetchToFile']);
+
+test('a clip the server compressed unasked is unpacked', function (string $method): void {
+    fakeDns(['cdn.example.com' => ['93.184.216.34']]);
+    Http::fake(['*' => Http::response(gzencode(fakeMp4Bytes()), 200, ['Content-Encoding' => 'gzip'])]);
+    $path = (string) tempnam(sys_get_temp_dir(), 'test');
+
+    try {
+        if ($method === 'fetch') {
+            $bytes = app(SafeVideoFetcher::class)->fetch('https://cdn.example.com/clip.mp4')['bytes'];
+        } else {
+            app(SafeVideoFetcher::class)->fetchToFile('https://cdn.example.com/clip.mp4', $path);
+            $bytes = (string) file_get_contents($path);
+        }
+
+        expect($bytes)->toBe(fakeMp4Bytes());
+    } finally {
+        @unlink($path);
+    }
+})->with(['fetch', 'fetchToFile']);

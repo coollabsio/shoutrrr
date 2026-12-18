@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Messaging;
 
-use App\Dto\Messaging\MessageSendResult;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Messaging\RespondToMessageRequest;
 use App\Models\Conversation;
 use App\Models\DirectMessage;
-use App\Services\Messaging\ConversationReplier;
+use App\Services\Messaging\MessageActions;
 use App\Support\ConversationListItem;
 use App\Support\MessageListItem;
 use Illuminate\Http\JsonResponse;
@@ -48,30 +47,31 @@ class MessagingController extends Controller
         return response()->json(['conversation' => ConversationListItem::make($conversation), 'messages' => $messages]);
     }
 
-    public function markRead(Conversation $conversation): Response
+    public function markRead(Conversation $conversation, MessageActions $actions): Response
     {
-        $conversation->forceFill(['read_at' => now(), 'unread_count' => 0])->save();
+        $actions->markRead($conversation);
 
         return response()->noContent();
     }
 
-    public function archive(Conversation $conversation): Response
+    public function archive(Conversation $conversation, MessageActions $actions): Response
     {
-        $conversation->forceFill(['archived_at' => now()])->save();
+        $actions->archive($conversation);
 
         return response()->noContent();
     }
 
-    public function respond(RespondToMessageRequest $request, Conversation $conversation, ConversationReplier $replier): JsonResponse
+    public function respond(RespondToMessageRequest $request, Conversation $conversation, MessageActions $actions): JsonResponse
     {
         /** @var list<string> $mediaIds */
         $mediaIds = $request->validated('media', []);
-        $outcome = $replier->reply($conversation, $request->string('text')->toString(), $mediaIds);
 
-        if ($outcome instanceof MessageSendResult) {
-            return response()->json(['status' => $outcome->status->value, 'message' => $outcome->excerpt], $outcome->status->httpStatus());
+        $result = $actions->send($conversation, $request->string('text')->toString(), $mediaIds);
+
+        if (! $result->isOk() || $result->row === null) {
+            return response()->json(['status' => $result->status->value, 'message' => $result->message], $result->status->httpStatus());
         }
 
-        return response()->json(['message' => MessageListItem::make($outcome)], 201);
+        return response()->json(['message' => MessageListItem::make($result->row)], 201);
     }
 }

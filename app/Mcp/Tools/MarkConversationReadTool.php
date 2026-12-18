@@ -4,35 +4,50 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
-use App\Mcp\Tools\Concerns\OpensInbox;
+use App\Mcp\Schemas\CommentOutputSchema;
+use App\Mcp\Schemas\MessageOutputSchema;
+use App\Mcp\Tools\Concerns\HandlesMessageActions;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
+use App\Mcp\Tools\Concerns\WritesMessages;
+use App\Models\Conversation;
+use App\Services\Messaging\MessageActions;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
-use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
-#[Name('mark_conversation_read')]
-#[Description('Mark a direct-message conversation as read in Shoutrrr, clearing its unread count. Local only; nothing is sent to the platform.')]
+#[Description('Mark a direct-message conversation read. Safe to repeat.')]
+#[IsIdempotent]
 class MarkConversationReadTool extends WorkspaceTool
 {
-    use OpensInbox;
+    use HandlesMessageActions;
+    use WritesMessages;
 
-    public function handle(Request $request): Response
+    public function handle(Request $request, MessageActions $actions): Response|ResponseFactory
     {
-        $conversation = $this->openConversation($request);
-
-        if ($conversation instanceof Response) {
-            return $conversation;
+        if ($this->bindWorkspace($request) === null) {
+            return Response::error(self::NOT_BOUND);
         }
 
-        $conversation->forceFill(['read_at' => now(), 'unread_count' => 0])->save();
+        if ($denied = $this->requireWriteAccess($request)) {
+            return $denied;
+        }
 
-        return Response::text(json_encode([
-            'conversation_id' => $conversation->id,
-            'unread_count' => 0,
-        ], JSON_THROW_ON_ERROR));
+        return $this->idempotent($request, function () use ($request, $actions): array|Response {
+            $request->validate(['conversation_id' => ['required', 'string']]);
+            $conversation = $this->findConversation($request);
+
+            if (! $conversation instanceof Conversation) {
+                return Response::error(self::CONVERSATION_NOT_FOUND);
+            }
+
+            $actions->markRead($conversation);
+
+            return ['conversation_id' => $conversation->id, 'read' => true];
+        });
     }
 
     /**
@@ -41,7 +56,19 @@ class MarkConversationReadTool extends WorkspaceTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'conversation_id' => $schema->string()->description('Id of the conversation, from list_conversations.')->required(),
+            'conversation_id' => MessageOutputSchema::conversationId($schema),
+            'idempotency_key' => CommentOutputSchema::idempotencyKey($schema),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'conversation_id' => $schema->string()->required(),
+            'read' => $schema->boolean()->required(),
         ];
     }
 }

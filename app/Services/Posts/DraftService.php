@@ -54,50 +54,46 @@ class DraftService
             ]);
 
             $accountIds = $this->resolveDestinationAccountIds($workspaceId, $destination);
-            [$autoSplitByAccount, $overrideByAccount, $formatByAccount] = $this->perAccountInputs($accountIds, $data);
-
-            if ($data instanceof DraftData && $data->mediaIdsProvided) {
-                $this->attachMedia($post, $data->mediaIds);
-            }
             // Pass the DraftData so the created targets carry the thread's
             // segment_breaks from the first save (placements settle on the next
             // PUT once their media is attached).
-            $this->syncTargets($post, $accountIds, $segments, $autoSplitByAccount, $overrideByAccount, $post->mentions ?? [], $formatByAccount, $data);
+            $formatByAccount = [];
+            foreach ($accountIds as $accountId) {
+                if ($data instanceof DraftData && $data->hasFormatFor($accountId)) {
+                    $formatByAccount[$accountId] = $data->formatFor($accountId);
+                }
+            }
+            $this->syncTargets($post, $accountIds, $segments, [], [], $post->mentions ?? [], $formatByAccount, $data);
 
             return $post->load('targets');
         });
     }
 
     /**
-     * Only carry explicitly-sent per-account settings into the merge; otherwise
-     * syncTargets preserves the survivor's existing value (or the default).
-     *
-     * @param  list<string>  $accountIds
-     * @return array{0: array<string, bool>, 1: array<string, array{segments: list<string>, media_ids: list<string>}|null>, 2: array<string, string>}
+     * Create a draft with everything the caller sent in one go: text, mentions
+     * and destination via {@see createDraft()}, then attached media and
+     * per-account overrides via {@see updateDraft()}, all in one transaction so a
+     * failed attach leaves no half-made draft behind.
      */
-    private function perAccountInputs(array $accountIds, ?DraftData $data): array
+    public function createDraftWithContent(string $workspaceId, User $author, DraftData $data): Post
     {
-        $autoSplitByAccount = [];
-        $overrideByAccount = [];
-        $formatByAccount = [];
+        return DB::transaction(function () use ($workspaceId, $author, $data): Post {
+            $post = $this->createDraft(
+                $workspaceId,
+                $author,
+                ['kind' => $data->destinationKind, 'id' => $data->destinationId, 'ids' => $data->destinationIds],
+                $data->segments,
+                $data->mentions,
+                $data->autoRepost,
+                $data,
+            );
 
-        if (! $data instanceof DraftData) {
-            return [$autoSplitByAccount, $overrideByAccount, $formatByAccount];
-        }
+            if (! $data->mediaIdsProvided && $data->targetsByAccount === []) {
+                return $post;
+            }
 
-        foreach ($accountIds as $accountId) {
-            if ($data->hasAutoSplitFor($accountId)) {
-                $autoSplitByAccount[$accountId] = $data->autoSplitFor($accountId);
-            }
-            if ($data->hasOverrideFor($accountId)) {
-                $overrideByAccount[$accountId] = $data->overrideFor($accountId);
-            }
-            if ($data->hasFormatFor($accountId)) {
-                $formatByAccount[$accountId] = $data->formatFor($accountId);
-            }
-        }
-
-        return [$autoSplitByAccount, $overrideByAccount, $formatByAccount];
+            return $this->updateDraft($post, $data);
+        });
     }
 
     /**
@@ -364,12 +360,17 @@ class DraftService
      * Update a draft: optimistic-concurrency check, destination smart-merge,
      * re-split all targets, attach + order media.
      *
+     * @throws PostNotEditableException when the post is publishing or was sent
      * @throws PostStaleWriteException
      */
     public function updateDraft(Post $post, DraftData $data): Post
     {
         return DB::transaction(function () use ($post, $data): Post {
             $post = Post::withoutGlobalScopes()->lockForUpdate()->findOrFail($post->id);
+
+            if (! $post->status->isEditable()) {
+                throw new PostNotEditableException;
+            }
 
             if ($data->expectedUpdatedAt !== null
                 && $post->updated_at->toIso8601String() !== Date::parse($data->expectedUpdatedAt)->toIso8601String()) {
@@ -383,7 +384,22 @@ class DraftService
             ];
             $accountIds = $this->resolveDestinationAccountIds($post->workspace_id, $destination);
 
-            [$autoSplitByAccount, $overrideByAccount, $formatByAccount] = $this->perAccountInputs($accountIds, $data);
+            // Only carry an explicitly-sent override/auto-split into the merge;
+            // otherwise syncTargets preserves the survivor's existing value.
+            $autoSplitByAccount = [];
+            $overrideByAccount = [];
+            $formatByAccount = [];
+            foreach ($accountIds as $accountId) {
+                if ($data->hasAutoSplitFor($accountId)) {
+                    $autoSplitByAccount[$accountId] = $data->autoSplitFor($accountId);
+                }
+                if ($data->hasOverrideFor($accountId)) {
+                    $overrideByAccount[$accountId] = $data->overrideFor($accountId);
+                }
+                if ($data->hasFormatFor($accountId)) {
+                    $formatByAccount[$accountId] = $data->formatFor($accountId);
+                }
+            }
 
             $attributes = [
                 'segments' => $data->segments,
@@ -558,9 +574,7 @@ class DraftService
     }
 
     /**
-     * Attach the given media (in order) to the post and detach any others. Only
-     * unattached media or media this post already owns can be attached; an id
-     * that belongs to another post or a direct message is skipped, not moved.
+     * Attach the given media (in order) to the post and detach any others.
      *
      * @param  list<string>  $mediaIds
      */
@@ -576,8 +590,6 @@ class DraftService
             PostMedia::withoutGlobalScopes()
                 ->where('workspace_id', $post->workspace_id)
                 ->whereKey($mediaId)
-                ->whereNull('direct_message_id')
-                ->where(fn (Builder $query): Builder => $query->whereNull('post_id')->orWhere('post_id', $post->id))
                 ->update(['post_id' => $post->id, 'position' => $position]);
         }
     }

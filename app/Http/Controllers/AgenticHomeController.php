@@ -28,8 +28,7 @@ class AgenticHomeController extends Controller
 
     /**
      * Agentic home. Before anything is posted it walks through setup: connect
-     * accounts, then turn on sync. After that it shows recent posts. The MCP
-     * and REST API setup lives in Settings → Agentic.
+     * accounts, then turn on sync. After that it shows recent posts.
      */
     public function index(Request $request): Response
     {
@@ -58,8 +57,8 @@ class AgenticHomeController extends Controller
     }
 
     /**
-     * Once sync or an assistant has posted, the home is a feed of recent posts
-     * and setup moves out of the way. Null until then.
+     * Once sync or a native import has posted, the home is a feed of recent
+     * posts and setup moves out of the way. Null until then.
      *
      * @return list<array<string, mixed>>|null
      */
@@ -67,7 +66,7 @@ class AgenticHomeController extends Controller
     {
         $hasPosted = Post::query()
             ->where('workspace_id', $workspaceId)
-            ->whereIn('origin', [PostOrigin::Sync, PostOrigin::Agent])
+            ->whereIn('origin', [PostOrigin::Sync, PostOrigin::External])
             ->exists();
 
         if (! $hasPosted) {

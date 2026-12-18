@@ -42,6 +42,7 @@ class ResolveApiWorkspace
         }
 
         Context::add('workspace_id', $apiKey->workspace_id);
+        Context::addHidden('api_key_id', (string) $apiKey->id);
         $user->current_workspace_id = $apiKey->workspace_id; // in-memory only
 
         $apiKey->forceFill(['last_used_at' => now()])->saveQuietly();

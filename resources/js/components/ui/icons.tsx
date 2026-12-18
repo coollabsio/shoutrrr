@@ -110,6 +110,7 @@ import {
     VolumeHighIcon,
     VolumeLowIcon,
     VolumeMute01Icon,
+    WebhookIcon,
     Wrench01Icon,
     ZapIcon,
 } from '@hugeicons/core-free-icons';
@@ -241,6 +242,7 @@ export const Volume1 = icon(VolumeLowIcon);
 export const Volume2 = icon(VolumeHighIcon);
 export const VolumeX = icon(VolumeMute01Icon);
 export const Wand2 = icon(MagicWand01Icon);
+export const Webhook = icon(WebhookIcon);
 export const Wrench = icon(Wrench01Icon);
 export const X = icon(Cancel01Icon);
 export const Zap = icon(ZapIcon);

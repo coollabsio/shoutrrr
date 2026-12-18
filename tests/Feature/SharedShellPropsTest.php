@@ -51,7 +51,7 @@ test('a partial reload of the unread badge skips the rest of the shell', functio
     // from here so only the follow-up partial request is captured.
     $queries = [];
     DB::listen(function ($query) use (&$queries): void {
-        $queries[] = $query->sql;
+        $queries[] = unquotedSql($query->sql);
     });
 
     $response->assertInertia(fn ($page) => $page
@@ -63,6 +63,6 @@ test('a partial reload of the unread badge skips the rest of the shell', functio
         )
     );
 
-    expect($queries)->each->not->toContain('from "connected_accounts"');
-    expect($queries)->each->not->toContain('from "account_sets"');
+    expect($queries)->each->not->toContain('from connected_accounts');
+    expect($queries)->each->not->toContain('from account_sets');
 });

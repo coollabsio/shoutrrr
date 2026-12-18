@@ -5,63 +5,73 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Enums\PostStatus;
+use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
+use App\Mcp\Tools\Concerns\WritesWorkspace;
 use App\Models\Post;
 use App\Models\Workspace;
-use App\Services\Billing\WorkspaceSubscriptionGate;
 use App\Services\Posts\NextSlotResolver;
-use App\Support\PostView;
+use App\Support\UuidKey;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
-use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
-#[Name('queue_post')]
-#[Description('Schedule a post into the next open slot of the workspace posting schedule, or into a specific open slot from get_next_slot. The returned post.scheduled_at is the chosen slot.')]
+#[Description('Schedule a post into the next open slot of the workspace posting schedule. Refused when the post is not publishable (see check_post) or the workspace has no active subscription.')]
+#[IsIdempotent]
+#[IsDestructive(false)]
 class QueuePostTool extends WorkspaceTool
 {
-    public function handle(Request $request, NextSlotResolver $resolver, WorkspaceSubscriptionGate $subscriptions): Response
+    use WritesWorkspace;
+
+    public function handle(Request $request, NextSlotResolver $resolver): Response|ResponseFactory
     {
         $workspaceId = $this->bindWorkspace($request);
         if ($workspaceId === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
         }
 
-        $validated = $request->validate([
-            'post_id' => ['required', 'string'],
-            'scheduled_at' => ['nullable', 'date', 'after:now'],
-        ]);
-
-        $post = Post::query()->whereKey($validated['post_id'])->first();
-        if ($post === null) {
-            return Response::error('No post with that id exists in this workspace.');
-        }
-
-        if ($denied = $this->authorize($request, 'update', $post)) {
+        if ($denied = $this->requireWriteAccess($request)) {
             return $denied;
         }
 
-        $workspace = Workspace::query()->whereKey($workspaceId)->firstOrFail();
+        return $this->idempotent($request, function () use ($request, $resolver, $workspaceId): array|Response {
+            $validated = $request->validate(['post_id' => ['required', 'string']]);
 
-        if (! $subscriptions->canPublish($workspace)) {
-            return Response::error('This workspace requires an active subscription before publishing.');
-        }
+            $post = UuidKey::find(Post::query(), $validated['post_id']);
+            if ($post === null) {
+                return Response::error('No post with that id exists in this workspace.');
+            }
 
-        $slot = $resolver->pick($workspace, $validated['scheduled_at'] ?? null);
+            if ($denied = $this->authorize($request, 'update', $post)) {
+                return $denied;
+            }
 
-        if ($slot === null) {
-            return Response::error(isset($validated['scheduled_at'])
-                ? 'That time is not an open slot. Pick one from get_next_slot.'
-                : 'No open posting slot available. Add posting-schedule slots first (see get_posting_schedule).');
-        }
+            if ($refusal = $this->refuseDeleted($post) ?? $this->refuseUnschedulable($post)) {
+                return $refusal;
+            }
 
-        $post->scheduled_at = $slot;
-        $post->status = PostStatus::Scheduled;
-        $post->save();
+            if ($refusal = $this->refuseUnpublishable($post)) {
+                return $refusal;
+            }
 
-        return Response::text(json_encode(PostView::make($post->fresh(['targets.account', 'media'])), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+            $workspace = Workspace::query()->whereKey($workspaceId)->firstOrFail();
+            $slot = $resolver->resolve($workspace);
+
+            if ($slot === null) {
+                return Response::error('No open posting slot available. Add posting-schedule slots first (see get_posting_schedule).');
+            }
+
+            if (! $post->schedule($slot)) {
+                return Response::error(PostStatus::SCHEDULE_REFUSAL);
+            }
+
+            return $this->postPayload($post);
+        });
     }
 
     /**
@@ -71,7 +81,15 @@ class QueuePostTool extends WorkspaceTool
     {
         return [
             'post_id' => $schema->string()->description('Id of the post to queue.')->required(),
-            'scheduled_at' => $schema->string()->description('Optional ISO-8601 open slot from get_next_slot. Omit to take the next open slot.'),
+            'idempotency_key' => $schema->string()->description('Optional. Reuse the same key to safely retry this call; a repeat returns the original result instead of acting twice. Keys last 24 hours.'),
         ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return PostOutputSchema::properties($schema);
     }
 }

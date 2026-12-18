@@ -69,6 +69,25 @@ export type AnalyticsSummary = {
     account_count: number;
 };
 
+export type BestTimeSlot = {
+    /** ISO weekday: 1 = Monday … 7 = Sunday. */
+    weekday: number;
+    /** Hour of day, 0–23, in the workspace timezone. */
+    hour: number;
+    posts: number;
+};
+
+export type BestTimes = {
+    timezone: string;
+    days: number;
+    enough_data: boolean;
+    sample_size: number;
+    min_posts_per_slot: number;
+    min_sample: number;
+    top: (BestTimeSlot & { score: number })[];
+    grid: (BestTimeSlot & { score: number | null })[];
+};
+
 export type AnalyticsPageProps = {
     accounts: AnalyticsAccount[];
     posts: AnalyticsPostMarker[];
@@ -81,5 +100,6 @@ export type AnalyticsPageProps = {
         post_metrics_enabled: Record<PlatformName, boolean>;
         account_metrics_enabled: Record<PlatformName, boolean>;
     };
+    bestTimes: BestTimes;
     rangeDays: number;
 };

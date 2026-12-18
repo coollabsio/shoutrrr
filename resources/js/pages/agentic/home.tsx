@@ -15,7 +15,6 @@ import { dayjs } from '@/lib/datetime/dayjs';
 import { cn } from '@/lib/utils';
 import { index as accountsRoute } from '@/routes/accounts';
 import { home as agenticHome } from '@/routes/agentic';
-import { edit as editAgenticSettings } from '@/routes/agentic-settings';
 import type { PlatformName } from '@/types/compose';
 
 type ConnectablePlatform = {
@@ -184,17 +183,6 @@ function Setup({
                     />
                 </Step>
             </ol>
-
-            <p className="text-sm text-muted-foreground">
-                Do you want an AI assistant to post for you? Go to{' '}
-                <Link
-                    href={editAgenticSettings()}
-                    className="text-foreground underline-offset-4 hover:underline"
-                >
-                    Settings → Agentic
-                </Link>
-                .
-            </p>
         </>
     );
 }

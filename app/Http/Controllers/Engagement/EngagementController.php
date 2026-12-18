@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Engagement;
 
-use App\Dto\Engagement\ReplyPostResult;
 use App\Enums\EngagementStatus;
 use App\Enums\Platform;
 use App\Enums\ReplyStatus;
@@ -15,11 +14,11 @@ use App\Models\ConnectedAccount;
 use App\Models\Post;
 use App\Models\PostTargetReply;
 use App\Models\WorkspaceMention;
-use App\Services\Engagement\ReplyInbox;
+use App\Services\Engagement\CommentActions;
+use App\Services\Engagement\CommentInbox;
 use App\Support\InstanceSettings;
 use App\Support\ReplyListItem;
-use Closure;
-use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -29,7 +28,9 @@ use Inertia\Response as InertiaResponse;
 
 class EngagementController extends Controller
 {
-    public function index(Request $request, InstanceSettings $settings, ReplyInbox $inbox): InertiaResponse
+    public function __construct(private readonly CommentInbox $inbox) {}
+
+    public function index(Request $request, InstanceSettings $settings): InertiaResponse
     {
         $account = $request->string('account')->toString();
         $platform = $request->string('platform')->toString();
@@ -37,7 +38,6 @@ class EngagementController extends Controller
         $post = $request->string('post')->toString();
         $unread = $request->boolean('unread');
         $archived = $request->boolean('archived');
-        $apply = $this->inboxFilter($request, $inbox);
 
         $accounts = ConnectedAccount::query()->get(['id', 'handle', 'platform'])
             ->map(fn (ConnectedAccount $a): array => [
@@ -67,10 +67,7 @@ class EngagementController extends Controller
             ])->all();
 
         return Inertia::render('engagement/index', [
-            'replies' => Inertia::scroll(fn () => $inbox
-                ->conversations($apply, 25, LengthAwarePaginator::resolveCurrentPage())
-                ->withPath($request->url())
-                ->appends($request->query()))->defer(),
+            'replies' => Inertia::scroll(fn () => $this->conversationPaginator($request))->defer(),
             'filters' => [
                 'account' => $account,
                 'platform' => $platform,
@@ -101,91 +98,160 @@ class EngagementController extends Controller
         ]);
     }
 
-    public function thread(PostTargetReply $reply, ReplyInbox $inbox): JsonResponse
+    public function thread(PostTargetReply $reply): JsonResponse
     {
+        $conversation = $this->inbox->thread($reply);
+
+        // The shared read is pure; opening a thread in the web inbox reads it.
+        PostTargetReply::query()
+            ->whereIn('id', $conversation->where('is_ours', false)->where('read_at', null)->pluck('id'))
+            ->update(['read_at' => now()]);
+
+        $thread = $conversation
+            ->map(fn (PostTargetReply $r): array => ReplyListItem::make($r))
+            ->values()
+            ->all();
+
         return response()->json([
             'post_excerpt' => $reply->target?->post?->excerpt(),
-            'thread' => $inbox->openThread($reply)
-                ->map(fn (PostTargetReply $r): array => ReplyListItem::make($r))
-                ->all(),
+            'thread' => $thread,
         ]);
     }
 
-    public function markRead(PostTargetReply $reply, ReplyInbox $inbox): Response
+    public function markRead(PostTargetReply $reply, CommentActions $actions): Response
     {
-        $inbox->markThreadRead($reply);
+        $actions->markThreadRead($reply);
 
         return response()->noContent();
     }
 
-    public function markAllRead(Request $request, ReplyInbox $inbox): Response
+    public function markAllRead(Request $request, CommentActions $actions): Response
     {
-        $inbox->markAllRead($this->inboxFilter($request, $inbox));
+        $actions->markAllRead($this->inboxFilters($request));
 
         return response()->noContent();
     }
 
-    public function archive(PostTargetReply $reply, ReplyInbox $inbox): Response
+    public function archive(PostTargetReply $reply, CommentActions $actions): Response
     {
-        $inbox->archiveThread($reply);
+        $actions->archiveThread($reply);
 
         return response()->noContent();
     }
 
     /**
-     * @return Closure(Builder<PostTargetReply>): Builder<PostTargetReply>
+     * The inbox view the request's query string describes.
+     *
+     * @return array{account: string, platform: string, target: string, post: string, unread: bool, archived: bool}
      */
-    private function inboxFilter(Request $request, ReplyInbox $inbox): Closure
+    private function inboxFilters(Request $request): array
     {
-        return $inbox->filter(
-            account: $request->string('account')->toString(),
-            platform: $request->string('platform')->toString(),
-            target: $request->string('target')->toString(),
-            post: $request->string('post')->toString(),
-            unread: $request->boolean('unread'),
-            archived: $request->boolean('archived'),
+        return [
+            'account' => $request->string('account')->toString(),
+            'platform' => $request->string('platform')->toString(),
+            'target' => $request->string('target')->toString(),
+            'post' => $request->string('post')->toString(),
+            'unread' => $request->boolean('unread'),
+            'archived' => $request->boolean('archived'),
+        ];
+    }
+
+    /**
+     * @return LengthAwarePaginator<int, non-empty-array<string, mixed>>
+     */
+    private function conversationPaginator(Request $request): LengthAwarePaginator
+    {
+        $page = $this->inbox->threads($this->inboxFilters($request), LengthAwarePaginator::resolveCurrentPage(), 25);
+
+        $items = collect($page->items())->map(fn (array $group): array => [
+            ...ReplyListItem::make($group['reply']),
+            'conversation_key' => $group['conversation_key'],
+            'reply_count' => $group['reply_count'],
+            'unread_count' => $group['unread_count'],
+            'is_read' => $group['unread_count'] === 0,
+        ]);
+
+        return new LengthAwarePaginator(
+            $items,
+            $page->total(),
+            $page->perPage(),
+            $page->currentPage(),
+            ['path' => $request->url(), 'query' => $request->query()],
         );
     }
 
-    public function respond(RespondToReplyRequest $request, PostTargetReply $reply, ReplyInbox $inbox): JsonResponse
+    /**
+     * A seam over the shared walk; EngagementThreadTest reaches it by
+     * reflection to pin the once-per-collection index.
+     *
+     * @param  EloquentCollection<int, PostTargetReply>  $targetReplies
+     */
+    protected function baseReplyFor(PostTargetReply $reply, EloquentCollection $targetReplies): PostTargetReply
     {
-        $result = $inbox->respond($reply, (string) $request->validated('text'), array_values($request->validated('media', [])));
+        return $this->inbox->baseReplyFor($reply, $targetReplies);
+    }
 
-        if ($result instanceof ReplyPostResult) {
+    public function respond(RespondToReplyRequest $request, PostTargetReply $reply, CommentActions $actions): JsonResponse
+    {
+        $result = $actions->reply(
+            $reply,
+            (string) $request->validated('text'),
+            array_values($request->validated('media', [])),
+        );
+
+        if (! $result->isOk() || $result->row === null) {
             return $this->actionError($result->status, $result->message, 'Could not post the reply.');
         }
 
-        // The client swaps this row in for its optimistic bubble.
-        return response()->json(['reply' => ReplyListItem::make($result)], 201);
+        return $this->respondedRow($result->row);
     }
 
-    public function like(PostTargetReply $reply, ReplyInbox $inbox): JsonResponse
+    /**
+     * Serialize our freshly-created outgoing reply for the client, which swaps
+     * it in for the optimistic bubble. Eager-load the relations ReplyListItem
+     * reads: `create()` leaves them unloaded, so without this the serializer
+     * would lazy-load them one by one (or emit nulls under strict mode).
+     */
+    private function respondedRow(PostTargetReply $ourRow): JsonResponse
     {
-        $result = $inbox->setLiked($reply, true);
+        $ourRow->load(['target.post', 'target.account']);
 
-        return $result->isOk()
-            ? response()->json(['is_liked' => true])
-            : $this->actionError($result->status, $result->message, 'Could not like this reply.');
+        return response()->json(['reply' => ReplyListItem::make($ourRow)], 201);
     }
 
-    public function unlike(PostTargetReply $reply, ReplyInbox $inbox): JsonResponse
+    public function like(PostTargetReply $reply, CommentActions $actions): JsonResponse
     {
-        $result = $inbox->setLiked($reply, false);
+        $result = $actions->like($reply);
 
-        return $result->isOk()
-            ? response()->json(['is_liked' => false])
-            : $this->actionError($result->status, $result->message, 'Could not remove the like.');
+        if (! $result->isOk()) {
+            return $this->actionError($result->status, $result->message, 'Could not like this reply.');
+        }
+
+        return response()->json(['is_liked' => true]);
     }
 
-    public function destroyReply(PostTargetReply $reply, ReplyInbox $inbox): Response|JsonResponse
+    public function unlike(PostTargetReply $reply, CommentActions $actions): JsonResponse
+    {
+        $result = $actions->unlike($reply);
+
+        if (! $result->isOk()) {
+            return $this->actionError($result->status, $result->message, 'Could not remove the like.');
+        }
+
+        return response()->json(['is_liked' => false]);
+    }
+
+    public function destroyReply(PostTargetReply $reply, CommentActions $actions): Response|JsonResponse
     {
         abort_unless($reply->is_ours, 403);
 
-        $result = $inbox->deleteOurReply($reply);
+        $result = $actions->deleteOurReply($reply);
 
-        return $result->isOk()
-            ? response()->noContent()
-            : $this->actionError($result->status, $result->message, 'Could not delete this reply.');
+        if (! $result->isOk()) {
+            return $this->actionError($result->status, $result->message, 'Could not delete this reply.');
+        }
+
+        return response()->noContent();
     }
 
     /**

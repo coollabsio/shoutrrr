@@ -3,12 +3,15 @@
 namespace App\Providers;
 
 use App\Enums\Platform;
+use App\Http\Controllers\Mcp\AuthorizationController as McpAuthorizationController;
 use App\Models\PostMedia;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Auth\Socialite\ThreadsProvider;
 use App\Services\Media\ImageCompressor;
 use App\Services\Media\ImageToJpegConverter;
+use App\Support\UuidKey;
+use App\Support\ValueHidingDatabaseSessionHandler;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Middleware\TrustProxies;
@@ -19,11 +22,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Session;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Inertia\ExceptionResponse;
 use Inertia\Inertia;
 use Laravel\Cashier\Cashier;
+use Laravel\Passport\Http\Controllers\AuthorizationController as PassportAuthorizationController;
 use Laravel\Passport\Passport;
 use Laravel\Socialite\Facades\Socialite;
 use Override;
@@ -46,6 +51,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->when([ImageCompressor::class, ImageToJpegConverter::class])
             ->needs('$maxPixels')
             ->give(fn (): int => (int) config('media.max_image_pixels', ImageCompressor::DEFAULT_MAX_PIXELS));
+
+        $this->app->bind(PassportAuthorizationController::class, McpAuthorizationController::class);
     }
 
     /**
@@ -61,6 +68,15 @@ class AppServiceProvider extends ServiceProvider
         $this->guardAgainstMisconfiguredStripe();
         Cashier::useCustomerModel(Workspace::class);
         Cashier::calculateTaxes();
+
+        // The database session driver, whose query faults would otherwise carry the
+        // session, and with it a secret flashed for one-time display, into the logs.
+        Session::extend('database', fn ($app) => new ValueHidingDatabaseSessionHandler(
+            $app['db']->connection(config('session.connection')),
+            (string) config('session.table'),
+            (int) config('session.lifetime'),
+            $app,
+        ));
 
         // Threads has no first-party Socialite driver (separate OAuth surface
         // from the rest of Meta — authorizes at threads.net, token/API at
@@ -232,14 +248,13 @@ class AppServiceProvider extends ServiceProvider
      *
      * Route-model binding runs before WorkspaceMiddleware sets the Context, so
      * the lookup scopes to the authed user's current workspace explicitly (a
-     * foreign id 404s) instead of relying on PostMedia's global scope.
+     * foreign id 404s) instead of relying on PostMedia's global scope. UuidKey
+     * keeps a malformed id from the query, which Postgres would refuse.
      */
     private function bindWorkspaceMedia(): void
     {
-        Route::bind('media', fn (string $value): PostMedia => PostMedia::query()
-            ->where('workspace_id', request()->user()?->current_workspace_id)
-            ->whereKey($value)
-            ->firstOrFail());
+        Route::bind('media', fn (string $value): PostMedia => UuidKey::findOrFail(PostMedia::query()
+            ->where('workspace_id', request()->user()?->current_workspace_id), $value));
     }
 
     /**

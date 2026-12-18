@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\PostMedia;
+use App\Services\Posts\MediaStorageService;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -149,4 +150,27 @@ test('a read-only key cannot request an upload url or register a video', functio
 test('video endpoints require a bearer token', function () {
     $this->postJson('/api/v1/media/video/upload-url', ['content_type' => 'video/mp4'])->assertUnauthorized();
     $this->postJson('/api/v1/media/video', [])->assertUnauthorized();
+});
+
+test('registers a video from a url and returns the media library shape', function () {
+    [, $workspace, $token] = issuedKey();
+    $video = PostMedia::factory()->video()->for($workspace)->create(['post_id' => null]);
+    $service = Mockery::mock(MediaStorageService::class);
+    $service->shouldReceive('storeVideoFromUrl')->once()->with($workspace->id, 'https://cdn.example.com/clip.mp4')->andReturn($video);
+    app()->instance(MediaStorageService::class, $service);
+
+    $this->withToken($token)->postJson('/api/v1/media/video', ['url' => 'https://cdn.example.com/clip.mp4', 'alt_text' => 'clip'])
+        ->assertCreated()
+        ->assertJson(['id' => $video->id, 'mime' => 'video/mp4', 'width' => 1280, 'height' => 720, 'alt_text' => 'clip']);
+});
+
+test('video from url maps a fetch failure to 422', function () {
+    [, , $token] = issuedKey();
+    $service = Mockery::mock(MediaStorageService::class);
+    $service->shouldReceive('storeVideoFromUrl')->andThrow(new RuntimeException('The video has no readable duration.'));
+    app()->instance(MediaStorageService::class, $service);
+
+    $this->withToken($token)->postJson('/api/v1/media/video', ['url' => 'https://cdn.example.com/clip.mp4'])
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'The video has no readable duration.');
 });
