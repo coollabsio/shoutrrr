@@ -41,3 +41,21 @@ test('update_post reports a stale write conflict', function (): void {
 
     $response->assertHasErrors();
 });
+
+test('update_post keeps saved mentions unless they are sent', function (): void {
+    $user = User::factory()->create();
+    $workspace = Workspace::factory()->create();
+    $user->forceFill(['current_workspace_id' => $workspace->id])->save();
+    bindTokenToWorkspace($user, $workspace);
+    $mentions = [['id' => 'm1', 'label' => 'Gov', 'handles' => ['x' => '@gov']]];
+    $post = Post::factory()->for($workspace)->create(['mentions' => $mentions]);
+    $update = fn (array $extra = []) => ShoutrrrServer::actingAs($user)->tool(UpdatePostTool::class, [
+        'post_id' => $post->id, 'base_text' => 'hi {{mention:m1}}', 'destination' => ['kind' => 'all'], ...$extra,
+    ])->assertOk();
+
+    $update();
+    expect($post->fresh()->mentions)->toBe($mentions);
+
+    $update(['mentions' => []]);
+    expect($post->fresh()->mentions)->toBe([]);
+});
