@@ -13,6 +13,7 @@ use App\Services\Media\ImageToJpegConverter;
 use App\Support\UuidKey;
 use App\Support\ValueHidingDatabaseSessionHandler;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Routing\Middleware\ValidateSignature;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Session;
@@ -32,6 +34,7 @@ use Laravel\Passport\Http\Controllers\AuthorizationController as PassportAuthori
 use Laravel\Passport\Passport;
 use Laravel\Socialite\Facades\Socialite;
 use Override;
+use Psr\Http\Message\RequestInterface;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
@@ -66,6 +69,7 @@ class AppServiceProvider extends ServiceProvider
         $this->configureTrustedProxies();
         $this->configureSignedUrls();
         $this->guardAgainstMisconfiguredStripe();
+        $this->allowSlowMediaUploads();
         Cashier::useCustomerModel(Workspace::class);
         Cashier::calculateTaxes();
 
@@ -138,6 +142,18 @@ class AppServiceProvider extends ServiceProvider
             }
         );
 
+    }
+
+    private function allowSlowMediaUploads(): void
+    {
+        Http::globalMiddleware(fn (callable $handler): Closure => function (RequestInterface $request, array $options) use ($handler) {
+            // A media upload on a slow line outlasts the 30 second default. Stays under PublishPostTarget's timeout.
+            if (($request->getBody()->getSize() ?? PHP_INT_MAX) > 1_048_576) {
+                $options['timeout'] = 600;
+            }
+
+            return $handler($request, $options);
+        });
     }
 
     /**
