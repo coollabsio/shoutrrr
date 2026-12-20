@@ -23,7 +23,7 @@ test('builds facebook account data from a stashed page asset', function () {
         ->and($data->remoteAccountId)->toBe('PAGE1')
         ->and($data->handle)->toBe('My Page')
         ->and($data->displayName)->toBe('My Page')
-        ->and($data->avatarUrl)->toBeNull()
+        ->and($data->avatarUrl)->toBe('https://graph.facebook.com/PAGE1/picture?type=large')
         ->and($data->authMethod)->toBe('oauth')
         ->and($data->accessToken)->toBe('PGT1')
         ->and($data->tokenExpiresAt)->toBeNull()
