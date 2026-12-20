@@ -32,7 +32,7 @@ test('responses carry a nonce-based content security policy', function () {
 test('forms may redirect to https services and the cursor mcp oauth loopback', function () {
     $csp = $this->get('/login')->headers->get('Content-Security-Policy');
 
-    expect($csp)->toContain("form-action 'self' https: http://localhost:8787;");
+    expect($csp)->toContain("form-action 'self' https: http://localhost:* http://127.0.0.1:*;");
 });
 
 test('a local/public-disk deployment keeps connect-src and media-src tight', function () {
