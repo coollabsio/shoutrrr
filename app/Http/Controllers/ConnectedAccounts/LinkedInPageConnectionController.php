@@ -9,6 +9,7 @@ use App\Enums\Platform;
 use App\Http\Controllers\Controller;
 use App\Models\ConnectedAccount;
 use App\Services\ConnectedAccounts\AccountConnectionService;
+use App\Services\ConnectedAccounts\AvatarFetcher;
 use App\Support\AccountConnectReturn;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -27,7 +28,10 @@ class LinkedInPageConnectionController extends Controller
 {
     private const string SESSION_KEY = 'accounts.linkedin.connect';
 
-    public function __construct(private readonly AccountConnectionService $connections) {}
+    public function __construct(
+        private readonly AccountConnectionService $connections,
+        private readonly AvatarFetcher $avatars,
+    ) {}
 
     public function store(Request $request): RedirectResponse
     {
@@ -69,7 +73,7 @@ class LinkedInPageConnectionController extends Controller
                     remoteAccountId: (string) $organization['id'],
                     handle: (string) $organization['vanityName'],
                     displayName: (string) $organization['name'],
-                    avatarUrl: null,
+                    avatarUrl: rescue(fn (): ?string => $this->avatars->linkedInPageLogo((string) $organization['id'], $token), report: false),
                     authMethod: 'oauth',
                     accessToken: $token,
                     refreshToken: $refresh,

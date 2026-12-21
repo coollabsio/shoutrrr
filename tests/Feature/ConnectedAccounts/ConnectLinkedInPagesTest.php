@@ -141,6 +141,11 @@ test('pages callback redirects with an error when the token exchange fails', fun
 test('store persists the selected pages as organization accounts', function () {
     ownerActingIn();
 
+    Http::fake([
+        'https://api.linkedin.com/rest/organizations/2414183' => Http::response(['logoV2' => ['original' => 'urn:li:digitalmediaAsset:LOGO1']]),
+        'https://api.linkedin.com/rest/images/*' => Http::response(['downloadUrl' => 'https://cdn.example/acme.png']),
+    ]);
+
     session(['accounts.linkedin.connect' => [
         'organizations' => ['2414183' => ['id' => '2414183', 'urn' => 'urn:li:organization:2414183', 'name' => 'Acme Inc', 'vanityName' => 'acme']],
         'accessToken' => 'org-tok',
@@ -158,11 +163,14 @@ test('store persists the selected pages as organization accounts', function () {
     expect($page->isLinkedInOrganization())->toBeTrue()
         ->and($page->display_name)->toBe('Acme Inc')
         ->and($page->handle)->toBe('acme')
+        ->and($page->avatar_url)->toBe('https://cdn.example/acme.png')
         ->and($page->capabilities['linkedin_engagement'])->toBeTrue();
 });
 
 test('store gates page engagement capability off when the org scope was not granted', function () {
     ownerActingIn();
+
+    Http::fake();
 
     session(['accounts.linkedin.connect' => [
         'organizations' => ['2414183' => ['id' => '2414183', 'urn' => 'urn:li:organization:2414183', 'name' => 'Acme Inc', 'vanityName' => 'acme']],
