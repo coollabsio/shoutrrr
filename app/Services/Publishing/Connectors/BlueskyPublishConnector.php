@@ -675,7 +675,44 @@ class BlueskyPublishConnector implements PublishConnector, RepostConnector
             ];
         }
 
+        $facets = [...$facets, ...$this->tagFacets($text, $facets)];
+
         usort($facets, static fn (array $left, array $right): int => $left['index']['byteStart'] <=> $right['index']['byteStart']);
+
+        return $facets;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $existingFacets
+     * @return list<array<string, mixed>>
+     */
+    private function tagFacets(string $text, array $existingFacets): array
+    {
+        $facets = [];
+
+        if (preg_match_all('/(?<!\S)#(\S+)/u', $text, $matches, PREG_OFFSET_CAPTURE) === false) {
+            return $facets;
+        }
+
+        foreach ($matches[1] as [$raw, $offset]) {
+            $tag = (string) preg_replace('/\p{P}+$/u', '', $raw);
+
+            if ($tag === '' || ctype_digit($tag) || mb_strlen($tag) > 64) {
+                continue;
+            }
+
+            $byteStart = $offset - 1;
+            $byteEnd = $offset + strlen($tag);
+
+            if ($this->overlapsFacet($existingFacets, $byteStart, $byteEnd)) {
+                continue;
+            }
+
+            $facets[] = [
+                'index' => ['byteStart' => $byteStart, 'byteEnd' => $byteEnd],
+                'features' => [['$type' => 'app.bsky.richtext.facet#tag', 'tag' => $tag]],
+            ];
+        }
 
         return $facets;
     }

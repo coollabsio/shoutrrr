@@ -133,6 +133,53 @@ test('bluesky excludes trailing punctuation from link facets', function () {
     });
 });
 
+test('bluesky sends tag facets with utf-8 byte offsets', function () {
+    Http::fake([
+        '*com.atproto.repo.createRecord' => Http::response(['uri' => 'at://did:plc:me/app.bsky.feed.post/1', 'cid' => 'cid1']),
+    ]);
+
+    $result = app(BlueskyPublishConnector::class)->publish(bskyContext(['I’ll share this. #PenPlotter, #art!']));
+
+    expect($result->isSuccessful())->toBeTrue();
+
+    Http::assertSent(function ($request) {
+        if (! str_contains($request->url(), 'com.atproto.repo.createRecord')) {
+            return false;
+        }
+
+        return ($request['record']['facets'] ?? null) === [
+            [
+                'index' => ['byteStart' => 19, 'byteEnd' => 30],
+                'features' => [['$type' => 'app.bsky.richtext.facet#tag', 'tag' => 'PenPlotter']],
+            ],
+            [
+                'index' => ['byteStart' => 32, 'byteEnd' => 36],
+                'features' => [['$type' => 'app.bsky.richtext.facet#tag', 'tag' => 'art']],
+            ],
+        ];
+    });
+});
+
+test('bluesky ignores numeric hashtags and url fragments', function () {
+    Http::fake([
+        '*com.atproto.repo.createRecord' => Http::response(['uri' => 'at://did:plc:me/app.bsky.feed.post/1', 'cid' => 'cid1']),
+    ]);
+
+    $result = app(BlueskyPublishConnector::class)->publish(bskyContext(['Issue #123 see shoutrrr.com/docs#intro']));
+
+    expect($result->isSuccessful())->toBeTrue();
+
+    Http::assertSent(function ($request) {
+        if (! str_contains($request->url(), 'com.atproto.repo.createRecord')) {
+            return false;
+        }
+
+        $features = array_column(array_column($request['record']['facets'] ?? [], 'features'), 0);
+
+        return array_column($features, '$type') === ['app.bsky.richtext.facet#link'];
+    });
+});
+
 test('bluesky uploads media blobs and embeds them on the post', function () {
     Storage::fake('public');
     Storage::disk('public')->put('media/cat.jpg', 'image-bytes');
