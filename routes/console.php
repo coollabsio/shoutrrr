@@ -13,6 +13,7 @@ use App\Console\Commands\PruneUsageEvents;
 use App\Console\Commands\PruneWebhookDeliveries;
 use App\Console\Commands\ReconcileSyncFanOut;
 use App\Console\Commands\ReconcileUsageCounters;
+use App\Console\Commands\RefreshAccountAvatars;
 use App\Console\Commands\RefreshCommunityStats;
 use App\Console\Commands\RefreshExpiringTokens;
 use Illuminate\Foundation\Inspiring;
@@ -25,6 +26,7 @@ Artisan::command('inspire', function () {
 
 Schedule::command(DispatchDuePosts::class)->everyMinute()->withoutOverlapping();
 Schedule::command(RefreshExpiringTokens::class)->everyFifteenMinutes()->withoutOverlapping();
+Schedule::command(RefreshAccountAvatars::class)->everySixHours()->withoutOverlapping();
 Schedule::command(PruneMcpBindings::class)->hourly();
 Schedule::command(PruneIdempotencyKeys::class)->hourly();
 Schedule::command(PruneAbandonedUploads::class)->hourly();
