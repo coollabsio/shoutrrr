@@ -30,8 +30,7 @@ class GetMediaUploadUrlTool extends WorkspaceTool
         $validated = $request->validate(['kind' => ['required', 'in:image,video']]);
         $target = $media->uploadTarget($workspaceId, $validated['kind']);
 
-        // A local disk signs a relative URL; the agent is not on the page's origin.
-        return $this->json([...$target, 'url' => url($target['url']), 'method' => 'PUT']);
+        return $this->json([...$target, 'url' => url($target['url']), 'method' => 'PUT', 'headers' => (object) $target['headers']]);
     }
 
     /**

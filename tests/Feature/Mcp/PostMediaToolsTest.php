@@ -85,7 +85,7 @@ test('get_media_upload_url signs a key inside the workspace', function (): void 
     [$user, $workspace] = mediaUser();
 
     ShoutrrrServer::actingAs($user)->tool(GetMediaUploadUrlTool::class, ['kind' => 'image'])
-        ->assertOk()->assertSee('tmp/media/'.$workspace->id.'/')->assertSee('.img')->assertSee('"method": "PUT"');
+        ->assertOk()->assertSee('tmp/media/'.$workspace->id.'/')->assertSee('.img')->assertSee('"method": "PUT"')->assertSee('"headers": {}');
 });
 
 test('add_post_media registers an uploaded image and an uploaded video', function (): void {
