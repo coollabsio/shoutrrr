@@ -55,11 +55,18 @@ class DeletePostTool extends WorkspaceTool
             return $unconfirmed;
         }
 
-        if (! $deleter->delete($post)) {
+        $remote = $deleter->delete($post);
+        $notice = $post->stillLiveNotice();
+
+        if (! $remote && $notice === null) {
             return Response::structured(['deleted' => true, 'remote' => false]);
         }
 
-        return Response::structured(['deleted' => true, 'remote' => true, 'message' => 'Remote deletion queued for published targets.']);
+        return Response::structured([
+            'deleted' => true,
+            'remote' => $remote,
+            'message' => trim(($remote ? 'Remote deletion queued for published targets. ' : 'Post deleted. ').$notice),
+        ]);
     }
 
     /**

@@ -25,4 +25,7 @@ test('it builds the public link of a published post', function (Platform $platfo
     'Instagram' => [Platform::Instagram, 'me', '1', null],
     'Threads' => [Platform::Threads, 'me', '1', null],
     'Discord' => [Platform::Discord, 'me', '1', null],
+    'TikTok' => [Platform::TikTok, '@me', '7710962537105247510', 'https://www.tiktok.com/@me/video/7710962537105247510'],
+    'TikTok with no handle' => [Platform::TikTok, null, '7710962537105247510', null],
+    'TikTok with only a publish id' => [Platform::TikTok, 'me', 'v_pub_1', null],
 ]);

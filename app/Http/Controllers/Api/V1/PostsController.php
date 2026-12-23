@@ -123,10 +123,17 @@ class PostsController extends Controller
         $model = $this->findPostOrFail($id);
         $this->authorize('delete', $model);
 
-        if (! $deleter->delete($model)) {
+        $remote = $deleter->delete($model);
+        $notice = $model->stillLiveNotice();
+
+        if (! $remote && $notice === null) {
             return response()->json(['deleted' => true, 'remote' => false]);
         }
 
-        return response()->json(['deleted' => true, 'remote' => true, 'message' => 'Remote deletion queued for published targets.']);
+        return response()->json([
+            'deleted' => true,
+            'remote' => $remote,
+            'message' => trim(($remote ? 'Remote deletion queued for published targets. ' : 'Post deleted. ').$notice),
+        ]);
     }
 }

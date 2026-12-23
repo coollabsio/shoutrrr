@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Mcp\Schemas;
 
 use App\Enums\PostFormat;
+use App\Enums\TikTokPostMode;
+use App\Enums\TikTokPrivacyLevel;
+use App\Http\Requests\Post\Concerns\ValidatesTikTokOptions;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Validation\Rule;
@@ -15,6 +18,8 @@ use Illuminate\Validation\Rule;
  */
 final class PostInputSchema
 {
+    use ValidatesTikTokOptions;
+
     /**
      * @return array<string, Type>
      */
@@ -42,6 +47,16 @@ final class PostInputSchema
                 'connected_account_id' => $schema->string()->required(),
                 'format' => $schema->string()->enum(array_map(static fn (PostFormat $format): string => $format->value, PostFormat::cases()))->description('Per-account format. See formats in list_connected_accounts.'),
                 'auto_split' => $schema->boolean()->description('Split text that is too long for this account into a thread.'),
+                'tiktok' => $schema->object([
+                    'post_mode' => $schema->string()->enum(array_map(static fn (TikTokPostMode $mode): string => $mode->value, TikTokPostMode::cases()))->required(),
+                    'privacy_level' => $schema->string()->enum(array_map(static fn (TikTokPrivacyLevel $level): string => $level->value, TikTokPrivacyLevel::cases())),
+                    'allow_comment' => $schema->boolean(),
+                    'allow_duet' => $schema->boolean(),
+                    'allow_stitch' => $schema->boolean(),
+                    'disclose_commercial' => $schema->boolean(),
+                    'brand_organic' => $schema->boolean(),
+                    'branded_content' => $schema->boolean(),
+                ])->description('TikTok accounts only: how the post is sent, who can view it, and the content disclosure.'),
                 'content_override' => $schema->object([
                     'text' => $schema->string(),
                     'media_ids' => $schema->array()->items($schema->string()),
@@ -81,6 +96,7 @@ final class PostInputSchema
             'targets.*.connected_account_id' => ['required', 'uuid'],
             'targets.*.auto_split' => ['boolean'],
             'targets.*.format' => ['nullable', Rule::enum(PostFormat::class)],
+            ...self::tikTokOptionRules(),
             'targets.*.content_override' => ['nullable', 'array'],
             'targets.*.content_override.text' => ['nullable', 'string'],
             'targets.*.content_override.media_ids' => ['array'],

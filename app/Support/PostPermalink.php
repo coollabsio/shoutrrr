@@ -26,6 +26,11 @@ final class PostPermalink
             Platform::LinkedIn => str_starts_with($remoteId, 'urn:li:')
                 ? "https://www.linkedin.com/feed/update/{$remoteId}/"
                 : null,
+            // A public post is stored under its numeric post id; a private post or
+            // an inbox draft only has a publish id, which has no page.
+            Platform::TikTok => $handle !== '' && preg_match('/^\d+$/D', $remoteId) === 1
+                ? "https://www.tiktok.com/@{$handle}/video/{$remoteId}"
+                : null,
             default => null,
         };
     }

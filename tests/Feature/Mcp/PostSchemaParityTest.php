@@ -72,7 +72,7 @@ test('create_post and update_post schemas declare the full post input', function
     $properties = app($class)->toArray()['inputSchema']['properties'];
 
     expect($properties)->toHaveKeys(['base_text', 'segments', 'mentions', 'destination', 'targets', 'media_ids', 'auto_repost', 'idempotency_key'])
-        ->and($properties['targets']['items']['properties'])->toHaveKeys(['connected_account_id', 'format', 'auto_split', 'content_override']);
+        ->and($properties['targets']['items']['properties'])->toHaveKeys(['connected_account_id', 'format', 'auto_split', 'tiktok', 'content_override']);
 })->with([CreatePostTool::class, UpdatePostTool::class]);
 
 test('create_post with an empty segments list keeps base_text', function (): void {

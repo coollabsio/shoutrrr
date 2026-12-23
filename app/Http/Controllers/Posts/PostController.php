@@ -155,8 +155,10 @@ class PostController extends Controller
     {
         $request->user()->can('delete', $post) ?: abort(403);
 
-        return redirect()->route('posts.index')->with('success', $deleter->delete($post)
+        $message = $deleter->delete($post)
             ? 'Post deleted from connected accounts where possible.'
-            : 'Post deleted.');
+            : 'Post deleted.';
+
+        return redirect()->route('posts.index')->with('success', trim("{$message} {$post->stillLiveNotice()}"));
     }
 }

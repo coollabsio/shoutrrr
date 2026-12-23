@@ -5,17 +5,21 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Enums\PostFormat;
+use App\Http\Requests\Post\Concerns\ValidatesTikTokOptions;
 use App\Models\ConnectedAccount;
 use Illuminate\Validation\ValidationException;
 
 /**
  * Rejects per-account formats the account's platform doesn't offer (Reels on X,
- * say), so REST and MCP writes fail with the same field errors.
+ * say) and TikTok options that are inconsistent or sent for another platform, so
+ * REST and MCP writes fail with the same field errors.
  */
 final class PostFormatGuard
 {
+    use ValidatesTikTokOptions;
+
     /**
-     * @param  array<int|string, array{connected_account_id: string, format?: string|null}>  $targets
+     * @param  array<int|string, array{connected_account_id: string, format?: string|null, tiktok?: array<string, mixed>}>  $targets
      *
      * @throws ValidationException
      */
@@ -46,6 +50,8 @@ final class PostFormatGuard
                 $errors["targets.{$index}.format"] = "The {$format->value} format is not available on {$account->platform->value}.";
             }
         }
+
+        $errors = [...$errors, ...self::tikTokOptionErrors($targets)];
 
         if ($errors !== []) {
             throw ValidationException::withMessages($errors);

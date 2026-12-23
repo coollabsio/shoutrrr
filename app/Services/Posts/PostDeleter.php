@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Deletes a post the same way from the web, REST and MCP. A post that never went
  * out is removed. One that is publishing or was sent is kept as `deleted`, and its
- * copies are removed from the accounts that have them, so none is left behind.
+ * copies are removed from the accounts that have them. A copy on a platform without
+ * a delete API stays there: {@see Post::stillLiveNotice()} tells the author.
  */
 class PostDeleter
 {
@@ -66,11 +67,16 @@ class PostDeleter
 
         $targetsToDelete->each(fn (PostTarget $target) => DeletePostTarget::dispatch($target));
 
-        return true;
+        return $targetsToDelete->isNotEmpty();
     }
 
+    /**
+     * Whether deleting the post must also remove this target from its platform.
+     * A target on a platform without a delete API is only removed here.
+     */
     private function hasRemotePosts(PostTarget $target): bool
     {
-        return $target->remote_id !== null || ($target->remote_ids ?? []) !== [];
+        return ($target->remote_id !== null || ($target->remote_ids ?? []) !== [])
+            && $target->platform->supportsRemoteDelete();
     }
 }
