@@ -4,7 +4,9 @@ use App\Enums\EngagementStatus;
 use App\Enums\Platform;
 use App\Models\ConnectedAccount;
 use App\Services\Engagement\Connectors\XEngagementConnector;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Factory;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -119,4 +121,31 @@ test('pagination stops at the configured page cap and logs truncation', function
     expect($out['500']->replies)->toHaveCount(1);
     expect($out['500']->isOk())->toBeTrue();
     Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => $message === 'engagement.fetch.truncated');
+});
+
+/** The `start_time` of every search request sent. @return list<string|null> */
+function sentSearchStartTimes(): array
+{
+    return collect(Http::recorded())
+        ->map(function (array $pair): ?string {
+            parse_str((string) parse_url($pair[0]->url(), PHP_URL_QUERY), $query);
+
+            return isset($query['start_time']) ? (string) $query['start_time'] : null;
+        })
+        ->values()
+        ->all();
+}
+
+// Recent search refuses a start_time older than seven days, and a quiet old post
+// can have a since older than that.
+test('the batch never asks recent search for more than the last seven days', function () {
+    $this->freezeSecond();
+    Http::fake(['api.twitter.com/2/tweets/search/recent*' => Http::response(['data' => [], 'meta' => ['result_count' => 0]])]);
+
+    xBatchConnector()->fetchRepliesForConversations(xBatchAccount(), ['500'], ['access_token' => 't'], CarbonImmutable::now()->subDays(8));
+    xBatchConnector()->fetchRepliesForConversations(xBatchAccount(), ['500'], ['access_token' => 't'], CarbonImmutable::now()->subDay());
+
+    [$old, $recent] = sentSearchStartTimes();
+    expect(CarbonImmutable::parse($old)->gt(CarbonImmutable::now()->subDays(7)))->toBeTrue();
+    expect($recent)->toBe(CarbonImmutable::now()->subDay()->toIso8601ZuluString());
 });

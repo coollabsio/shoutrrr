@@ -228,3 +228,25 @@ test('a failed attachment before any delivery carries no remote message id', fun
     expect($result->isOk())->toBeFalse();
     expect($result->remoteMessageId)->toBeNull();
 });
+
+test('a dropped connection is an uncertain failure, not an exception', function (): void {
+    Http::fake(['graph.facebook.com/*' => Http::failedConnection()]);
+    [$account, $convo] = facebookDmFixture();
+
+    $result = app(FacebookDirectMessageConnector::class)->sendMessage($account, $convo, 'hi', ['access_token' => 'tok']);
+
+    expect($result->status)->toBe(EngagementStatus::Failed)
+        ->and($result->remoteMessageId)->toBeNull()
+        ->and($result->excerpt)->toBe('Could not reach the platform.');
+});
+
+test('a connection dropped after the attachment landed still carries the delivered id', function (): void {
+    Http::fakeSequence()->push(['message_id' => 'm-att'], 200)->pushFailedConnection();
+    [$account, $convo] = facebookDmFixture();
+
+    $result = app(FacebookDirectMessageConnector::class)
+        ->sendMessage($account, $convo, 'caption', ['access_token' => 'tok'], [facebookDmMedia('media/ws/pic.jpg', 'image/jpeg')]);
+
+    expect($result->status)->toBe(EngagementStatus::Failed)
+        ->and($result->remoteMessageId)->toBe('m-att');
+});

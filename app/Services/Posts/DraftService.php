@@ -71,6 +71,33 @@ class DraftService
     }
 
     /**
+     * Create a draft with everything the caller sent in one go: text, mentions
+     * and destination via {@see createDraft()}, then attached media and
+     * per-account overrides via {@see updateDraft()}, all in one transaction so a
+     * failed attach leaves no half-made draft behind.
+     */
+    public function createDraftWithContent(string $workspaceId, User $author, DraftData $data): Post
+    {
+        return DB::transaction(function () use ($workspaceId, $author, $data): Post {
+            $post = $this->createDraft(
+                $workspaceId,
+                $author,
+                ['kind' => $data->destinationKind, 'id' => $data->destinationId, 'ids' => $data->destinationIds],
+                $data->segments,
+                $data->mentions,
+                $data->autoRepost,
+                $data,
+            );
+
+            if (! $data->mediaIdsProvided && $data->targetsByAccount === []) {
+                return $post;
+            }
+
+            return $this->updateDraft($post, $data);
+        });
+    }
+
+    /**
      * Resolve a destination descriptor to the concrete account ids it targets.
      *
      * @param  array{kind: string, id?: string|null, ids?: list<string>}  $destination
@@ -346,12 +373,17 @@ class DraftService
      * Update a draft: optimistic-concurrency check, destination smart-merge,
      * re-split all targets, attach + order media.
      *
+     * @throws PostNotEditableException when the post is publishing or was sent
      * @throws PostStaleWriteException
      */
     public function updateDraft(Post $post, DraftData $data): Post
     {
         return DB::transaction(function () use ($post, $data): Post {
             $post = Post::withoutGlobalScopes()->lockForUpdate()->findOrFail($post->id);
+
+            if (! $post->status->isEditable()) {
+                throw new PostNotEditableException;
+            }
 
             if ($data->expectedUpdatedAt !== null
                 && $post->updated_at->toIso8601String() !== Date::parse($data->expectedUpdatedAt)->toIso8601String()) {

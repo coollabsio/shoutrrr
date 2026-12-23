@@ -9,8 +9,10 @@ import {
     PopoverTrigger,
 } from '@/components/ui/popover';
 import { useSchedulingTimezone } from '@/hooks/posts/use-scheduling-timezone';
+import { useTimeFormat } from '@/hooks/use-time-format';
 import { dayFlags, dayjs, monthRange, toUserTz } from '@/lib/datetime/dayjs';
 import type { Dayjs } from '@/lib/datetime/dayjs';
+import { timePattern } from '@/lib/datetime/time-format';
 import { cn } from '@/lib/utils';
 
 import { PostChip } from './post-chip';
@@ -109,6 +111,7 @@ function DayCell({
     posts: PostRowData[];
     onEmptyClick: () => void;
 }) {
+    const { timeFormat } = useTimeFormat();
     const { setNodeRef, isOver } = useDroppable({
         id: `day-${day.format('YYYY-MM-DD')}`,
         data: { day: day.format('YYYY-MM-DD') },
@@ -206,7 +209,9 @@ function DayCell({
                                         const at =
                                             p.scheduled_at ?? p.published_at;
                                         const time = at
-                                            ? toUserTz(at, tz).format('h:mm A')
+                                            ? toUserTz(at, tz).format(
+                                                  timePattern(timeFormat),
+                                              )
                                             : '';
 
                                         return (

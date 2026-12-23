@@ -34,7 +34,7 @@ final class MessageListItem
      *
      * @return list<array<string, mixed>>
      */
-    private static function attachments(DirectMessage $message): array
+    public static function attachments(DirectMessage $message): array
     {
         $ours = array_values($message->media
             ->map(fn (PostMedia $media): array => [

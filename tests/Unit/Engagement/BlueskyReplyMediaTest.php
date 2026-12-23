@@ -4,16 +4,14 @@
 use App\Models\ConnectedAccount;
 use App\Models\PostMedia;
 use App\Models\PostTargetReply;
-use App\Services\Atproto\DPoP;
 use App\Services\Engagement\Connectors\BlueskyEngagementConnector;
-use Illuminate\Http\Client\Factory;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
 function bskyConnector(): BlueskyEngagementConnector
 {
-    return new BlueskyEngagementConnector(app(Factory::class), app(DPoP::class));
+    return app(BlueskyEngagementConnector::class);
 }
 
 function bskyCreds(): array

@@ -6,6 +6,8 @@ use App\Exceptions\TokenRefreshException;
 use App\Exceptions\TransientTokenRefreshException;
 use App\Models\ConnectedAccount;
 use App\Models\ConnectedAccountSecret;
+use App\Services\Atproto\DPoP;
+use App\Services\ConnectedAccounts\Threads\ThreadsTokenExchanger;
 use App\Services\Publishing\TokenManager;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\Client\ConnectionException;
@@ -536,6 +538,56 @@ test('fresh flips a threads account to needs-attention and throws on refresh fai
     expect($account->fresh()->status)->toBe(ConnectedAccountStatus::NeedsAttention);
 });
 
+test('a long threads error is cut to fit the column', function () {
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::Threads->value,
+        'token_expires_at' => now()->subMinute(),
+    ]);
+    ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id, 'access_token' => 'stale-long-token']);
+    Http::fake(['https://graph.threads.net/refresh_access_token*' => Http::response(['error' => ['message' => str_repeat('x', 400)]], 400)]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh()))->toThrow(TokenRefreshException::class);
+
+    $reason = (string) $account->fresh()->refresh_failure_reason;
+    expect($reason)->toStartWith('Threads token refresh failed: HTTP 400: xxx')
+        ->toEndWith('x...')
+        ->and(mb_strlen($reason))->toBe(250);
+});
+
+test('a reason is cut to fit the column wherever it comes from', function () {
+    $account = ConnectedAccount::factory()->create(['refresh_failure_reason' => str_repeat('é', 400)]);
+
+    expect($account->fresh()->refresh_failure_reason)->toBe(str_repeat('é', 247).'...');
+});
+
+test('an unexpected error during a threads refresh is not copied into the reason', function () {
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::Threads->value,
+        'token_expires_at' => now()->subMinute(),
+    ]);
+    ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id, 'access_token' => 'stale-long-token']);
+    Http::fake(fn () => throw new RuntimeException('GET /refresh_access_token?access_token=stale-long-token broke'));
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh()))->toThrow(RuntimeException::class);
+
+    expect($account->fresh()->status)->toBe(ConnectedAccountStatus::NeedsAttention)
+        ->and($account->fresh()->refresh_failure_reason)->toBe('Threads token refresh failed.');
+});
+
+test('a token endpoint that nests its error still flips the account', function () {
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::LinkedIn->value,
+        'token_expires_at' => now()->subMinute(),
+    ]);
+    ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id, 'refresh_token' => 'bad']);
+    Http::fake(['https://www.linkedin.com/oauth/v2/accessToken' => Http::response(['error' => ['message' => 'Token revoked']], 400)]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh()))->toThrow(TokenRefreshException::class);
+
+    expect($account->fresh()->status)->toBe(ConnectedAccountStatus::NeedsAttention)
+        ->and($account->fresh()->refresh_failure_reason)->toBe('HTTP 400: Token revoked');
+});
+
 test('fresh leaves a bluesky app-password account active on a transient refresh failure', function (int $status) {
     $account = ConnectedAccount::factory()->bluesky()->create([
         'remote_account_id' => 'did:plc:abc123',
@@ -621,3 +673,96 @@ test('fresh flags the bluesky account for attention when both refresh and login 
 
     expect($account->fresh()->status)->toBe(ConnectedAccountStatus::NeedsAttention);
 });
+
+test('a threads refresh that answers 200 without a token keeps the old one and is retried', function (mixed $body) {
+    $expiresAt = now()->addHour()->startOfSecond();
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::Threads->value,
+        'token_expires_at' => $expiresAt,
+    ]);
+    ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id, 'access_token' => 'still-valid-long-token']);
+    Http::fake(['https://graph.threads.net/refresh_access_token*' => Http::response($body, 200)]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh(), force: true))
+        ->toThrow(TransientTokenRefreshException::class, 'Threads token refresh failed: HTTP 200 without an access token');
+
+    $account->refresh();
+    expect($account->secret->access_token)->toBe('still-valid-long-token')
+        ->and($account->status)->toBe(ConnectedAccountStatus::Active)
+        ->and($account->token_expires_at->equalTo($expiresAt))->toBeTrue()
+        ->and($account->last_refreshed_at)->toBeNull()
+        ->and($account->refresh_failed_at)->toBeNull();
+})->with([
+    'not JSON' => ['<html>Service is busy</html>'],
+    'JSON without a token' => [['expires_in' => 5183944]],
+    'an empty token' => [['access_token' => '', 'expires_in' => 5183944]],
+    'a token that is not a string' => [['access_token' => ['nested'], 'expires_in' => 5183944]],
+]);
+
+test('a threads exchange that answers 200 without a token fails the connection', function () {
+    Http::fake(['https://graph.threads.net/access_token*' => Http::response('<html>Service is busy</html>', 200)]);
+
+    expect(fn () => app(ThreadsTokenExchanger::class)->exchangeForLongLived('short-token'))
+        ->toThrow(TokenRefreshException::class, 'Threads long-lived token exchange failed: HTTP 200 without an access token');
+});
+
+test('an oauth refresh that answers 200 without a token keeps the old tokens and is retried', function (Platform $platform, string $endpoint, mixed $body) {
+    $expiresAt = now()->addHour()->startOfSecond();
+    $account = ConnectedAccount::factory()->create(['platform' => $platform->value, 'token_expires_at' => $expiresAt]);
+    ConnectedAccountSecret::factory()->create([
+        'connected_account_id' => $account->id,
+        'access_token' => 'still-valid-access',
+        'refresh_token' => 'current-refresh',
+    ]);
+    Http::fake([$endpoint => Http::response($body, 200)]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh(), force: true))
+        ->toThrow(TransientTokenRefreshException::class);
+
+    $account->refresh();
+    expect($account->secret->access_token)->toBe('still-valid-access')
+        ->and($account->secret->refresh_token)->toBe('current-refresh')
+        ->and($account->status)->toBe(ConnectedAccountStatus::Active)
+        ->and($account->token_expires_at->equalTo($expiresAt))->toBeTrue()
+        ->and($account->last_refreshed_at)->toBeNull();
+})->with([
+    'x' => [Platform::X, 'https://api.twitter.com/2/oauth2/token'],
+    'linkedin' => [Platform::LinkedIn, 'https://www.linkedin.com/oauth/v2/accessToken'],
+])->with([
+    'not JSON' => ['<html>Service is busy</html>'],
+    'JSON without a token' => [['expires_in' => 7200]],
+]);
+
+test('a bluesky oauth refresh that answers 200 without a token keeps the old tokens and is retried', function (mixed $body) {
+    $expiresAt = now()->addHour()->startOfSecond();
+    $account = ConnectedAccount::factory()->create([
+        'platform' => Platform::Bluesky->value,
+        'auth_method' => 'oauth',
+        'token_expires_at' => $expiresAt,
+    ]);
+    ConnectedAccountSecret::factory()->create([
+        'connected_account_id' => $account->id,
+        'access_token' => 'still-valid-access',
+        'refresh_token' => 'current-refresh',
+        'session' => [
+            'token_endpoint' => 'https://auth.bsky.test/oauth/token',
+            'client_id' => 'http://localhost/?redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback',
+            'dpop_private_jwk' => app(DPoP::class)->generateKey(),
+        ],
+    ]);
+    Http::fake(['https://auth.bsky.test/oauth/token' => Http::response($body, 200)]);
+
+    expect(fn () => app(TokenManager::class)->fresh($account->fresh(), force: true))
+        ->toThrow(TransientTokenRefreshException::class);
+
+    $account->refresh();
+    expect($account->secret->access_token)->toBe('still-valid-access')
+        ->and($account->secret->refresh_token)->toBe('current-refresh')
+        ->and($account->status)->toBe(ConnectedAccountStatus::Active)
+        ->and($account->token_expires_at->equalTo($expiresAt))->toBeTrue()
+        ->and($account->last_refreshed_at)->toBeNull();
+    Http::assertSentCount(1);
+})->with([
+    'not JSON' => ['<html>Service is busy</html>'],
+    'JSON without a token' => [['expires_in' => 3600]],
+]);

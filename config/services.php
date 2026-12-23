@@ -94,4 +94,10 @@ return [
         'rating' => env('KLIPY_RATING', 'pg-13'),
     ],
 
+    'bluesky' => [
+        // Self-hosters only: allow a PDS, handle domain or authorization server on a private
+        // address (a PDS on the same LAN, split-horizon DNS, docker extra_hosts). https is still required.
+        'allow_private_networks' => filter_var(env('BLUESKY_ALLOW_PRIVATE_NETWORKS', false), FILTER_VALIDATE_BOOL),
+    ],
+
 ];

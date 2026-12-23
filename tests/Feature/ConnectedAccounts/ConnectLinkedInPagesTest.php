@@ -232,3 +232,44 @@ test('store rejects an organization id outside the stashed whitelist and persist
 
     expect(ConnectedAccount::where('platform', 'linkedin')->count())->toBe(0);
 });
+
+test('a reload of the callback re-shows the picker instead of replaying the spent code', function () {
+    ownerActingIn();
+
+    Http::fake([
+        'https://www.linkedin.com/oauth/v2/accessToken' => Http::sequence()
+            ->push([
+                'access_token' => 'org-tok',
+                'expires_in' => 5184000,
+                'scope' => 'r_organization_social w_organization_social rw_organization_admin',
+            ])
+            ->push(['error' => 'invalid_request'], 400),
+        'https://api.linkedin.com/rest/organizationAcls*' => Http::response([
+            'elements' => [['organizationTarget' => 'urn:li:organization:2414183']],
+        ]),
+        'https://api.linkedin.com/rest/organizations*' => Http::response([
+            'results' => ['2414183' => ['id' => 2414183, 'localizedName' => 'Acme Inc', 'vanityName' => 'acme']],
+            'statuses' => ['2414183' => 200],
+        ]),
+    ]);
+
+    test()->get('/accounts/callback/linkedin-pages?code=abc')->assertOk();
+
+    test()->get('/accounts/callback/linkedin-pages?code=abc')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('accounts/connect-linkedin', false)
+            ->where('organizations.0.name', 'Acme Inc'));
+
+    Http::assertSentCount(3);
+    expect(session('accounts.linkedin.connect.accessToken'))->toBe('org-tok');
+});
+
+test('pages redirect drops a stale picker stash so the next callback exchanges the new code', function () {
+    ownerActingIn();
+    session()->put('accounts.linkedin.connect', ['organizations' => [], 'accessToken' => 'old-tok']);
+
+    test()->get(route('accounts.linkedin-pages.redirect'));
+
+    expect(session()->has('accounts.linkedin.connect'))->toBeFalse();
+});

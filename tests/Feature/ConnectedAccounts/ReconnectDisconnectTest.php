@@ -36,6 +36,7 @@ test('reconnecting a bluesky account preserves its id and clears needs_attention
     ]);
     ConnectedAccountSecret::factory()->create(['connected_account_id' => $account->id]);
 
+    fakeBlueskyDiscovery();
     Http::fake([
         '*xrpc/com.atproto.server.createSession' => Http::response([
             'did' => 'did:plc:abc',
@@ -69,6 +70,7 @@ test('reconnect is rejected when the submitted credentials resolve to a differen
         'remote_account_id' => 'did:plc:original',
     ]);
 
+    fakeBlueskyDiscovery();
     Http::fake([
         '*xrpc/com.atproto.server.createSession' => Http::response([
             'did' => 'did:plc:different',

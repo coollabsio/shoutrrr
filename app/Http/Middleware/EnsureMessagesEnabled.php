@@ -13,7 +13,7 @@ class EnsureMessagesEnabled
 {
     public function handle(Request $request, Closure $next): Response
     {
-        abort_unless(app(InstanceSettings::class)->messagesEnabled(), 404);
+        abort_unless(app(InstanceSettings::class)->messagesEnabled(), 404, 'Direct messages are disabled on this instance.');
 
         return $next($request);
     }

@@ -15,6 +15,7 @@ use App\Services\Publishing\TokenManager;
 use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Notification;
 
 test('successful publish marks the target published with remote ids', function () {
     $target = publishTarget(['one', 'two']);
@@ -208,6 +209,39 @@ test('auth expired after the recovery refresh marks the target failed without re
         ->and($attempt->error_kind)->toBe(ErrorKind::AuthExpired);
 
     Bus::assertNotDispatched(PublishPostTarget::class);
+});
+
+test('a publish rejected again after a successful refresh records why the account needs attention', function () {
+    // Regression: this flip used to leave refresh_failure_reason empty, so a broken
+    // account gave no hint whether the token refresh or the publish call failed.
+    Bus::fake();
+    $target = publishTarget();
+    $target->account()->firstOrFail()->secret()->firstOrFail()->forceFill([
+        'refresh_token' => 'refresh-old',
+    ])->save();
+
+    config()->set('services.x.client_id', 'client-id');
+    config()->set('services.x.client_secret', 'client-secret');
+    Http::fake([
+        'https://api.twitter.com/2/oauth2/token' => Http::response([
+            'access_token' => 'fresh-token',
+            'refresh_token' => 'fresh-refresh-token',
+            'expires_in' => 7200,
+        ]),
+    ]);
+    bindConnector(PublishResult::failure(ErrorKind::AuthExpired, 'Unauthorized', 401));
+
+    (new PublishPostTarget($target))->handle(
+        app(PublishConnectorRegistry::class),
+        app(TokenManager::class),
+        app(PostStatusRollup::class),
+        app(BackoffSchedule::class),
+    );
+
+    $account = $target->account()->firstOrFail();
+    expect($account->status)->toBe(ConnectedAccountStatus::NeedsAttention)
+        ->and($account->refresh_failure_reason)->toBe('HTTP 401: Unauthorized')
+        ->and($account->refresh_failed_at)->not->toBeNull();
 });
 
 test('a transient refresh failure retries the publish without flipping the account', function () {
@@ -430,6 +464,43 @@ test('handle is a no-op on a terminal published target (stale retry / double dis
         ->and($target->attempts)->toBe(0);
 
     expect(PostTargetAttempt::where('post_target_id', $target->id)->count())->toBe(0);
+});
+
+test('handle is a no-op on a failed target (a job that was queued although its push was reported failed)', function () {
+    $target = publishTarget(status: 'failed');
+    $target->forceFill(['error_message' => 'Could not be queued for publishing. Try again.'])->save();
+    $target->post->forceFill(['status' => PostStatus::Failed->value])->save();
+
+    bindConnector(function (): never {
+        throw new RuntimeException('connector must not be called');
+    });
+
+    (new PublishPostTarget($target->fresh()))->handle(
+        app(PublishConnectorRegistry::class),
+        app(TokenManager::class),
+        app(PostStatusRollup::class),
+        app(BackoffSchedule::class),
+    );
+
+    $target->refresh();
+    expect($target->status)->toBe(PostTargetStatus::Failed)
+        ->and($target->error_message)->toBe('Could not be queued for publishing. Try again.')
+        ->and($target->attempts)->toBe(0)
+        ->and($target->post->refresh()->status)->toBe(PostStatus::Failed);
+    expect(PostTargetAttempt::where('post_target_id', $target->id)->count())->toBe(0);
+});
+
+test('failed() is a no-op on a target that is already failed', function () {
+    Notification::fake();
+    $target = publishTarget(status: 'failed');
+    $target->forceFill(['error_message' => 'rejected', 'remote_ids' => ['111'], 'remote_id' => '111'])->save();
+
+    (new PublishPostTarget($target->fresh()))->failed(new RuntimeException('a late redelivery'));
+
+    $target->refresh();
+    expect($target->status)->toBe(PostTargetStatus::Failed)
+        ->and($target->error_message)->toBe('rejected');
+    Notification::assertNothingSent();
 });
 
 test('thread resumption passes already-posted ids to the connector', function () {

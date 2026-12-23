@@ -13,6 +13,7 @@ use App\Http\Controllers\ConnectedAccounts\OAuthConnectionController;
 use App\Http\Controllers\ConnectedAccounts\TikTokCreatorInfoController;
 use App\Http\Controllers\OAuth\BlueskyClientMetadataController;
 use App\Models\ConnectedAccount;
+use App\Support\UuidKey;
 use Illuminate\Support\Facades\Route;
 
 Route::get('oauth/bluesky/client-metadata.json', BlueskyClientMetadataController::class)
@@ -25,10 +26,9 @@ Route::get('oauth/bluesky/jwks.json', [BlueskyClientMetadataController::class, '
 // appended WorkspaceMiddleware sets the workspace Context — so the model's global
 // workspace scope is a no-op here. Scope the lookup to the authenticated user's
 // current workspace explicitly so a foreign id 404s (rather than leaking existence).
-Route::bind('account', fn (string $value): ConnectedAccount => ConnectedAccount::query()
-    ->where('workspace_id', request()->user()?->current_workspace_id)
-    ->whereKey($value)
-    ->firstOrFail());
+// UuidKey: Postgres refuses a malformed id, so it must not reach the query.
+Route::bind('account', fn (string $value): ConnectedAccount => UuidKey::findOrFail(ConnectedAccount::query()
+    ->where('workspace_id', request()->user()?->current_workspace_id), $value));
 
 Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::get('accounts', [ConnectedAccountController::class, 'index'])->name('accounts.index');

@@ -16,7 +16,8 @@ test('get_posting_schedule returns the workspace schedule and slots', function (
     $schedule->slots()->create(['weekday' => 1, 'hour' => 9, 'minute' => 30, 'position' => 0]);
 
     $response = ShoutrrrServer::actingAs($user)->tool(GetPostingScheduleTool::class, []);
-    $response->assertOk()
-        ->assertSee('America/New_York')
-        ->assertSee('"minute": 30');
+    $response->assertOk()->assertStructuredContent([
+        'timezone' => 'America/New_York',
+        'slots' => [['weekday' => 1, 'hour' => 9, 'minute' => 30]],
+    ]);
 });

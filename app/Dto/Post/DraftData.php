@@ -205,7 +205,9 @@ final class DraftData
      */
     private static function readSegments(array $payload): array
     {
-        if (isset($payload['segments']) && is_array($payload['segments'])) {
+        // An empty list means "not sent": agents often pass `segments: []`
+        // alongside `base_text`, and that must not blank the post.
+        if (isset($payload['segments']) && is_array($payload['segments']) && $payload['segments'] !== []) {
             return array_values(array_map(static fn (mixed $s): string => (string) $s, $payload['segments']));
         }
 

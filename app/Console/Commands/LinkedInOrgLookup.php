@@ -26,13 +26,6 @@ class LinkedInOrgLookup extends Command
         }
 
         $reference = $this->argument('reference');
-
-        if (! is_string($reference)) {
-            $this->error('Pass a single organization reference.');
-
-            return self::FAILURE;
-        }
-
         $result = $resolver->resolve($account, $reference);
 
         if ($result->error !== null) {

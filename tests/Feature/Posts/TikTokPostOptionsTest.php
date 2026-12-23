@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
 use App\Services\Posts\PublishPrecheck;
+use Illuminate\Support\Facades\DB;
 
 beforeEach(function () {
     $this->user = User::factory()->create();
@@ -196,6 +197,18 @@ test('the composer cannot create a draft with inconsistent tiktok choices', func
     ]);
 
     expect(Post::query()->where('workspace_id', $this->workspace->id)->count())->toBe(1);
+});
+
+test('a malformed account id with tiktok choices is a field error that never reaches a query', function () {
+    DB::enableQueryLog();
+
+    $this->actingAs($this->user)->postJson(route('posts.store'), [
+        'segments' => ['Behind the scenes'],
+        'destination' => ['kind' => 'none'],
+        'targets' => [['connected_account_id' => 'not-a-uuid', 'tiktok' => tikTokChoices()]],
+    ])->assertUnprocessable()->assertJsonValidationErrors('targets.0.connected_account_id');
+
+    expect(collect(DB::getQueryLog())->pluck('bindings')->flatten())->not->toContain('not-a-uuid');
 });
 
 test('the precheck holds a direct post until the TikTok choices are complete', function () {

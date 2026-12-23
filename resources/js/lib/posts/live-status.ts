@@ -1,4 +1,5 @@
 import { dayjs, toUserTz } from '@/lib/datetime/dayjs';
+import { type TimeFormat, timePattern } from '@/lib/datetime/time-format';
 import type { PostView } from '@/types/compose';
 
 /**
@@ -8,17 +9,17 @@ import type { PostView } from '@/types/compose';
  * Returns null for statuses with no time worth surfacing (drafts, deleted),
  * where the editor itself is the relevant context.
  *
- * @param tz IANA timezone to render the scheduled date/time in; defaults to the
- *   browser tz when omitted.
+ * @param tz IANA timezone to render the scheduled date/time in.
  */
 export function postLiveStatus(
     post: Pick<PostView, 'status' | 'scheduled_at' | 'published_at'>,
-    tz?: string,
+    tz: string,
+    timeFormat: TimeFormat,
 ): string | null {
     switch (post.status) {
         case 'scheduled':
             return post.scheduled_at
-                ? `Going live ${toUserTz(post.scheduled_at, tz).format('MMM D, YYYY [at] h:mm A')} · ${dayjs(post.scheduled_at).fromNow()}`
+                ? `Going live ${toUserTz(post.scheduled_at, tz).format(`MMM D, YYYY [at] ${timePattern(timeFormat)}`)} · ${dayjs(post.scheduled_at).fromNow()}`
                 : 'Scheduled';
         case 'publishing':
             return 'Publishing now…';

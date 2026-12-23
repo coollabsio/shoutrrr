@@ -104,7 +104,10 @@ class FetchPostTargetReplies implements ReleasableJob, ShouldBeUnique, ShouldQue
         }
 
         try {
-            $credentials = $tokens->fresh($account);
+            // Bluesky replies come from the public AppView and need no credentials.
+            // Skip the refresh: each one rotates Bluesky's single-use refresh token,
+            // and every needless rotation is one more chance to lose the session.
+            $credentials = $target->platform === Platform::Bluesky ? [] : $tokens->fresh($account);
         } catch (TokenRefreshException) {
             $this->logFetchOutcome($target->platform->value, $account->id, $scope, 'token_refresh_failed');
 
@@ -115,6 +118,8 @@ class FetchPostTargetReplies implements ReleasableJob, ShouldBeUnique, ShouldQue
             ->where('post_target_id', $target->id)
             ->where('is_ours', false)
             ->max('remote_created_at');
+
+        $fetchedAt = Date::now()->toImmutable();
 
         $result = $registry->for($target->platform)->fetchReplies(
             $account,
@@ -142,7 +147,7 @@ class FetchPostTargetReplies implements ReleasableJob, ShouldBeUnique, ShouldQue
             return;
         }
 
-        $inserted = $persister->persist($target, $result);
+        $inserted = $persister->persist($target, $result, $fetchedAt);
 
         $this->logFetchOutcome(
             $target->platform->value,

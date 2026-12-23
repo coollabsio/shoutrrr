@@ -2,7 +2,6 @@
 
 use App\Models\InstanceSetting;
 use App\Services\Atproto\DPoP;
-use Illuminate\Support\Facades\Crypt;
 
 function base64UrlJson(string $part): array
 {
@@ -54,16 +53,14 @@ test('it exposes the public jwks without the private component', function () {
         ->and($jwks['keys'][0])->not->toHaveKey('d');
 });
 
-test('it regenerates the signing key when the stored value is unreadable', function () {
-    // A value that decrypts-fails (not valid ciphertext) — simulates key rotation
-    // or corruption. Written via the model so it lands in the json column cleanly.
+test('it refuses to replace a signing key it cannot read', function () {
+    // A value that fails to decrypt — simulates an APP_KEY change or corruption.
+    // Regenerating would silently break every Bluesky OAuth refresh (invalid_client),
+    // so the key must be left untouched and the failure surfaced.
     InstanceSetting::query()->create(['key' => 'oauth_signing_key', 'value' => 'not-real-ciphertext']);
 
-    $key = app(DPoP::class)->signingKey();
+    expect(fn () => app(DPoP::class)->signingKey())
+        ->toThrow(RuntimeException::class, 'The atproto OAuth signing key could not be read.');
 
-    expect($key)->toHaveKeys(['kty', 'crv', 'x', 'y', 'd']);
-
-    // The corrupt value was replaced with a readable, decryptable one.
-    $stored = InstanceSetting::query()->find('oauth_signing_key')->value;
-    expect(json_decode(Crypt::decryptString($stored), true, flags: JSON_THROW_ON_ERROR))->toBe($key);
+    expect(InstanceSetting::query()->find('oauth_signing_key')->value)->toBe('not-real-ciphertext');
 });

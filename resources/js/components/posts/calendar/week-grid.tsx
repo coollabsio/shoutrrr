@@ -4,8 +4,10 @@ import { useEffect, useState } from 'react';
 
 import type { PostRowData } from '@/components/posts/post-row';
 import { useSchedulingTimezone } from '@/hooks/posts/use-scheduling-timezone';
+import { useTimeFormat } from '@/hooks/use-time-format';
 import { dayjs, toUserTz, weekRange } from '@/lib/datetime/dayjs';
 import type { Dayjs } from '@/lib/datetime/dayjs';
+import { formatClock, to12h } from '@/lib/datetime/time-format';
 import { cn } from '@/lib/utils';
 
 import { PostChip } from './post-chip';
@@ -46,6 +48,7 @@ export function WeekGrid({
     dropHint?: WeekDropHint | null;
 }) {
     const tz = useSchedulingTimezone();
+    const { timeFormat } = useTimeFormat();
     const now = useNow(tz);
     const today = now.startOf('hour');
     const { days } = weekRange(anchor);
@@ -74,7 +77,7 @@ export function WeekGrid({
         ? (dropHint.hour + dropHint.minute / 60) * HOUR_HEIGHT_PX
         : 0;
     const dropLabel = dropHint
-        ? dayjs().hour(dropHint.hour).minute(dropHint.minute).format('h:mm A')
+        ? formatClock(dropHint.hour, dropHint.minute, timeFormat)
         : '';
 
     const gridStyle = {
@@ -171,14 +174,12 @@ function HourRow({
     isPast: (d: Dayjs) => boolean;
     onEmptyClick: (d: Dayjs) => void;
 }) {
+    const { timeFormat } = useTimeFormat();
+    const { hour12, meridiem } = to12h(hour);
     const label =
-        hour === 0
-            ? '12 AM'
-            : hour === 12
-              ? '12 PM'
-              : hour < 12
-                ? `${hour} AM`
-                : `${hour - 12} PM`;
+        timeFormat === '24h'
+            ? `${String(hour).padStart(2, '0')}:00`
+            : `${hour12} ${meridiem}`;
     return (
         <>
             <div className="flex h-[var(--hour-h)] items-start justify-end bg-background px-1.5 pt-0.5 text-[10px] font-medium tracking-wider text-muted-foreground/80 uppercase tabular-nums">

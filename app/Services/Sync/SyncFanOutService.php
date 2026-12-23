@@ -79,9 +79,11 @@ class SyncFanOutService
         }
 
         // Claim the (source, pipeline) pair first so the unique index guards the
-        // race between the immediate event and the reconcile backstop.
+        // race between the immediate event and the reconcile backstop. Inside a
+        // caller's transaction the insert runs in a savepoint: on PostgreSQL a unique
+        // violation would otherwise abort that whole transaction.
         try {
-            $synced = Post::create([
+            $synced = Post::query()->withSavepointIfNeeded(fn (): Post => Post::create([
                 'workspace_id' => $source->workspace_id,
                 'author_id' => $source->author_id,
                 'origin' => PostOrigin::Sync->value,
@@ -91,7 +93,7 @@ class SyncFanOutService
                 'base_text' => $source->base_text,
                 'mentions' => $source->mentions,
                 'status' => PostStatus::Draft->value,
-            ]);
+            ]));
         } catch (UniqueConstraintViolationException) {
             return; // Another run already fanned this out.
         }

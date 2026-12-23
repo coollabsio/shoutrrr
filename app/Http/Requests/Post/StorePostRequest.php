@@ -37,21 +37,21 @@ class StorePostRequest extends FormRequest
             ...$this->mentionHandleRules(),
             'destination' => ['required', 'array'],
             'destination.kind' => ['required', Rule::in(['all', 'none', 'set', 'account', 'accounts'])],
-            'destination.id' => ['nullable', 'string', 'required_if:destination.kind,set,account'],
+            'destination.id' => ['nullable', 'uuid', 'required_if:destination.kind,set,account'],
             'destination.ids' => ['array', 'required_if:destination.kind,accounts'],
-            'destination.ids.*' => ['string'],
+            'destination.ids.*' => ['uuid'],
             // Per-account choices made before the draft exists (a format, TikTok's
             // post settings) ride along on the first save so they are not lost.
             'targets' => ['array'],
-            'targets.*.connected_account_id' => ['required', 'string'],
+            'targets.*.connected_account_id' => ['required', 'uuid'],
             'targets.*.format' => ['nullable', Rule::enum(PostFormat::class)],
-            ...$this->tikTokOptionRules(),
+            ...self::tikTokOptionRules(),
             'auto_repost' => ['sometimes', 'nullable', 'boolean'],
             'skip_sync' => ['sometimes', 'boolean'],
             'segment_breaks' => ['array'],
             'segment_breaks.*' => ['string'],
             'placements' => ['array'],
-            'placements.*.media_id' => ['required', 'string'],
+            'placements.*.media_id' => ['required', 'uuid'],
             'placements.*.segment_ref' => ['required', 'string'],
             'placements.*.position' => ['required', 'integer'],
         ];
@@ -66,7 +66,7 @@ class StorePostRequest extends FormRequest
             function (Validator $validator): void {
                 $targets = $this->input('targets');
 
-                foreach ($this->tikTokOptionErrors(is_array($targets) ? $targets : []) as $key => $message) {
+                foreach (self::tikTokOptionErrors(is_array($targets) ? $targets : []) as $key => $message) {
                     $validator->errors()->add($key, $message);
                 }
             },

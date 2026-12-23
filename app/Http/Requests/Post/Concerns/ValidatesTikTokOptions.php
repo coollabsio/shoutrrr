@@ -8,11 +8,12 @@ use App\Enums\Platform;
 use App\Enums\TikTokPostMode;
 use App\Enums\TikTokPrivacyLevel;
 use App\Models\ConnectedAccount;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 /**
  * Server-side validation of the per-target `tiktok` options shared by the web
- * composer and the public API. Field-level rules allow-list every value; the
+ * composer, the public API and MCP. Field-level rules allow-list every value; the
  * cross-field checks enforce TikTok's Content Sharing Guidelines so a post that
  * TikTok would reject can never be saved, whatever the client sent.
  */
@@ -21,7 +22,7 @@ trait ValidatesTikTokOptions
     /**
      * @return array<string, array<int, mixed>>
      */
-    protected function tikTokOptionRules(): array
+    protected static function tikTokOptionRules(): array
     {
         return [
             'targets.*.tiktok' => ['sometimes', 'array'],
@@ -42,7 +43,7 @@ trait ValidatesTikTokOptions
      * @param  array<array-key, mixed>  $targets
      * @return array<string, string>
      */
-    protected function tikTokOptionErrors(array $targets): array
+    protected static function tikTokOptionErrors(array $targets): array
     {
         $withOptions = array_filter(
             $targets,
@@ -53,8 +54,11 @@ trait ValidatesTikTokOptions
             return [];
         }
 
+        // Form requests run this even when a field rule failed, and Postgres
+        // refuses a malformed uuid, so only well-formed ids reach the query.
+        $accountIds = array_filter(array_column($withOptions, 'connected_account_id'), Str::isUuid(...));
         $platforms = ConnectedAccount::query()
-            ->whereKey(array_column($withOptions, 'connected_account_id'))
+            ->whereKey($accountIds)
             ->pluck('platform', 'id');
         $errors = [];
 
@@ -62,7 +66,9 @@ trait ValidatesTikTokOptions
             $options = $target['tiktok'];
             $prefix = "targets.{$index}.tiktok";
 
-            if ($platforms->get($target['connected_account_id'] ?? '') !== Platform::TikTok) {
+            $accountId = $target['connected_account_id'] ?? null;
+
+            if (! is_string($accountId) || $platforms->get($accountId) !== Platform::TikTok) {
                 $errors[$prefix] = 'TikTok options can only be set on a TikTok account.';
 
                 continue;

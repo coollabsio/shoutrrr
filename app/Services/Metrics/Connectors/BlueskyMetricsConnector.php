@@ -9,11 +9,11 @@ use App\Dto\Metrics\PostMetricsResult;
 use App\Enums\UsageCategory;
 use App\Models\ConnectedAccount;
 use App\Models\PostTarget;
+use App\Services\Atproto\AtprotoHttp;
 use App\Services\Metrics\Contracts\MetricsConnector;
 use App\Services\Usage\Concerns\TracksUsage;
 use App\Support\UsageOperation;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Response;
 
 class BlueskyMetricsConnector implements MetricsConnector
@@ -22,7 +22,7 @@ class BlueskyMetricsConnector implements MetricsConnector
 
     private const string APPVIEW = 'https://public.api.bsky.app';
 
-    public function __construct(private readonly HttpFactory $http) {}
+    public function __construct(private readonly AtprotoHttp $http) {}
 
     public function fetchPost(ConnectedAccount $account, PostTarget $target, array $credentials): PostMetricsResult
     {

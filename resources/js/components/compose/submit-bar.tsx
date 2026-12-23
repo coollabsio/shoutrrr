@@ -128,6 +128,49 @@ function parseServerBlocked(raw: unknown): AccountBlock[] {
     }));
 }
 
+/**
+ * The post a refused publish carries when another request already started it
+ * (409 "already publishing or published"), so the composer can show it.
+ */
+function parseServerPost(raw: unknown): PostView | null {
+    let data: unknown = raw;
+    if (typeof raw === 'string') {
+        try {
+            data = JSON.parse(raw);
+        } catch {
+            return null;
+        }
+    }
+    if (typeof data !== 'object' || data === null || !('post' in data)) {
+        return null;
+    }
+    const post = (data as { post?: unknown }).post;
+
+    return typeof post === 'object' && post !== null
+        ? (post as PostView)
+        : null;
+}
+
+/**
+ * Whether a queue 409 is only about the schedule having no open slot: the
+ * refusals about the post itself carry `post`, `blocked` or `issues`.
+ */
+function isSlotRefusal(raw: unknown): boolean {
+    let data: unknown = raw;
+    if (typeof raw === 'string') {
+        try {
+            data = JSON.parse(raw);
+        } catch {
+            return true;
+        }
+    }
+    if (typeof data !== 'object' || data === null) {
+        return true;
+    }
+
+    return !('post' in data) && !('blocked' in data) && !('issues' in data);
+}
+
 type ShortcutEvent = Pick<
     KeyboardEvent,
     'altKey' | 'ctrlKey' | 'key' | 'metaKey' | 'shiftKey'
@@ -258,6 +301,19 @@ export function SubmitBar({
             response: { status: number; data: string },
             revert: () => void,
         ) => {
+            // Another tab or an earlier click already published it: show the
+            // server's post instead of the pre-submit draft.
+            const serverPost =
+                response.status === 409 ? parseServerPost(response.data) : null;
+            if (serverPost) {
+                toast.error(
+                    actionErrorMessage(response, 'Could not submit the post.'),
+                );
+                onServerPost(serverPost);
+                router.visit(ComposerController.show(id).url);
+
+                return;
+            }
             revert();
             if (response.status === 402) {
                 router.visit(billingRoute().url);
@@ -321,9 +377,14 @@ export function SubmitBar({
                         revert();
                         setNoSlot(true);
                     },
-                    // 409 = no open slot in the workspace posting schedule.
+                    // A bare 409 means no open slot in the schedule. One that
+                    // carries the post, blocked accounts or readiness issues
+                    // says why the post itself was refused.
                     onHttpException: (response) => {
-                        if (response.status === 409) {
+                        if (
+                            response.status === 409 &&
+                            isSlotRefusal(response.data)
+                        ) {
                             revert();
                             setNoSlot(true);
 

@@ -21,7 +21,7 @@ class UpdateAccountSetRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'connected_account_ids' => ['array'],
-            'connected_account_ids.*' => ['string'],
+            'connected_account_ids.*' => ['uuid'],
         ];
     }
 }

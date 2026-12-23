@@ -29,7 +29,8 @@ export default function RemoveMemberDialog({
                     <DialogTitle>Remove member</DialogTitle>
                     <DialogDescription>
                         Are you sure you want to remove {member?.name} from this
-                        workspace? This action cannot be undone.
+                        workspace? This action cannot be undone. Webhooks they
+                        added keep running. Check them under Webhooks.
                     </DialogDescription>
                 </DialogHeader>
                 <DialogFooter>

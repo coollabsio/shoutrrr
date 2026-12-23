@@ -97,10 +97,13 @@ class FetchAccountMessages implements ReleasableJob, ShouldBeUnique, ShouldQueue
             ->where('connected_account_id', $account->id)
             ->max('last_synced_at');
 
+        $fetchedAt = CarbonImmutable::now();
+
         $result = $connector->fetchConversations(
             $account,
             $credentials,
-            $since !== null ? CarbonImmutable::parse($since) : null,
+            // Only X reads it; the overlap is asked again and matched by remote id.
+            $since !== null ? CarbonImmutable::parse($since)->subSeconds(self::SINCE_OVERLAP_SECONDS) : null,
         );
 
         if ($result->status === EngagementStatus::RateLimited) {
@@ -116,7 +119,7 @@ class FetchAccountMessages implements ReleasableJob, ShouldBeUnique, ShouldQueue
             return;
         }
 
-        $inserted = $persister->persist($account, $result->conversations);
+        $inserted = $persister->persist($account, $result->conversations, $fetchedAt);
         $this->logFetchOutcome($account->platform->value, $account->id, 'dm', 'ok', $inserted);
     }
 }

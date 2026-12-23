@@ -155,3 +155,45 @@ test('the workspace binding follows the access token through a refresh', functio
         ->and(McpGrantWorkspace::where('access_token_id', $tokenId($refreshed))->value('workspace_id'))->toBe($workspace->id)
         ->and(McpGrantWorkspace::count())->toBe(1);
 });
+
+test('reconnecting a client that still holds an active token shows the consent screen again', function (): void {
+    $user = User::factory()->create();
+    $workspace = Workspace::factory()->create();
+    WorkspaceMembership::factory()->owner()->create([
+        'user_id' => $user->id,
+        'workspace_id' => $workspace->id,
+    ]);
+    $client = app(ClientRepository::class)->createAuthorizationCodeGrantClient(
+        'Test MCP Client',
+        ['http://localhost/callback'],
+        confidential: true,
+        user: $user,
+    );
+    $authorize = '/oauth/authorize?'.http_build_query([
+        'client_id' => $client->getKey(),
+        'redirect_uri' => 'http://localhost/callback',
+        'response_type' => 'code',
+        'scope' => 'mcp:use',
+        'state' => 'xyz',
+    ]);
+
+    $this->actingAs($user)->get($authorize)->assertOk();
+    $redirect = $this->post('/oauth/authorize', [
+        'client_id' => $client->getKey(),
+        'workspace_id' => $workspace->id,
+        'auth_token' => session('authToken'),
+    ])->assertRedirect()->headers->get('Location');
+    parse_str((string) parse_url((string) $redirect, PHP_URL_QUERY), $callback);
+    $this->post('/oauth/token', [
+        'client_id' => $client->getKey(),
+        'client_secret' => $client->plainSecret,
+        'redirect_uri' => 'http://localhost/callback',
+        'grant_type' => 'authorization_code',
+        'code' => $callback['code'],
+    ])->assertOk();
+
+    // Skipping consent here would issue a token with no workspace binding, and every tool would fail.
+    $this->get($authorize)
+        ->assertOk()
+        ->assertSee($workspace->name);
+});

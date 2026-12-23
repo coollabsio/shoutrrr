@@ -8,11 +8,13 @@ use App\Concerns\HasWorkspaceScope;
 use App\Enums\ConnectedAccountStatus;
 use App\Enums\MetricsStatus;
 use App\Enums\Platform;
+use App\Events\ConnectedAccountNeedsAttention;
 use App\Notifications\AccountNeedsAttentionNotification;
 use Carbon\CarbonImmutable;
 use Database\Factories\ConnectedAccountFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -42,6 +44,7 @@ use Override;
  * @property CarbonImmutable|null $refresh_failed_at
  * @property string|null $refresh_failure_reason
  * @property CarbonImmutable|null $reconnect_reminded_at
+ * @property CarbonImmutable|null $server_refused_since
  * @property CarbonImmutable|null $metrics_captured_at
  * @property MetricsStatus|null $metrics_status
  * @property CarbonImmutable|null $engagement_rate_limited_until
@@ -65,6 +68,7 @@ use Override;
     'refresh_failed_at',
     'refresh_failure_reason',
     'reconnect_reminded_at',
+    'server_refused_since',
     'metrics_captured_at',
     'metrics_status',
     'engagement_rate_limited_until',
@@ -81,6 +85,10 @@ class ConnectedAccount extends Model
             if (! $account->wasChanged('status') || $account->status !== ConnectedAccountStatus::NeedsAttention) {
                 return;
             }
+
+            // A copy, because inside a transaction the event waits for the commit and the
+            // caller can change its model meanwhile.
+            ConnectedAccountNeedsAttention::dispatch($account->withoutRelations());
 
             Notification::send(
                 $account->attentionRecipients(),
@@ -130,11 +138,23 @@ class ConnectedAccount extends Model
             'last_refreshed_at' => 'immutable_datetime',
             'refresh_failed_at' => 'immutable_datetime',
             'reconnect_reminded_at' => 'immutable_datetime',
+            'server_refused_since' => 'immutable_datetime',
             'metrics_captured_at' => 'immutable_datetime',
             'metrics_status' => MetricsStatus::class,
             'engagement_rate_limited_until' => 'immutable_datetime',
             'messaging_rate_limited_until' => 'immutable_datetime',
         ];
+    }
+
+    /**
+     * The column is a varchar(255). Postgres and MySQL refuse a longer value, and the
+     * account would never be flagged, so a long platform error is cut here.
+     *
+     * @return Attribute<string|null, string|null>
+     */
+    protected function refreshFailureReason(): Attribute
+    {
+        return Attribute::set(static fn (?string $reason): ?string => $reason === null ? null : mb_strimwidth($reason, 0, 250, '...'));
     }
 
     public function maxTextLength(): int
@@ -237,10 +257,12 @@ class ConnectedAccount extends Model
      * Whether this account can receive direct messages in the unified inbox.
      * Gated on both platform support and a per-account capability recorded at
      * connect time (a DM-scoped grant, mirroring the LinkedIn engagement gate).
+     * Bluesky DMs need an app-password session: OAuth grants carry no chat scope.
      */
     public function canReceiveDirectMessages(): bool
     {
         return $this->platform->supportsDirectMessages()
+            && ! ($this->platform === Platform::Bluesky && $this->auth_method === 'oauth')
             && (bool) ($this->capabilities['dm_enabled'] ?? false);
     }
 
