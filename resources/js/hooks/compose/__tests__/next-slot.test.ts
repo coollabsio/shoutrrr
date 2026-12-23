@@ -38,7 +38,21 @@ describe('formatSlotLabel', () => {
     it('renders the slot as wall-clock in the given tz', () => {
         // 07:00 UTC === 09:00 in UTC+2 (Europe/Berlin, summer). 2026-06-16 is a Tuesday.
         expect(
-            formatSlotLabel('2026-06-16T07:00:00+00:00', 'Europe/Berlin'),
+            formatSlotLabel(
+                '2026-06-16T07:00:00+00:00',
+                'Europe/Berlin',
+                '12h',
+            ),
         ).toBe('Tue, Jun 16 · 9:00 AM');
+    });
+
+    it('renders the slot on the 24-hour clock when asked', () => {
+        expect(
+            formatSlotLabel(
+                '2026-06-16T15:30:00+00:00',
+                'Europe/Berlin',
+                '24h',
+            ),
+        ).toBe('Tue, Jun 16 · 17:30');
     });
 });

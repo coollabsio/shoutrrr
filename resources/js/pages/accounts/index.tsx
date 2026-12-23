@@ -1,4 +1,4 @@
-import { Head, router, usePage } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -19,6 +19,7 @@ import {
     EmptyTitle,
 } from '@/components/ui/empty';
 import { CircleAlert, Plug, X } from '@/components/ui/icons';
+import { useFlashedError } from '@/hooks/use-flashed-error';
 import { removeById } from '@/lib/optimistic';
 
 export const ACCOUNT_GRID_CLASS = 'grid grid-cols-1 gap-4 lg:grid-cols-2';
@@ -155,12 +156,9 @@ export default function ConnectedAccounts({
         );
     };
 
-    const { flash } = usePage().props;
-    const [dismissedError, setDismissedError] = useState<string | null>(null);
     // Connect/reconnect failures for every platform flash an `error`; surface it
     // as a persistent, dismissible banner (the toast alone is easy to miss).
-    const connectError =
-        flash?.error && flash.error !== dismissedError ? flash.error : null;
+    const [connectError, dismissConnectError] = useFlashedError();
 
     // A disabled account is neither "connected" nor "needs attention" — it's a
     // third, dormant bucket, so each account lands in exactly one count.
@@ -197,7 +195,7 @@ export default function ConnectedAccounts({
                     <AlertDescription>{connectError}</AlertDescription>
                     <button
                         type="button"
-                        onClick={() => setDismissedError(flash?.error ?? null)}
+                        onClick={dismissConnectError}
                         aria-label="Dismiss"
                         className="absolute top-3 right-3 text-muted-foreground transition-colors hover:text-foreground"
                     >

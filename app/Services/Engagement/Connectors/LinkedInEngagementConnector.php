@@ -87,6 +87,8 @@ class LinkedInEngagementConnector implements EngagementConnector
             return $this->mapFetchFailure($response);
         }
 
+        // The first page comes back whatever $since is, so filtering on it would save
+        // nothing and only risk dropping a comment. Stored ones match by urn.
         $ownerActor = $account->linkedInAuthorUrn();
 
         $replies = [];
@@ -102,10 +104,6 @@ class LinkedInEngagementConnector implements EngagementConnector
             $createdAt = $createdMs > 0
                 ? CarbonImmutable::createFromTimestampMs($createdMs)
                 : CarbonImmutable::now();
-
-            if ($since !== null && ! $createdAt->greaterThan($since)) {
-                continue;
-            }
 
             $replies[] = new FetchedReply(
                 remoteReplyId: $commentUrn,

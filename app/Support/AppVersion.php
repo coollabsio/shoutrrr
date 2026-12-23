@@ -6,28 +6,31 @@ namespace App\Support;
 
 class AppVersion
 {
-    private static ?string $current = null;
+    private static ?string $faked = null;
+
+    private static ?string $fromGit = null;
 
     /**
      * The running application version.
      *
      * Resolved from config('app.version') (set by the release pipeline from the
      * published git tag). Falls back to `git describe` in local development so
-     * the version is meaningful without a committed VERSION file.
+     * the version is meaningful without a committed VERSION file. Only the git
+     * answer is kept for the process, so a changed config value is always seen.
      */
     public static function current(): string
     {
-        if (self::$current !== null) {
-            return self::$current;
+        if (self::$faked !== null) {
+            return self::$faked;
         }
 
         $configured = trim((string) config('app.version'));
 
         if ($configured !== '') {
-            return self::$current = $configured;
+            return $configured;
         }
 
-        return self::$current = self::describeFromGit();
+        return self::$fromGit ??= self::describeFromGit();
     }
 
     /**
@@ -58,7 +61,7 @@ class AppVersion
      */
     public static function fake(?string $version): void
     {
-        self::$current = $version;
+        self::$faked = $version;
     }
 
     public static function isOutdated(?string $latest): bool

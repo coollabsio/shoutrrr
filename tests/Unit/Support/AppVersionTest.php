@@ -16,6 +16,24 @@ test('current trims surrounding whitespace from the configured version', functio
     expect(AppVersion::current())->toBe('v2.3.4');
 });
 
+test('current follows the configured version after it was read without one', function () {
+    config(['app.version' => '']);
+    AppVersion::current();
+
+    config(['app.version' => 'v2.3.4']);
+
+    expect(AppVersion::current())->toBe('v2.3.4');
+});
+
+test('clearing the fake goes back to the configured version', function () {
+    config(['app.version' => 'v2.3.4']);
+    AppVersion::fake('v1.0.0');
+
+    AppVersion::fake(null);
+
+    expect(AppVersion::current())->toBe('v2.3.4');
+});
+
 test('isOutdated compares the running version against the latest tag', function () {
     AppVersion::fake('v1.4.0');
 

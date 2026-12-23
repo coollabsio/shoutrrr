@@ -18,7 +18,14 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
+import { useTimeFormat } from '@/hooks/use-time-format';
 import { dayjs, userTz } from '@/lib/datetime/dayjs';
+import {
+    HOUR_ITEMS,
+    timePattern,
+    to12h,
+    to24h,
+} from '@/lib/datetime/time-format';
 import { cn } from '@/lib/utils';
 
 type Props = {
@@ -30,11 +37,6 @@ type Props = {
 };
 
 const MINUTE_STEPS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
-
-const HOUR_ITEMS = Array.from({ length: 12 }, (_, i) => i + 1).map((h) => ({
-    value: String(h),
-    label: String(h).padStart(2, '0'),
-}));
 
 const MINUTE_ITEMS = MINUTE_STEPS.map((m) => ({
     value: String(m),
@@ -92,22 +94,9 @@ export function partsInTz(
     };
 }
 
-function to12h(h24: number): { hour12: number; meridiem: 'AM' | 'PM' } {
-    const meridiem = h24 < 12 ? 'AM' : 'PM';
-    const hour12 = h24 % 12 === 0 ? 12 : h24 % 12;
-
-    return { hour12, meridiem };
-}
-
-function to24h(hour12: number, meridiem: 'AM' | 'PM'): number {
-    if (meridiem === 'AM') {
-        return hour12 === 12 ? 0 : hour12;
-    }
-
-    return hour12 === 12 ? 12 : hour12 + 12;
-}
-
 export function PickTimePopover({ value, onChange, tz }: Props) {
+    const { timeFormat } = useTimeFormat();
+    const is24h = timeFormat === '24h';
     const {
         dayIso: initialDayIso,
         hour: initialHour,
@@ -125,7 +114,7 @@ export function PickTimePopover({ value, onChange, tz }: Props) {
 
     const label = dayjs(value ?? defaultPickedAt(tz))
         .tz(tz)
-        .format('MMM D, h:mm A');
+        .format(`MMM D, ${timePattern(timeFormat)}`);
     const { hour12, meridiem } = to12h(hour);
     const browserTz = userTz();
     const showBrowserTz = browserTz !== tz;
@@ -183,12 +172,14 @@ export function PickTimePopover({ value, onChange, tz }: Props) {
                     </span>
                     <div className="flex items-center gap-1">
                         <Select
-                            items={HOUR_ITEMS}
-                            value={String(hour12)}
+                            items={HOUR_ITEMS[timeFormat]}
+                            value={String(is24h ? hour : hour12)}
                             onValueChange={(v) =>
                                 commit(
                                     dayIso,
-                                    to24h(Number(v), meridiem),
+                                    is24h
+                                        ? Number(v)
+                                        : to24h(Number(v), meridiem),
                                     minute,
                                 )
                             }
@@ -200,7 +191,7 @@ export function PickTimePopover({ value, onChange, tz }: Props) {
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                {HOUR_ITEMS.map((item) => (
+                                {HOUR_ITEMS[timeFormat].map((item) => (
                                     <SelectItem
                                         key={item.value}
                                         value={item.value}
@@ -237,34 +228,36 @@ export function PickTimePopover({ value, onChange, tz }: Props) {
                                 ))}
                             </SelectContent>
                         </Select>
-                        <div className="ml-1 inline-flex h-7 overflow-hidden rounded-md border border-border">
-                            {(['AM', 'PM'] as const).map((m) => {
-                                const active = m === meridiem;
+                        {!is24h && (
+                            <div className="ml-1 inline-flex h-7 overflow-hidden rounded-md border border-border">
+                                {(['AM', 'PM'] as const).map((m) => {
+                                    const active = m === meridiem;
 
-                                return (
-                                    <button
-                                        key={m}
-                                        type="button"
-                                        onClick={() =>
-                                            commit(
-                                                dayIso,
-                                                to24h(hour12, m),
-                                                minute,
-                                            )
-                                        }
-                                        aria-pressed={active}
-                                        className={cn(
-                                            'inline-flex w-7 items-center justify-center text-[11px] font-medium tracking-[-0.005em] transition-colors',
-                                            active
-                                                ? 'bg-foreground text-background'
-                                                : 'bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
-                                        )}
-                                    >
-                                        {m}
-                                    </button>
-                                );
-                            })}
-                        </div>
+                                    return (
+                                        <button
+                                            key={m}
+                                            type="button"
+                                            onClick={() =>
+                                                commit(
+                                                    dayIso,
+                                                    to24h(hour12, m),
+                                                    minute,
+                                                )
+                                            }
+                                            aria-pressed={active}
+                                            className={cn(
+                                                'inline-flex w-7 items-center justify-center text-[11px] font-medium tracking-[-0.005em] transition-colors',
+                                                active
+                                                    ? 'bg-foreground text-background'
+                                                    : 'bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
+                                            )}
+                                        >
+                                            {m}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
                 </div>
 

@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\Settings\ApiKeysController;
+use App\Http\Controllers\Settings\ConnectedAgentsController;
 use App\Http\Controllers\Settings\ConnectionsController;
 use App\Http\Controllers\Settings\InstanceSettingsController;
 use App\Http\Controllers\Settings\NativeTrackingController;
@@ -9,6 +10,7 @@ use App\Http\Controllers\Settings\NotificationPreferencesController;
 use App\Http\Controllers\Settings\ProfileController;
 use App\Http\Controllers\Settings\SecurityController;
 use App\Http\Controllers\Settings\SyncPipelinesController;
+use App\Http\Controllers\Settings\WebhooksController;
 use App\Http\Controllers\Settings\WorkspaceSettingsController;
 use Illuminate\Auth\Middleware\RequirePassword;
 use Illuminate\Support\Facades\Route;
@@ -31,6 +33,17 @@ Route::middleware(['auth'])->group(function () {
     Route::get('settings/workspace/api-keys', [ApiKeysController::class, 'index'])->name('settings.workspace.api-keys');
     Route::post('settings/workspace/api-keys', [ApiKeysController::class, 'store'])->name('settings.workspace.api-keys.store');
     Route::delete('settings/workspace/api-keys/{apiKey}', [ApiKeysController::class, 'destroy'])->name('settings.workspace.api-keys.destroy');
+
+    Route::get('settings/workspace/webhooks', [WebhooksController::class, 'index'])->name('settings.workspace.webhooks');
+    Route::post('settings/workspace/webhooks', [WebhooksController::class, 'store'])->name('settings.workspace.webhooks.store');
+    Route::patch('settings/workspace/webhooks/{webhook}', [WebhooksController::class, 'update'])->name('settings.workspace.webhooks.update');
+    Route::delete('settings/workspace/webhooks/{webhook}', [WebhooksController::class, 'destroy'])->name('settings.workspace.webhooks.destroy');
+    Route::post('settings/workspace/webhooks/{webhook}/rotate-secret', [WebhooksController::class, 'rotateSecret'])->name('settings.workspace.webhooks.rotate-secret');
+    Route::post('settings/workspace/webhooks/{webhook}/test', [WebhooksController::class, 'test'])->name('settings.workspace.webhooks.test');
+    Route::post('settings/workspace/webhooks/{webhook}/deliveries/{delivery}/resend', [WebhooksController::class, 'resend'])->name('settings.workspace.webhooks.resend');
+
+    Route::get('settings/workspace/agents', [ConnectedAgentsController::class, 'index'])->name('settings.workspace.agents');
+    Route::delete('settings/workspace/agents/{grant}', [ConnectedAgentsController::class, 'destroy'])->name('settings.workspace.agents.destroy');
 
     Route::get('sync', [SyncPipelinesController::class, 'index'])->name('sync.index');
     Route::post('sync', [SyncPipelinesController::class, 'store'])->name('sync.store');

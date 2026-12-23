@@ -6,6 +6,7 @@ import ComposerController from '@/actions/App/Http/Controllers/Posts/ComposerCon
 import { PlatformGlyphStack } from '@/components/common/platform-glyph-stack';
 import type { PostRowData } from '@/components/posts/post-row';
 import { useSchedulingTimezone } from '@/hooks/posts/use-scheduling-timezone';
+import { useTimeFormat } from '@/hooks/use-time-format';
 import { toUserTz } from '@/lib/datetime/dayjs';
 import { cn } from '@/lib/utils';
 
@@ -53,8 +54,11 @@ export function PostChip({
         });
 
     const tz = useSchedulingTimezone();
+    const { timeFormat } = useTimeFormat();
     const when = post.scheduled_at
-        ? toUserTz(post.scheduled_at, tz).format('h:mma')
+        ? toUserTz(post.scheduled_at, tz).format(
+              timeFormat === '24h' ? 'HH:mm' : 'h:mma',
+          )
         : '';
     const tone = toneStyles[toneOf(post.status)];
     const targetCount = post.target_count ?? 0;

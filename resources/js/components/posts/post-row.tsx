@@ -7,7 +7,9 @@ import type { ChipTarget } from '@/components/compose/target-status-chips';
 import { Badge } from '@/components/ui/badge';
 import { Film, Image } from '@/components/ui/icons';
 import { useSchedulingTimezone } from '@/hooks/posts/use-scheduling-timezone';
+import { useTimeFormat } from '@/hooks/use-time-format';
 import { dayjs, toUserTz } from '@/lib/datetime/dayjs';
+import { type TimeFormat, timePattern } from '@/lib/datetime/time-format';
 import { postStatusMeta } from '@/lib/posts/status';
 import { cn } from '@/lib/utils';
 import type { PlatformName, PostStatus } from '@/types/compose';
@@ -37,6 +39,7 @@ export type PostRowData = {
 function formatWhen(
     dateStr: string,
     tz: string,
+    timeFormat: TimeFormat,
 ): { when: string; time: string } {
     const d = toUserTz(dateStr, tz);
     const startOfToday = dayjs().tz(tz).startOf('day');
@@ -52,7 +55,7 @@ function formatWhen(
         when =
             diffDays > -7 && diffDays < 7 ? d.format('ddd') : d.format('MMM D');
     }
-    return { when, time: d.format('h:mm A') };
+    return { when, time: d.format(timePattern(timeFormat)) };
 }
 
 function StatusBadge({ status }: { status: PostStatus }) {
@@ -130,7 +133,8 @@ function rowTimestamp(post: PostRowData): string {
 
 export function PostRow({ post }: { post: PostRowData }) {
     const tz = useSchedulingTimezone();
-    const { when, time } = formatWhen(rowTimestamp(post), tz);
+    const { timeFormat } = useTimeFormat();
+    const { when, time } = formatWhen(rowTimestamp(post), tz, timeFormat);
     // Default the optional list fields: an older/partial Inertia payload (e.g. a
     // page loaded before the index exposed per-target data) must not crash the row.
     const platforms = post.platforms ?? [];

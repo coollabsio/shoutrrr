@@ -40,5 +40,10 @@
              real Klipy key in .env. Tests that need the GIF browser enabled set
              services.klipy.key themselves. -->
         <env name="KLIPY_API_KEY" value=""/>
+        <!-- The defaults, so a developer's .env can't change what the webhook tests allow. -->
+        <env name="WEBHOOKS_TIMEOUT" value="5"/>
+        <env name="WEBHOOKS_ALLOW_PRIVATE_NETWORKS" value="false"/>
+        <env name="BLUESKY_ALLOW_PRIVATE_NETWORKS" value="false"/>
+        <env name="WEBHOOKS_SECONDS_PER_MINUTE" value="30"/>
     </php>
 </phpunit>

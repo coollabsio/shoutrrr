@@ -77,7 +77,9 @@ test('fetchReplies maps 403 (no permission) to unsupported', function () {
     expect($result->status)->toBe(EngagementStatus::Unsupported);
 });
 
-test('fetchReplies drops comments at or before since', function () {
+// The first page is read whatever since is, so filtering on it saves no call;
+// stored comments match by urn.
+test('fetchReplies keeps comments dated at or before since', function () {
     Http::fake([
         'api.linkedin.com/rest/socialActions/*' => Http::response([
             'elements' => [[
@@ -94,7 +96,8 @@ test('fetchReplies drops comments at or before since', function () {
 
     $result = linkedinConnector()->fetchReplies(linkedinAccount(), $target, ['access_token' => 't'], $since);
 
-    expect($result->replies)->toHaveCount(0);
+    expect($result->replies)->toHaveCount(1);
+    expect($result->replies[0]->remoteReplyId)->toBe('urn:li:comment:(urn:li:share:123,900)');
 });
 
 test('postReply creates a nested comment on the post', function () {

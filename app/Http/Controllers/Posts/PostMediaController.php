@@ -43,11 +43,19 @@ class PostMediaController extends Controller
         return response()->json(['media' => $media->refresh()->toView()]);
     }
 
+    /**
+     * Remove media from the post, or an upload not yet saved with it. Returns
+     * 409 when the post is publishing or was sent, or the media went out with
+     * a reply or message.
+     */
     public function destroy(Post $post, PostMedia $media): JsonResponse
     {
         abort_unless($media->workspace_id === $post->workspace_id, 404);
+        abort_unless($media->post_id === null || $media->post_id === $post->id, 404);
 
-        $media->delete();
+        if (($refusal = $media->removeUnlessRefused($media->post_id)) !== null) {
+            return response()->json(['message' => $refusal], 409);
+        }
 
         return response()->json(['deleted' => true]);
     }

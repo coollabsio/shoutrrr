@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Enums\PostStatus;
+use App\Mcp\Schemas\PostOutputSchema;
 use App\Mcp\Tools\Concerns\WorkspaceTool;
 use App\Models\Post;
 use App\Support\PostListItem;
@@ -13,12 +14,15 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Description('List scheduled and published posts for a calendar month (YYYY-MM), padded to a 6-week grid.')]
+#[IsReadOnly]
 class GetCalendarTool extends WorkspaceTool
 {
-    public function handle(Request $request): Response
+    public function handle(Request $request): Response|ResponseFactory
     {
         if ($this->bindWorkspace($request) === null) {
             return Response::error('This connection is not bound to a workspace. Reconnect and select a workspace.');
@@ -45,9 +49,11 @@ class GetCalendarTool extends WorkspaceTool
                 ->orWhereBetween('published_at', [$start, $end]))
             ->orderByRaw('COALESCE(scheduled_at, published_at) ASC')
             ->get()
-            ->map(fn (Post $post): array => PostListItem::make($post));
+            ->map(fn (Post $post): array => PostListItem::make($post))
+            ->values()
+            ->all();
 
-        return Response::text(json_encode(['month' => $validated['month'], 'posts' => $posts], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+        return Response::structured(['month' => $validated['month'], 'posts' => $posts]);
     }
 
     /**
@@ -59,6 +65,17 @@ class GetCalendarTool extends WorkspaceTool
             'month' => $schema->string()
                 ->description('Calendar month as YYYY-MM, e.g. 2026-06.')
                 ->required(),
+        ];
+    }
+
+    /**
+     * @return array<string, Type>
+     */
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return [
+            'month' => $schema->string(),
+            'posts' => $schema->array()->items(PostOutputSchema::listItem($schema))->required(),
         ];
     }
 }

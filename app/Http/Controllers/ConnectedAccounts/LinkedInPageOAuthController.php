@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ConnectedAccount;
 use App\Services\ConnectedAccounts\LinkedIn\LinkedInOrganizationDiscovery;
 use App\Services\ConnectedAccounts\LinkedIn\LinkedInOrganizationDiscoveryException;
+use App\Support\AccountConnectReturn;
 use App\Support\InstanceSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Factory as HttpFactory;
@@ -68,6 +69,11 @@ class LinkedInPageOAuthController extends Controller
     public function redirect(Request $request): SymfonyRedirectResponse
     {
         $this->abortUnlessAvailable($request);
+        AccountConnectReturn::remember($request);
+
+        // Drop any half-finished picker stash so the callback below exchanges the
+        // new code instead of re-showing the previous attempt's Pages.
+        $request->session()->forget(self::SESSION_KEY);
 
         // Stateless, like MetaConnectionController: the `auth` middleware plus the
         // explicit POST on the picker are the CSRF gates. `state` is echoed for
@@ -97,6 +103,13 @@ class LinkedInPageOAuthController extends Controller
             return $this->failed($request->query('error') === 'user_cancelled_authorize'
                 ? 'You declined to connect your LinkedIn Page.'
                 : "LinkedIn couldn't complete the connection. Please try again.");
+        }
+
+        // The picker renders on this callback URL, so the app chrome's background
+        // reload re-requests it with the already-redeemed code. Re-show the picker
+        // from the stash instead of exchanging the spent code a second time.
+        if ($request->session()->has(self::SESSION_KEY)) {
+            return $this->renderPicker($request);
         }
 
         if (! $request->filled('code')) {
@@ -148,8 +161,13 @@ class LinkedInPageOAuthController extends Controller
             'approvedScopes' => $token['scopes'],
         ]);
 
+        return $this->renderPicker($request);
+    }
+
+    private function renderPicker(Request $request): InertiaResponse
+    {
         return Inertia::render('accounts/connect-linkedin', [
-            'organizations' => array_values($stashedOrganizations),
+            'organizations' => array_values($request->session()->get(self::SESSION_KEY.'.organizations', [])),
         ]);
     }
 
@@ -226,6 +244,6 @@ class LinkedInPageOAuthController extends Controller
 
     private function failed(string $message): RedirectResponse
     {
-        return redirect()->route('accounts.index')->with('error', $message);
+        return AccountConnectReturn::redirect()->with('error', $message);
     }
 }

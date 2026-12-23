@@ -63,6 +63,23 @@ test('refresh throws when the refresh fails', function () {
         ->toThrow(TokenRefreshException::class);
 });
 
+test('a failed call says the status and only the error text Threads gave', function (mixed $body, string $detail) {
+    Http::fake(['https://graph.threads.net/*' => Http::response($body, 403)]);
+    $exchanger = app(ThreadsTokenExchanger::class);
+
+    expect(fn () => $exchanger->refresh('my-token'))
+        ->toThrow(fn (TokenRefreshException $e) => expect($e->getMessage())->toBe("Threads token refresh failed: {$detail}"));
+    expect(fn () => $exchanger->exchangeForLongLived('my-token'))
+        ->toThrow(fn (TokenRefreshException $e) => expect($e->getMessage())->toBe("Threads long-lived token exchange failed: {$detail}"));
+})->with([
+    'not JSON' => ['<html>/refresh_access_token?access_token=my-token</html>', 'HTTP 403'],
+    'JSON without an error text' => [['error' => ['code' => 190], 'url' => '/?access_token=my-token'], 'HTTP 403'],
+    'nested error' => [['error' => ['message' => 'Session expired', 'code' => 190]], 'HTTP 403: Session expired'],
+    'plain error' => [['error' => 'invalid_grant'], 'HTTP 403: invalid_grant'],
+    'error with a description' => [['error' => 'invalid_grant', 'error_description' => 'Token is revoked'], 'HTTP 403: Token is revoked'],
+    'an error text that repeats the token' => [['error' => ['message' => 'Malformed access token my-token']], 'HTTP 403: Malformed access token [token]'],
+]);
+
 test('withLongLivedToken immutably replaces the access token and expiry', function () {
     $original = new ConnectedAccountData(
         platform: Platform::Threads,

@@ -6,6 +6,7 @@ use App\Models\ConnectedAccount;
 use App\Models\PostTarget;
 use App\Models\PostTargetReply;
 use App\Services\Engagement\Connectors\XEngagementConnector;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 
@@ -67,4 +68,18 @@ test('postReply posts an in_reply_to tweet', function () {
     expect($result->remoteReplyId)->toBe('999');
     Http::assertSent(fn ($req) => str_contains($req->url(), '/2/tweets')
         && $req['reply']['in_reply_to_tweet_id'] === '900');
+});
+
+test('fetchReplies never asks recent search for more than the last seven days', function () {
+    $this->freezeSecond();
+    Http::fake(['api.twitter.com/2/tweets/search/recent*' => Http::response(['data' => [], 'meta' => ['result_count' => 0]])]);
+    $target = PostTarget::factory()->create(['platform' => Platform::X, 'remote_id' => '500', 'remote_ids' => ['500']]);
+
+    xConnector()->fetchReplies(xAccount(), $target, ['access_token' => 't'], CarbonImmutable::now()->subDays(8));
+
+    Http::assertSent(function ($request): bool {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+        return CarbonImmutable::parse((string) $query['start_time'])->gt(CarbonImmutable::now()->subDays(7));
+    });
 });

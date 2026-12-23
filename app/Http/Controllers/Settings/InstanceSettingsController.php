@@ -17,6 +17,7 @@ use App\Models\Workspace;
 use App\Services\Billing\WorkspaceSubscriptionGate;
 use App\Support\InstanceSettings;
 use App\Support\UsagePricing;
+use App\Support\UuidKey;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\JsonResponse;
@@ -225,10 +226,9 @@ class InstanceSettingsController extends Controller
      */
     private function workspaceDrilldown(string $workspaceId, UsagePricing $pricing, WorkspaceSubscriptionGate $gate, InstanceSettings $settings, float $defaultDollars): ?array
     {
-        $workspace = Workspace::query()
+        $workspace = UuidKey::find(Workspace::query()
             ->select(['id', 'name', 'is_initial', 'owner_id'])
-            ->with('owner:id,name,email,avatar_path')
-            ->find($workspaceId);
+            ->with('owner:id,name,email,avatar_path'), $workspaceId);
 
         if ($workspace === null) {
             return null;

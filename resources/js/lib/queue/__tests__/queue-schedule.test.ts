@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
     copyMondayToWeekdays,
-    formatTime,
     mergeSlots,
     normalizeSlots,
     PRESETS,
@@ -71,15 +70,5 @@ describe('copyMondayToWeekdays', () => {
         expect(result).toHaveLength(6); // Mon–Fri @ 9:30 (5) + Sat 12:00 (1)
         expect(timesForDay(result, 3)).toEqual([{ hour: 9, minute: 30 }]);
         expect(timesForDay(result, 6)).toEqual([{ hour: 12, minute: 0 }]);
-    });
-});
-
-describe('formatTime', () => {
-    it('formats 12-hour times with padded minutes', () => {
-        expect(formatTime(9, 0)).toBe('9:00 AM');
-        expect(formatTime(9, 37)).toBe('9:37 AM');
-        expect(formatTime(0, 5)).toBe('12:05 AM');
-        expect(formatTime(12, 0)).toBe('12:00 PM');
-        expect(formatTime(17, 30)).toBe('5:30 PM');
     });
 });

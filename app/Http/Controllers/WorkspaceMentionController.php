@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Enums\Platform;
 use App\Models\WorkspaceMention;
 use App\Support\LinkedInOrg;
+use App\Support\UuidKey;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -61,9 +62,8 @@ class WorkspaceMentionController extends Controller
 
     public function destroy(Request $request, string $workspaceMention): JsonResponse
     {
-        WorkspaceMention::withoutGlobalScopes()
-            ->where('workspace_id', $request->user()->current_workspace_id)
-            ->findOrFail($workspaceMention)
+        UuidKey::findOrFail(WorkspaceMention::withoutGlobalScopes()
+            ->where('workspace_id', $request->user()->current_workspace_id), $workspaceMention)
             ->delete();
 
         return response()->json(['deleted' => true]);

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
-use App\Support\Concerns\PinsCurlResolution;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use RuntimeException;
 
@@ -13,25 +13,38 @@ use RuntimeException;
  * allow-list, host/DNS private-range rejection, IP pinning, size cap, and
  * content-type + magic-byte validation.
  *
- * Redirect safety: redirects are disabled (`allow_redirects: false`) so a public
- * URL cannot 302 to a private host that bypasses the pre-fetch check.
+ * Redirect safety: at most PublicUrlGuard::MAX_REDIRECTS http(s) redirects are
+ * followed, and every hop goes through the same host check and address pin as
+ * the first request, so a public URL cannot 302 to a private host.
  *
- * DNS-rebinding safety: the hostname is resolved once and validated, then curl is
- * pinned to that exact IP via CURLOPT_RESOLVE. This closes the time-of-check /
+ * DNS-rebinding safety: each hostname is resolved and validated, then curl is
+ * pinned to the checked addresses via CURLOPT_RESOLVE. This closes the time-of-check /
  * time-of-use gap where an attacker-controlled short-TTL record could return a
  * public IP for our check and a private IP for curl's own connect-time lookup. TLS
  * SNI and certificate verification still use the original hostname, so HTTPS is
- * unaffected.
+ * unaffected. Environment proxies are ignored, because a proxy would resolve the
+ * host itself and bypass the pin.
+ *
+ * Size safety: a compressed body is never requested and curl does not unpack one,
+ * so the transfer is aborted as soon as the bytes on the wire pass the cap. A
+ * body the server compressed anyway is then unpacked in slices under the same
+ * cap, so a small compression bomb is refused before it expands.
  */
 class SafeImageFetcher
 {
-    use PinsCurlResolution;
-
     private const int MAX_BYTES = 8 * 1024 * 1024; // 8 MiB
 
     private const array ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
-    public function __construct(private readonly HttpFactory $http) {}
+    private readonly PublicUrlGuard $guard;
+
+    private readonly BoundedContentDecoder $decoder;
+
+    public function __construct(private readonly HttpFactory $http, ?PublicUrlGuard $guard = null, ?BoundedContentDecoder $decoder = null)
+    {
+        $this->guard = $guard ?? app(PublicUrlGuard::class);
+        $this->decoder = $decoder ?? app(BoundedContentDecoder::class);
+    }
 
     /**
      * Fetch an image from the given URL after SSRF validation.
@@ -52,23 +65,37 @@ class SafeImageFetcher
             throw new RuntimeException('Image URL has no host.');
         }
 
-        $host = strtolower(trim($rawHost, '[]'));
-        $ips = $this->resolveValidatedIps($host);
+        $transport = $this->guard->requestOptions($url);
 
-        $response = $this->http
-            ->timeout(10)
-            ->connectTimeout(5)
-            ->withOptions([
-                'allow_redirects' => false,
-                'curl' => $this->pinnedResolution($host, (string) $scheme, $url, $ips),
-            ])
-            ->get($url);
+        $tooLarge = false;
+
+        try {
+            $response = $this->http
+                ->timeout(10)
+                ->connectTimeout(5)
+                ->withMiddleware($this->guard->middleware())
+                ->withOptions([
+                    ...$transport,
+                    ...$this->guard->redirectOptions(),
+                    'progress' => static function (int $total, int $received) use (&$tooLarge): void {
+                        if ($total > self::MAX_BYTES || $received > self::MAX_BYTES) {
+                            $tooLarge = true;
+
+                            throw new RuntimeException('Image exceeds the 8 MiB limit.');
+                        }
+                    },
+                ])
+                ->get($url);
+        } catch (ConnectionException) {
+            // The abort above reaches us re-wrapped as a connection error.
+            throw new RuntimeException($tooLarge ? 'Image exceeds the 8 MiB limit.' : 'Could not connect to the image host.');
+        }
 
         if (! $response->successful()) {
             throw new RuntimeException('Could not download the image (HTTP '.$response->status().').');
         }
 
-        $bytes = $response->body();
+        $bytes = $this->decoder->decode($response->body(), $response->header('Content-Encoding'), self::MAX_BYTES, 'Image exceeds the 8 MiB limit.');
         if (strlen($bytes) > self::MAX_BYTES) {
             throw new RuntimeException('Image exceeds the 8 MiB limit.');
         }
@@ -79,51 +106,5 @@ class SafeImageFetcher
         }
 
         return ['bytes' => $bytes, 'mime' => (string) $info['mime']];
-    }
-
-    /**
-     * Resolve a hostname (or accept an IP literal) and reject if any resolved
-     * address is private or reserved.
-     *
-     * @return non-empty-list<string>
-     *
-     * @throws RuntimeException
-     */
-    private function resolveValidatedIps(string $host): array
-    {
-        if ($host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
-            throw new RuntimeException('That host is not allowed.');
-        }
-
-        // If the host is already an IP literal, validate it directly. Otherwise
-        // resolve A (IPv4) and AAAA (IPv6) records.
-        $ips = filter_var($host, FILTER_VALIDATE_IP) !== false
-            ? [$host]
-            : array_merge(gethostbynamel($host) ?: [], $this->resolveAaaa($host));
-
-        if ($ips === []) {
-            throw new RuntimeException('That host could not be resolved.');
-        }
-
-        foreach ($ips as $ip) {
-            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-                throw new RuntimeException('That host resolves to a private or reserved address.');
-            }
-        }
-
-        return $ips;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function resolveAaaa(string $host): array
-    {
-        $records = @dns_get_record($host, DNS_AAAA) ?: [];
-
-        return array_values(array_filter(array_map(
-            static fn (array $r): ?string => $r['ipv6'] ?? null,
-            $records,
-        )));
     }
 }

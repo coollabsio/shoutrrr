@@ -19,7 +19,7 @@ class TransferOwnershipRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'membership_id' => ['required', 'string', 'exists:workspace_memberships,id'],
+            'membership_id' => ['required', 'uuid', 'exists:workspace_memberships,id'],
         ];
     }
 }

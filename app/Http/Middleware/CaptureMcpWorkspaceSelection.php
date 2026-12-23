@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
+use App\Enums\McpAccess;
 use App\Models\McpGrantWorkspace;
 use App\Models\User;
 use Closure;
@@ -11,7 +12,7 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Records the workspace a user picked on the OAuth consent screen, keyed by
+ * Records the workspace and access level a user picked on the OAuth consent screen, keyed by
  * (user_id, client_id), so the AccessTokenCreated listener can stamp it onto the
  * issued access token. Runs on the consent approval POST only.
  */
@@ -35,7 +36,10 @@ class CaptureMcpWorkspaceSelection
         if ($user !== null && $workspaceId !== '' && $clientId !== null && $user->isMemberOfWorkspace($workspaceId)) {
             McpGrantWorkspace::updateOrCreate(
                 ['user_id' => $user->id, 'client_id' => (string) $clientId, 'access_token_id' => null],
-                ['workspace_id' => $workspaceId],
+                [
+                    'workspace_id' => $workspaceId,
+                    'access' => McpAccess::tryFrom($request->string('access')->toString()) ?? McpAccess::Full,
+                ],
             );
         }
 

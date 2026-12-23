@@ -23,6 +23,22 @@ test('list_posts returns workspace posts and filters by status', function (): vo
     $draftsOnly->assertOk()->assertSee('a draft');
 });
 
+test('list_posts accepts and offers every post status', function (PostStatus $status): void {
+    $user = User::factory()->create();
+    $workspace = Workspace::factory()->create();
+    $user->forceFill(['current_workspace_id' => $workspace->id])->save();
+    bindTokenToWorkspace($user, $workspace);
+
+    foreach (PostStatus::cases() as $each) {
+        Post::factory()->for($workspace)->create(['status' => $each]);
+    }
+
+    $found = structuredContentOf(ShoutrrrServer::actingAs($user)->tool(ListPostsTool::class, ['status' => $status->value])->assertOk());
+
+    expect(array_column($found['data'], 'status'))->toBe([$status->value])
+        ->and((new ListPostsTool)->toArray()['inputSchema']['properties']['status']['enum'])->toContain($status->value);
+})->with(PostStatus::cases());
+
 test('list_posts filters by q as a case-insensitive substring match', function (): void {
     $user = User::factory()->create();
     $workspace = Workspace::factory()->create();
@@ -34,4 +50,25 @@ test('list_posts filters by q as a case-insensitive substring match', function (
 
     $matches = ShoutrrrServer::actingAs($user)->tool(ListPostsTool::class, ['q' => 'LAUNCH']);
     $matches->assertOk()->assertSee('Launch announcement')->assertDontSee('weekly recap');
+});
+
+test('list_posts paginates with a cursor', function (): void {
+    $user = User::factory()->create();
+    $workspace = Workspace::factory()->create();
+    $user->forceFill(['current_workspace_id' => $workspace->id])->save();
+    bindTokenToWorkspace($user, $workspace);
+    Post::factory()->for($workspace)->count(3)->create();
+
+    $first = structuredContentOf(ShoutrrrServer::actingAs($user)->tool(ListPostsTool::class, ['limit' => 2])->assertOk());
+
+    expect($first['data'])->toHaveCount(2)
+        ->and($first['has_more'])->toBeTrue()
+        ->and($first['next_cursor'])->toBeString();
+
+    $second = structuredContentOf(ShoutrrrServer::actingAs($user)->tool(ListPostsTool::class, ['limit' => 2, 'cursor' => $first['next_cursor']])->assertOk());
+
+    expect($second['data'])->toHaveCount(1)
+        ->and($second['has_more'])->toBeFalse()
+        ->and($second['next_cursor'])->toBeNull()
+        ->and(array_intersect(array_column($first['data'], 'id'), array_column($second['data'], 'id')))->toBeEmpty();
 });

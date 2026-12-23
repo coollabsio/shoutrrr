@@ -6,9 +6,9 @@ namespace App\Services\ConnectedAccounts;
 
 use App\Dto\ConnectedAccount\ConnectedAccountData;
 use App\Enums\Platform;
+use App\Services\Atproto\AtprotoHttp;
 use App\Services\Atproto\DPoP;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
@@ -22,12 +22,13 @@ class BlueskyOAuthConnector
      * required to mint the service-auth token for video uploads: getServiceAuth
      * checks the *requested* lxm (uploadBlob), not getServiceAuth itself. It is NOT
      * covered by `repo:`/`blob:`, and dropping it regresses video publishing for
-     * OAuth accounts (it previously rode on `transition:generic`).
+     * OAuth accounts (it previously rode on `transition:generic`). Auto-repost writes
+     * `app.bsky.feed.repost` records, so that collection needs its own `repo:` scope.
      */
-    public const string SCOPE = 'atproto repo:app.bsky.feed.post repo:app.bsky.feed.like blob:*/* rpc:com.atproto.repo.uploadBlob?aud=*';
+    public const string SCOPE = 'atproto repo:app.bsky.feed.post repo:app.bsky.feed.like repo:app.bsky.feed.repost blob:*/* rpc:com.atproto.repo.uploadBlob?aud=*';
 
     public function __construct(
-        private readonly HttpFactory $http,
+        private readonly AtprotoHttp $http,
         private readonly BlueskyConnector $bluesky,
         private readonly DPoP $dpop,
     ) {}
@@ -173,6 +174,10 @@ class BlueskyOAuthConnector
             $pds = $this->resolveDidToPds($did) ?? $pds;
         }
 
+        // Every later request for this account goes to the stored PDS, and the DID
+        // document that named it is under the account holder's control.
+        $this->bluesky->assertSafeServiceUrl($pds);
+
         $profile = $this->profile($did);
         $handle = (string) ($profile['handle'] ?? $context['identifier'] ?? $did);
         $expiresIn = (int) ($response->json('expires_in') ?? 0);
@@ -225,8 +230,6 @@ class BlueskyOAuthConnector
      */
     private function authorizationMetadata(string $pds): array
     {
-        $this->bluesky->assertSafeServiceUrl($pds);
-
         $resource = $this->http->timeout(5)->connectTimeout(3)->acceptJson()
             ->get($pds.'/.well-known/oauth-protected-resource');
 
@@ -234,8 +237,6 @@ class BlueskyOAuthConnector
         $endpoint = is_string($authServer) && $authServer !== ''
             ? rtrim($authServer, '/')
             : $pds;
-
-        $this->bluesky->assertSafeServiceUrl($endpoint);
 
         $response = $this->http->timeout(5)->connectTimeout(3)->acceptJson()
             ->get($endpoint.'/.well-known/oauth-authorization-server');

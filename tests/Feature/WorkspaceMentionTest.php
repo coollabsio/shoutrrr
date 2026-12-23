@@ -100,8 +100,9 @@ it('round-trips Meta platform handles on create', function () {
         ->assertJsonPath('mention.handles.instagram', 'companyx')
         ->assertJsonPath('mention.handles.threads', 'companyx');
 
+    // toEqual: MySQL keeps the keys of a JSON object in an order of its own.
     expect(WorkspaceMention::query()->first()->handles)
-        ->toBe(['facebook' => 'Company X', 'instagram' => 'companyx', 'threads' => 'companyx']);
+        ->toEqual(['facebook' => 'Company X', 'instagram' => 'companyx', 'threads' => 'companyx']);
 });
 
 it('persists an edited Meta plain-text value on update', function () {

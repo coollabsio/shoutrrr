@@ -25,11 +25,22 @@ class PublishController extends Controller
     ): JsonResponse {
         abort_unless($request->user()->can('update', $post), 403);
 
+        if (! $post->status->canStartPublishing()) {
+            return $this->alreadySent($post);
+        }
+
         $workspace = $post->workspace()->firstOrFail();
 
         if ($post->loadMissing('targets')->targets->isEmpty()) {
             return response()->json([
                 'message' => 'Select at least one account to publish.',
+            ], 409);
+        }
+
+        if (! $dispatcher->hasTargetsToSend($post)) {
+            return response()->json([
+                'message' => PublishDispatcher::NOTHING_TO_SEND,
+                'post' => PostView::make($post->fresh(['targets.account', 'media']) ?? $post),
             ], 409);
         }
 
@@ -48,10 +59,24 @@ class PublishController extends Controller
             ], 409);
         }
 
-        $post->forceFill(['status' => PostStatus::Publishing->value])->save();
+        if (! $post->claimForPublishing()) {
+            return $this->alreadySent($post);
+        }
 
         $dispatcher->dispatchForPost($post);
 
         return response()->json(['post' => PostView::make($post->fresh(['targets.account', 'media']))]);
+    }
+
+    private function alreadySent(Post $post): JsonResponse
+    {
+        $current = $post->fresh(['targets.account', 'media']);
+
+        abort_if($current === null || $current->status === PostStatus::Deleted, 404);
+
+        return response()->json([
+            'message' => 'This post is already publishing or published.',
+            'post' => PostView::make($current),
+        ], 409);
     }
 }

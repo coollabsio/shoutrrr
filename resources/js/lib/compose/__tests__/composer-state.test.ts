@@ -72,6 +72,7 @@ function targetFixture(
         error_message: null,
         attempts: 0,
         remote_id: null,
+        url: null,
         ...overrides,
     };
 }
@@ -105,6 +106,7 @@ function hydrated(): ReturnType<typeof composerReducer> {
                 error_message: null,
                 attempts: 0,
                 remote_id: null,
+                url: null,
             },
             {
                 id: 't2',
@@ -123,6 +125,7 @@ function hydrated(): ReturnType<typeof composerReducer> {
                 error_message: null,
                 attempts: 0,
                 remote_id: null,
+                url: null,
             },
         ],
         media: [],

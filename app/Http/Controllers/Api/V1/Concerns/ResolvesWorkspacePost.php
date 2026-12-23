@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Concerns;
 
 use App\Models\Post;
+use App\Support\UuidKey;
 
 /**
  * Shared post lookup for the API controllers. Kept in one place because it is
@@ -16,8 +17,6 @@ trait ResolvesWorkspacePost
 {
     protected function findPostOrFail(string $id): Post
     {
-        return Post::query()->whereKey($id)->firstOr(
-            fn () => abort(404, 'No post with that id exists in this workspace.')
-        );
+        return UuidKey::find(Post::query(), $id) ?? abort(404, 'No post with that id exists in this workspace.');
     }
 }

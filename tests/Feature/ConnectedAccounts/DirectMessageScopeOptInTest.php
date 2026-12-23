@@ -105,6 +105,7 @@ test('bluesky connect records dm_enabled from the dm_access checkbox', function 
     $user->forceFill(['current_workspace_id' => $workspace->id])->save();
     test()->actingAs($user);
 
+    fakeBlueskyDiscovery();
     Http::fake([
         '*xrpc/com.atproto.server.createSession' => Http::response([
             'did' => 'did:plc:dm',
@@ -140,6 +141,7 @@ test('bluesky connect defaults dm_enabled to false without the checkbox', functi
     $user->forceFill(['current_workspace_id' => $workspace->id])->save();
     test()->actingAs($user);
 
+    fakeBlueskyDiscovery();
     Http::fake([
         '*xrpc/com.atproto.server.createSession' => Http::response([
             'did' => 'did:plc:nodm',

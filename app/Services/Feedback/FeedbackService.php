@@ -6,6 +6,8 @@ namespace App\Services\Feedback;
 
 use App\Dto\Feedback\FeedbackReport;
 use App\Support\FeedbackConfig;
+use App\Support\SecretRedactor;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\PendingRequest;
 use RuntimeException;
@@ -34,18 +36,23 @@ class FeedbackService
             $attachments[] = ['name' => 'diagnostics.json', 'bytes' => $report->diagnosticsJson];
         }
 
-        if ($attachments === []) {
-            $response = $this->http()->post($webhookUrl, ['embeds' => [$embed]]);
-        } else {
-            $request = $this->http();
+        try {
+            if ($attachments === []) {
+                $response = $this->http()->post($webhookUrl, ['embeds' => [$embed]]);
+            } else {
+                $request = $this->http();
 
-            foreach ($attachments as $index => $attachment) {
-                $request = $request->attach("files[{$index}]", $attachment['bytes'], $attachment['name']);
+                foreach ($attachments as $index => $attachment) {
+                    $request = $request->attach("files[{$index}]", $attachment['bytes'], $attachment['name']);
+                }
+
+                $response = $request->post($webhookUrl, [
+                    'payload_json' => json_encode(['embeds' => [$embed]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+                ]);
             }
-
-            $response = $request->post($webhookUrl, [
-                'payload_json' => json_encode(['embeds' => [$embed]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
-            ]);
+        } catch (ConnectionException $e) {
+            // The message names the webhook URL, token included; the exception it wraps does too.
+            throw new ConnectionException(SecretRedactor::text($e->getMessage()));
         }
 
         if ($response->failed()) {

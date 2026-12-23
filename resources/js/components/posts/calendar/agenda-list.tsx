@@ -5,8 +5,10 @@ import { PlatformGlyphStack } from '@/components/common/platform-glyph-stack';
 import type { PostRowData, PostStatus } from '@/components/posts/post-row';
 import { Plus } from '@/components/ui/icons';
 import { useSchedulingTimezone } from '@/hooks/posts/use-scheduling-timezone';
+import { useTimeFormat } from '@/hooks/use-time-format';
 import { dayFlags, dayjs, toUserTz, weekRange } from '@/lib/datetime/dayjs';
 import type { Dayjs } from '@/lib/datetime/dayjs';
+import { timePattern } from '@/lib/datetime/time-format';
 import { cn } from '@/lib/utils';
 
 /** Strip tint mirrors the desktop PostChip tones (sky / muted / destructive). */
@@ -146,8 +148,9 @@ export function AgendaList({ anchor, view, posts, onEmptyDayClick }: Props) {
 
 function AgendaItem({ post }: { post: PostRowData }) {
     const tz = useSchedulingTimezone();
+    const { timeFormat } = useTimeFormat();
     const at = post.scheduled_at ?? post.published_at;
-    const when = at ? toUserTz(at, tz).format('h:mm a') : '';
+    const when = at ? toUserTz(at, tz).format(timePattern(timeFormat)) : '';
     const targetCount = post.target_count ?? 0;
     const label = post.base_text || 'Untitled';
     const title =

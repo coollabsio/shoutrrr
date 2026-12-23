@@ -26,6 +26,34 @@ describe('redactInertiaProps', () => {
         expect(out.password).toBe('[redacted]');
     });
 
+    it('redacts a flashed webhook secret', () => {
+        expect(
+            redactInertiaProps({ flash: { webhookSecret: 'whsec_x' } }),
+        ).toEqual({ flash: { webhookSecret: '[redacted]' } });
+    });
+
+    it('redacts what a webhook sent and got back, not other bodies', () => {
+        expect(
+            redactInertiaProps({
+                delivery: {
+                    event: 'message.received',
+                    response_status: 200,
+                    body: { data: { text: 'a private message' } },
+                    response_excerpt: 'ok, thanks Sam',
+                },
+                notifications: [{ body: 'Your post was published.' }],
+            }),
+        ).toEqual({
+            delivery: {
+                event: 'message.received',
+                response_status: 200,
+                body: '[redacted]',
+                response_excerpt: '[redacted]',
+            },
+            notifications: [{ body: 'Your post was published.' }],
+        });
+    });
+
     it('caps long strings and large arrays', () => {
         const out = redactInertiaProps({
             long: 'x'.repeat(1000),
