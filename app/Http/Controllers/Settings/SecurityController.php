@@ -9,6 +9,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Inertia\Response;
+use Inertia\Support\Header;
 use Laravel\Fortify\Features;
 
 class SecurityController extends Controller
@@ -41,7 +42,11 @@ class SecurityController extends Controller
         ];
 
         if (Features::canManageTwoFactorAuthentication()) {
-            $request->ensureStateIsValid();
+            // Background reloads of this page must not count as abandoning an
+            // unfinished two-factor setup, which would delete its secret.
+            if ($request->header(Header::PARTIAL_COMPONENT) !== 'settings/security') {
+                $request->ensureStateIsValid();
+            }
 
             $props['twoFactorEnabled'] = $request->user()->hasEnabledTwoFactorAuthentication();
             $props['requiresConfirmation'] = Features::optionEnabled(Features::twoFactorAuthentication(), 'confirm');
