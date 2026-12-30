@@ -7,6 +7,7 @@ use App\Http\Controllers\Mcp\AuthorizationController as McpAuthorizationControll
 use App\Models\PostMedia;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Auth\Socialite\OidcProvider;
 use App\Services\Auth\Socialite\ThreadsProvider;
 use App\Services\Media\ImageCompressor;
 use App\Services\Media\ImageToJpegConverter;
@@ -85,6 +86,15 @@ class AppServiceProvider extends ServiceProvider
             ThreadsProvider::class,
             config('services.threads'),
         ));
+
+        // Generic OpenID Connect sign-in, for self-hosters with their own
+        // identity provider.
+        Socialite::extend('oidc', function (): OidcProvider {
+            /** @var OidcProvider $provider */
+            $provider = Socialite::buildProvider(OidcProvider::class, config('services.oidc'));
+
+            return $provider->setIssuer((string) config('services.oidc.issuer'));
+        });
 
         // OAuth tokens issued for the MCP/API integration. Without explicit
         // lifetimes Passport defaults to ~1 year, so a leaked bearer is

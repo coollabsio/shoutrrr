@@ -206,11 +206,25 @@ Optionally, let people sign in with a social account instead of a password:
 
 ```dotenv
 SOCIALITE_ENABLED=true
-SOCIALITE_PROVIDERS=google            # comma-separated: google,x,linkedin
+SOCIALITE_PROVIDERS=google            # comma-separated: google,x,linkedin,oidc
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI="${APP_URL}/auth/google/callback"
 ```
+
+`oidc` adds sign-in through any OpenID Connect provider, such as Authentik, Keycloak, or Authelia. Register `${APP_URL}/auth/oidc/callback` as the redirect URI with your provider, then set:
+
+```dotenv
+SOCIALITE_ENABLED=true
+SOCIALITE_PROVIDERS=oidc
+OIDC_NAME=Authentik                   # button label, defaults to "SSO"
+OIDC_ISSUER_URL=                      # the URL before /.well-known/openid-configuration
+OIDC_CLIENT_ID=
+OIDC_CLIENT_SECRET=
+OIDC_REDIRECT_URI="${APP_URL}/auth/oidc/callback"
+```
+
+An existing account is linked by email only when the provider sends `email_verified: true`. Otherwise, sign in with your password first and connect the provider under **Connected accounts** in your settings.
 
 > **Heads up:** publishing, scheduling, engagement polling, and analytics capture rely on a running queue worker and scheduler. The provided Docker setups start both for you. Metrics and engagement are enabled by default and can be disabled with `METRICS_ENABLED=false` / `ENGAGEMENT_ENABLED=false` (see `config/metrics.php` and `config/engagement.php`). X accounts read the authenticated account's subscription type when connected or when **Refresh tier** is used in Connected Accounts; Free accounts use a 280-character / 140-second-video limit, while Basic, Premium, and Premium+ accounts use 25,000 characters and can upload videos up to four hours. When a post targets more than one X account, the composer enforces the strictest selected account limit.
 

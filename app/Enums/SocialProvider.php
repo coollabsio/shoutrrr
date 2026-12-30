@@ -9,6 +9,7 @@ enum SocialProvider: string
     case Google = 'google';
     case X = 'x';
     case LinkedIn = 'linkedin';
+    case Oidc = 'oidc';
 
     /**
      * Resolve a provider from a route/key value, returning null when the
@@ -69,6 +70,7 @@ enum SocialProvider: string
             self::Google => 'Google',
             self::X => 'X',
             self::LinkedIn => 'LinkedIn',
+            self::Oidc => (string) config('services.oidc.name'),
         };
     }
 
