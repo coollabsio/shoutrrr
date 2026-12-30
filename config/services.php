@@ -43,6 +43,15 @@ return [
         'redirect' => env('GOOGLE_REDIRECT_URI'),
     ],
 
+    // Any OpenID Connect provider, for social login only. `name` labels the button.
+    'oidc' => [
+        'name' => env('OIDC_NAME') ?: 'SSO',
+        'issuer' => env('OIDC_ISSUER_URL'),
+        'client_id' => env('OIDC_CLIENT_ID'),
+        'client_secret' => env('OIDC_CLIENT_SECRET'),
+        'redirect' => env('OIDC_REDIRECT_URI'),
+    ],
+
     'x' => [
         'client_id' => env('X_CLIENT_ID'),
         'client_secret' => env('X_CLIENT_SECRET'),

@@ -31,7 +31,15 @@ class SocialiteController extends Controller
             $request->session()->put('socialite.invitation', $request->string('invitation')->toString());
         }
 
-        return $this->driver($resolved)->redirect();
+        try {
+            return $this->driver($resolved)->redirect();
+        } catch (Throwable $e) {
+            // OpenID Connect fetches its endpoints before redirecting, so a wrong
+            // issuer or an unreachable provider surfaces here.
+            report($e);
+
+            return $this->failed($request, $resolved);
+        }
     }
 
     public function callback(Request $request, string $provider): RedirectResponse
@@ -41,8 +49,7 @@ class SocialiteController extends Controller
         try {
             $oauthUser = $this->driver($resolved)->user();
         } catch (Throwable) {
-            return redirect()->route('login')
-                ->with('error', "Unable to sign in with {$resolved->label()}. Please try again.");
+            return $this->failed($request, $resolved);
         }
 
         if ($authUser = $request->user()) {
@@ -69,6 +76,12 @@ class SocialiteController extends Controller
         $user = auth()->user();
 
         return redirect()->intended(ProductHome::url($user instanceof User ? $user : null));
+    }
+
+    private function failed(Request $request, SocialProvider $provider): RedirectResponse
+    {
+        return redirect()->route($request->user() ? 'connections.edit' : 'login')
+            ->with('error', "Unable to sign in with {$provider->label()}. Please try again.");
     }
 
     private function resolveProvider(string $provider): SocialProvider
